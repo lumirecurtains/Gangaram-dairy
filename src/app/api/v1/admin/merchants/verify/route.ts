@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
-import { requireSuperAdmin } from "@/lib/api/verifyAuth";
+import { requireSuperAdmin, getAuthErrorStatus } from "@/lib/api/verifyAuth";
 import { getAuth } from "firebase-admin/auth";
 import { writeAuditLog } from "@/lib/admin/auditLogger";
 
@@ -61,11 +61,13 @@ export async function POST(request: NextRequest) {
         
         await auth.setCustomUserClaims(merchantData.ownerUid, {
           ...currentClaims,
+          hotel_admin: true,
           merchant_staff: true,
           merchantId: merchantId
         });
 
         await db.collection("roleAssignments").doc(merchantData.ownerUid).set({
+          hotel_admin: true,
           merchant_staff: true,
           merchantId: merchantId,
           grantedBy: admin.uid,
@@ -108,7 +110,7 @@ export async function POST(request: NextRequest) {
     console.error("Merchant verify error:", err);
     return NextResponse.json(
       { error: err.message || "Internal server error" },
-      { status: err.message?.includes("Forbidden") ? 403 : 500 }
+      { status: getAuthErrorStatus(err) }
     );
   }
 }

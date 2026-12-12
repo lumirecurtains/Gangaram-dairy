@@ -6,10 +6,41 @@
 // Module 10 — Added in-memory L1 cache for isBanned checks
 // ============================================================
 
-import { getAuth } from "firebase-admin/auth";
+import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { NextRequest } from "next/server";
+
+export class AuthError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "AuthError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function getAuthErrorStatus(err: unknown): number {
+  if (err instanceof AuthError) {
+    return err.status;
+  }
+  const code = (err as { code?: string; errorInfo?: { code?: string } })?.code
+    ?? (err as { errorInfo?: { code?: string } })?.errorInfo?.code;
+  if (code === "auth/id-token-revoked" || code === "auth/user-disabled") {
+    return 401;
+  }
+  const message = err instanceof Error ? err.message : "";
+  if (message.includes("Forbidden")) {
+    return 403;
+  }
+  if (message.includes("Authorization")) {
+    return 401;
+  }
+  return 500;
+}
 
 export interface AuthenticatedUser {
   uid: string;
@@ -33,13 +64,30 @@ const CACHE_TTL_MS = 60 * 1000; // 1 minute TTL
 export async function verifyAuth(request: NextRequest): Promise<AuthenticatedUser> {
   const authHeader = request.headers.get("Authorization");
   if (!authHeader?.startsWith("Bearer ")) {
-    throw new Error("Missing or invalid Authorization header");
+    throw new AuthError("Missing or invalid Authorization header", 401);
   }
 
   const idToken = authHeader.split("Bearer ")[1];
   getAdminApp();
   const auth = getAuth();
-  const decoded = await auth.verifyIdToken(idToken);
+
+  let decoded: DecodedIdToken;
+  try {
+    decoded = await auth.verifyIdToken(idToken, true);
+  } catch (err: unknown) {
+    const code = (err as { code?: string; errorInfo?: { code?: string } })?.code
+      ?? (err as { errorInfo?: { code?: string } })?.errorInfo?.code;
+    if (code === "auth/id-token-revoked") {
+      throw new AuthError("Authorization failed: ID token has been revoked", 401, code);
+    }
+    if (code === "auth/user-disabled") {
+      throw new AuthError("Authorization failed: User account is disabled", 401, code);
+    }
+    if (typeof code === "string" && code.startsWith("auth/")) {
+      throw new AuthError(`Authorization failed: ${code}`, 401, code);
+    }
+    throw err;
+  }
 
   const db = getFirestore();
   const now = Date.now();
@@ -58,7 +106,7 @@ export async function verifyAuth(request: NextRequest): Promise<AuthenticatedUse
   }
 
   if (isBanned) {
-    throw new Error("Forbidden: User is banned");
+    throw new AuthError("Forbidden: User is banned", 403);
   }
 
   if (decoded.super_admin || decoded.merchant_staff || decoded.hotel_admin || decoded.rider || decoded.support_agent) {
@@ -126,7 +174,7 @@ export async function verifyAuth(request: NextRequest): Promise<AuthenticatedUse
 export async function requireSuperAdmin(request: NextRequest): Promise<AuthenticatedUser> {
   const user = await verifyAuth(request);
   if (!user.isSuperAdmin) {
-    throw new Error("Forbidden: super_admin access required");
+    throw new AuthError("Forbidden: super_admin access required", 403);
   }
   return user;
 }

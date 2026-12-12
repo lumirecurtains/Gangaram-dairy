@@ -13,10 +13,15 @@ const MerchantContext = createContext<MerchantContextType | undefined>(undefined
 export function MerchantProvider({ children }: { children: ReactNode }) {
   const { claims } = useAuth();
   
-  // Future-proofing for Module 8 (RBAC): 
-  // Read 'merchantId' from the Firebase Auth Custom Claims. 
+  // Read 'merchantId' from Firebase Auth Custom Claims for Hotel Admins, Staff, or Super Admins.
   // Fallback to the configuration constant for current dev flow.
-  const merchantId = (claims?.merchant_staff && claims.merchantId) ? String(claims.merchantId) : KITCHEN_CONFIG.DEMO_MERCHANT_ID;
+  const hasMerchantRole = Boolean(
+    claims?.hotel_admin || claims?.merchant_staff || claims?.super_admin
+  );
+  const merchantId =
+    hasMerchantRole && claims?.merchantId
+      ? String(claims.merchantId)
+      : KITCHEN_CONFIG.DEMO_MERCHANT_ID;
 
   return (
     <MerchantContext.Provider value={{ merchantId }}>

@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
-import { requireSuperAdmin } from "@/lib/api/verifyAuth";
+import { requireSuperAdmin, getAuthErrorStatus } from "@/lib/api/verifyAuth";
 import { writeAuditLog } from "@/lib/admin/auditLogger";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 
@@ -18,7 +18,6 @@ const VALID_ROLES = ["super_admin", "support_agent", "merchant_staff", "rider", 
 const VALID_ACTIONS = [
   "grant",
   "revoke",
-  "promote",
   "demote",
   "assign_staff",
   "revoke_staff",
@@ -167,6 +166,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, targetUid, action: "revoke_rider" });
     }
 
+    // ---- demote: remove super_admin claim while preserving other roles ----
+    if (action === "demote") {
+      newClaims.super_admin = false;
+
+      await auth.setCustomUserClaims(targetUid, newClaims);
+      await auth.revokeRefreshTokens(targetUid);
+      await db.collection("roleAssignments").doc(targetUid).set({
+        super_admin: false,
+        revokedAt: Timestamp.now(),
+      }, { merge: true });
+
+      await writeAuditLog({
+        actorUid: admin.uid,
+        action: "role.demote",
+        targetPath: `roleAssignments/${targetUid}`,
+        beforeState: { super_admin: !!currentClaims.super_admin },
+        afterState: { super_admin: false },
+      });
+
+      const result = { success: true, targetUid, action: "demote" };
+      if (idempotencyKey) {
+        await db.collection("idempotencyKeys").doc(idempotencyKey).set({ result, createdAt: Timestamp.now() });
+      }
+      return NextResponse.json(result);
+    }
+
     // ---- revoke: legacy support, resets to customer ----
     if (action === "revoke") {
       await auth.setCustomUserClaims(targetUid, { role: "customer" });
@@ -196,8 +221,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: message },
       {
-        status:
-          message.includes("Authorization") || message.includes("Forbidden") ? 403 : 500,
+        status: getAuthErrorStatus(err),
       }
     );
   }

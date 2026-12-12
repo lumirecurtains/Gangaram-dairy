@@ -28,7 +28,6 @@ export function WithRoleGuard({ children, routeType }: WithRoleGuardProps) {
       }
 
       let currentClaims = parseClaims({ claims } as any);
-      let allowed = false;
 
       const checkAccess = (c: any) => {
         if (routeType === "kitchen") return canAccessKitchen(c);
@@ -42,16 +41,13 @@ export function WithRoleGuard({ children, routeType }: WithRoleGuardProps) {
         // Attempt a force refresh in case the token is stale
         try {
           await refreshClaims();
-          // The context update might take a cycle, so we can't reliably read 'claims' here synchronously.
-          // But verifyAuth/refreshClaims updates the Firebase user token, so we can decode it directly or just trust the next render.
-          // For UX safety, if it still fails on the next render, it redirects.
+          const freshTokenResult = await user.getIdTokenResult();
+          currentClaims = parseClaims(freshTokenResult);
         } catch (e) {
           console.error("Failed to refresh claims", e);
         }
       }
 
-      // Re-evaluate
-      currentClaims = parseClaims({ claims } as any);
       if (!checkAccess(currentClaims)) {
         if (mounted) router.replace("/");
         return;

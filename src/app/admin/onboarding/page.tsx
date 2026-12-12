@@ -19,7 +19,7 @@ interface Merchant {
 }
 
 export default function AdminOnboardingPage() {
-  const { user, claims } = useAuth();
+  const { user, claims, loading: authLoading } = useAuth();
   const router = useRouter();
 
   const [merchants, setMerchants] = useState<Merchant[]>([]);
@@ -32,15 +32,16 @@ export default function AdminOnboardingPage() {
   }>({ open: false, merchantId: null, reason: "" });
 
   useEffect(() => {
-    if (!user) return;
-    if (!(claims as any)?.isSuperAdmin) {
+    if (authLoading || !user || !claims) return;
+    if (claims.super_admin !== true) {
       showToast("Access denied: Super Admin required", "error");
       router.push("/");
       return;
     }
 
     loadPendingMerchants();
-  }, [user, claims, router]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, claims, authLoading, router]);
 
   const loadPendingMerchants = async () => {
     try {
