@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth, useCart } from "@/lib/contexts";
 import { Navbar } from "@/lib/components/layout/Navbar";
@@ -39,6 +39,7 @@ export default function CheckoutPage() {
   const { items, merchantId, merchantName, subTotal, clearCart } = useCart();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const orderAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const [address, setAddress] = useState<AddressFields>({
     flat: "", street: "", city: "", pincode: "", landmark: "",
@@ -149,7 +150,15 @@ export default function CheckoutPage() {
 
     setLoading(true);
     try {
-      const idempotencyKey = crypto.randomUUID();
+      const payload = {
+        items: items.map(item => ({ itemId: item.itemId, qty: item.qty })),
+        merchantId, deliveryAddress: address, couponCode: discountPercent > 0 ? couponCode.trim().toUpperCase() : null,
+      };
+      const fingerprint = JSON.stringify(payload);
+      if (!orderAttempt.current || orderAttempt.current.fingerprint !== fingerprint) {
+        orderAttempt.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      const idempotencyKey = orderAttempt.current.key;
       const token = await user.getIdToken();
       
       const controller = new AbortController();
@@ -164,23 +173,23 @@ export default function CheckoutPage() {
         },
         signal: controller.signal,
         body: JSON.stringify({
-          items: items.map(item => ({
-            itemId: item.itemId, name: item.name, qty: item.qty, ourPrice: item.ourPrice,
-            aggregatorPrice: item.aggregatorPrice, baseCost: item.baseCost, hotelProfit: item.hotelProfit
-          })),
+          items: payload.items,
           merchantId,
           deliveryAddress: address,
-          couponCode: discountPercent > 0 ? couponCode : undefined,
+          couponCode: payload.couponCode ?? undefined,
         }),
       });
       clearTimeout(timeoutId);
 
       if (!res.ok) {
         const errData = await res.json();
+        if (res.status < 500 && res.status !== 408 && errData.error !== "Request already processing") orderAttempt.current = null;
         throw new Error(errData.error || "Failed to create order");
       }
 
       const orderData = await res.json();
+      if (orderData.success === false || typeof orderData.orderId !== "string") throw new Error("Order creation was not confirmed");
+      orderAttempt.current = null;
       clearCart();
       router.push(`/order/${orderData.orderId}`);
     } catch (err: any) {
