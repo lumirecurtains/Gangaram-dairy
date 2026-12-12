@@ -10,7 +10,7 @@ import { showToast } from "@/lib/components/common/Toast";
 import { IndianRupee, ArrowLeft, MapPin, Loader2, CreditCard, CheckCircle, AlertCircle, ShoppingCart as CartIcon } from "lucide-react";
 import { AddressSelector } from "@/lib/components/address/AddressSelector";
 import { getFirebaseFirestore } from "@/lib/firebase";
-import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc } from "firebase/firestore";
 import { PaymentSummary } from "@/lib/components/order/PaymentSummary";
 import Link from "next/link";
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
@@ -74,9 +74,9 @@ export default function CheckoutPage() {
     if (!user) return;
     try {
       const db = getFirebaseFirestore();
-      await updateDoc(doc(db, "users", user.uid), {
+      await setDoc(doc(db, "users", user.uid), {
         addresses: [newAddr] // Overwrite or prepend to addresses
-      });
+      }, { merge: true });
     } catch (err) {
       console.error("Failed to save address:", err);
     }

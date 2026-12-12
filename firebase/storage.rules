@@ -31,9 +31,23 @@ service firebase.storage {
       return request.auth != null;
     }
     
-    // Check if user is the owner of a resource
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+    // Check if user is Super Admin
+    function isSuperAdmin() {
+      return isAuthenticated() && request.auth.token.super_admin == true;
+    }
+
+    // Check if user is Hotel Admin for a specific merchant
+    function isHotelAdmin(merchantId) {
+      return isAuthenticated()
+             && request.auth.token.hotel_admin == true
+             && request.auth.token.merchantId == merchantId;
+    }
+
+    // Check if user is Hotel Admin or Merchant Staff for a specific merchant
+    function isMerchantMember(merchantId) {
+      return isAuthenticated()
+             && (request.auth.token.hotel_admin == true || request.auth.token.merchant_staff == true)
+             && request.auth.token.merchantId == merchantId;
     }
     
     // Validate image file type
@@ -71,28 +85,26 @@ service firebase.storage {
       allow read: if true; // Public read for storefront
       
       allow write: if isAuthenticated() 
-                   && isOwner(merchantId)
+                   && (isMerchantMember(merchantId) || isSuperAdmin())
                    && isImage() 
                    && isSizeLimit(2 * 1024 * 1024) // 2MB
                    && hasValidExtension(['jpg', 'jpeg', 'png', 'webp']);
       
-      allow delete: if isAuthenticated() && isOwner(merchantId);
+      allow delete: if isAuthenticated() && (isMerchantMember(merchantId) || isSuperAdmin());
     }
     
     // ============================================================
     // MERCHANT CERTIFICATES
     // Path: merchant-certificates/{merchantId}/{type}/{filename}
-    // Access: Only merchant owner and super admin
+    // Access: Only verified applicant owner, Hotel Admin, and Super Admin
     // ============================================================
     
     match /merchant-certificates/{merchantId}/{certificateType}/{fileName} {
-      allow read: if isAuthenticated(); // Admin and merchant can read
+      allow read: if isSuperAdmin()
+                  || isHotelAdmin(merchantId)
+                  || (isAuthenticated() && firestore.get(/databases/(default)/documents/merchants/$(merchantId)).data.ownerUid == request.auth.uid);
       
-      allow write: if isAuthenticated() 
-                   && (isOwner(merchantId) || get(/databases/(default)/documents/users/$(request.auth.uid)).data.isSuperAdmin == true)
-                   && (isImage() || isPDF())
-                   && isSizeLimit(5 * 1024 * 1024) // 5MB
-                   && certificateType in ['fssai', 'gst'];
+      allow write: if false; // Server-side Admin SDK upload only
       
       allow delete: if false; // Certificates should not be deleted (audit trail)
     }
@@ -100,16 +112,17 @@ service firebase.storage {
     // ============================================================
     // DELIVERY PROOFS
     // Path: delivery-proofs/{orderId}/{filename}
-    // Access: Rider can upload, admin/merchant can read
+    // Access: Super Admin, assigned rider, and order-owning customer only
     // ============================================================
     
     match /delivery-proofs/{orderId}/{fileName} {
-      allow read: if isAuthenticated(); // Only authenticated users
+      allow read: if isSuperAdmin()
+                  || (isAuthenticated() && (
+                       firestore.get(/databases/(default)/documents/orders/$(orderId)).data.riderId == request.auth.uid
+                       || firestore.get(/databases/(default)/documents/orders/$(orderId)).data.userId == request.auth.uid
+                     ));
       
-      allow write: if isAuthenticated()
-                   && isImage()
-                   && isSizeLimit(5 * 1024 * 1024) // 5MB
-                   && hasValidExtension(['jpg', 'jpeg', 'png']);
+      allow write: if false; // Server-side Admin SDK upload only
       
       allow delete: if false; // Delivery proofs are permanent records
     }
@@ -124,30 +137,30 @@ service firebase.storage {
       allow read: if true; // Public read for profile display
       
       allow write: if isAuthenticated()
-                   && isOwner(userId)
+                   && request.auth.uid == userId
                    && isImage()
                    && isSizeLimit(2 * 1024 * 1024) // 2MB
                    && hasValidExtension(['jpg', 'jpeg', 'png']);
       
-      allow delete: if isAuthenticated() && isOwner(userId);
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
     }
     
     // ============================================================
     // MARKETING ASSETS
     // Path: marketing/{merchantId}/{assetType}/{filename}
-    // Access: Merchant staff can manage their own assets
+    // Access: Merchant staff / Hotel Admin / Super Admin can manage
     // ============================================================
     
     match /marketing/{merchantId}/{assetType}/{fileName} {
       allow read: if true; // Public read for storefront banners
       
       allow write: if isAuthenticated()
-                   && isOwner(merchantId)
+                   && (isMerchantMember(merchantId) || isSuperAdmin())
                    && isImage()
                    && isSizeLimit(5 * 1024 * 1024) // 5MB
                    && assetType in ['banners', 'campaigns', 'featured'];
       
-      allow delete: if isAuthenticated() && isOwner(merchantId);
+      allow delete: if isAuthenticated() && (isMerchantMember(merchantId) || isSuperAdmin());
     }
     
     // ============================================================

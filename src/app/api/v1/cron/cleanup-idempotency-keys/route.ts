@@ -14,14 +14,15 @@ export async function POST(request: NextRequest) {
     const cronSecret = process.env.CRON_SECRET;
     const rateLimitCleanup = request.headers.get("x-rate-limit-cleanup");
 
-    if (cronSecret) {
-      const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : "";
-      if (token !== cronSecret) {
-        console.error("Cleanup cron: unauthorized attempt");
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
-    } else {
-      console.warn("Cleanup cron: CRON_SECRET not configured, allowing anyway");
+    if (!cronSecret) {
+      console.error("Cleanup cron: CRON_SECRET is not configured");
+      return NextResponse.json({ error: "Server configuration error" }, { status: 500 });
+    }
+
+    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : "";
+    if (token !== cronSecret) {
+      console.error("Cleanup cron: unauthorized attempt");
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     // Clean up expired idempotency keys

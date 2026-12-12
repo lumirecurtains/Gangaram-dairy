@@ -25,6 +25,7 @@ export default function AdminOnboardingPage() {
   const [merchants, setMerchants] = useState<Merchant[]>([]);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState<string | null>(null);
+  const [viewingCert, setViewingCert] = useState<string | null>(null);
   const [rejectionDialog, setRejectionDialog] = useState<{
     open: boolean;
     merchantId: string | null;
@@ -58,6 +59,33 @@ export default function AdminOnboardingPage() {
       showToast(err.message, "error");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleViewCertificate = async (pathOrUrl: string) => {
+    if (pathOrUrl.startsWith("https://")) {
+      window.open(pathOrUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    setViewingCert(pathOrUrl);
+    try {
+      const token = await user?.getIdToken();
+      const res = await fetch(
+        `/api/v1/storage/signed-url?path=${encodeURIComponent(pathOrUrl)}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.signedUrl) {
+        throw new Error(data.error || "Failed to open certificate");
+      }
+      window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    } catch (err: any) {
+      showToast(err.message || "Failed to load certificate", "error");
+    } finally {
+      setViewingCert(null);
     }
   };
 
@@ -163,32 +191,40 @@ export default function AdminOnboardingPage() {
                       <p className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>FSSAI Number</p>
                       <p className="text-sm">{merchant.fssaiNumber || "Not provided"}</p>
                       {merchant.fssaiCertificateUrl && (
-                        <a 
-                          href={merchant.fssaiCertificateUrl} 
-                          target="_blank" 
-                          rel="noopener noreferrer"
-                          className="text-xs inline-flex items-center gap-1 mt-1 font-medium"
+                        <button
+                          type="button"
+                          onClick={() => handleViewCertificate(merchant.fssaiCertificateUrl!)}
+                          disabled={viewingCert === merchant.fssaiCertificateUrl}
+                          className="text-xs inline-flex items-center gap-1 mt-1 font-medium hover:underline disabled:opacity-50"
                           style={{ color: "var(--primary)" }}
                         >
-                          <FileText className="w-3 h-3" />
+                          {viewingCert === merchant.fssaiCertificateUrl ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <FileText className="w-3 h-3" />
+                          )}
                           View Certificate
-                        </a>
+                        </button>
                       )}
                     </div>
                     <div>
                       <p className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>GST Number</p>
                       <p className="text-sm">{merchant.gstNumber || "Not provided"}</p>
                       {merchant.gstCertificateUrl && (
-                        <a 
-                          href={merchant.gstCertificateUrl} 
-                          target="_blank" 
-                          rel="noopener noreferrer"
-                          className="text-xs inline-flex items-center gap-1 mt-1 font-medium"
+                        <button
+                          type="button"
+                          onClick={() => handleViewCertificate(merchant.gstCertificateUrl!)}
+                          disabled={viewingCert === merchant.gstCertificateUrl}
+                          className="text-xs inline-flex items-center gap-1 mt-1 font-medium hover:underline disabled:opacity-50"
                           style={{ color: "var(--primary)" }}
                         >
-                          <FileText className="w-3 h-3" />
+                          {viewingCert === merchant.gstCertificateUrl ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <FileText className="w-3 h-3" />
+                          )}
                           View Certificate
-                        </a>
+                        </button>
                       )}
                     </div>
                   </div>

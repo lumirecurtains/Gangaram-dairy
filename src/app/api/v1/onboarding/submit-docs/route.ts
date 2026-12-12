@@ -7,13 +7,57 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
-import { verifyAuth } from "@/lib/api/verifyAuth";
+import { verifyAuth, getAuthErrorStatus } from "@/lib/api/verifyAuth";
 import { writeAuditLog } from "@/lib/admin/auditLogger";
 import { validateFssaiNumber } from "@/lib/onboarding/fssaiValidator";
 import { validateGstNumber } from "@/lib/onboarding/gstValidator";
-import { getFirebaseStorage } from "@/lib/firebase";
-import { uploadCertificate } from "@/lib/storage/certificateUpload";
+import { getStorage } from "firebase-admin/storage";
 import { v4 as uuidv4 } from "uuid";
+
+const MAX_CERT_BYTES = 5 * 1024 * 1024; // 5MB
+const CERT_MIME_TO_EXT: Record<string, string> = {
+  "application/pdf": "pdf",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+};
+
+async function uploadPrivateCertificate(options: {
+  bucketName: string;
+  merchantId: string;
+  certificateType: "fssai" | "gst";
+  file: File;
+  uploadedByUid: string;
+}): Promise<string> {
+  const { bucketName, merchantId, certificateType, file, uploadedByUid } = options;
+  const ext = CERT_MIME_TO_EXT[file.type];
+  if (!ext) {
+    throw new Error(`INVALID_FILE_TYPE:${certificateType.toUpperCase()} certificate must be PDF, JPG, or PNG`);
+  }
+  if (file.size <= 0 || file.size > MAX_CERT_BYTES) {
+    throw new Error(`INVALID_FILE_SIZE:${certificateType.toUpperCase()} certificate must be under 5MB`);
+  }
+
+  const storagePath = `merchant-certificates/${merchantId}/${certificateType}/${uuidv4()}.${ext}`;
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const gcsFile = getStorage(getAdminApp()).bucket(bucketName).file(storagePath);
+
+  await gcsFile.save(buffer, {
+    contentType: file.type,
+    resumable: false,
+    metadata: {
+      metadata: {
+        merchantId,
+        certificateType,
+        uploadedBy: uploadedByUid,
+        uploadedAt: new Date().toISOString(),
+        originalFilename: file.name || `${certificateType}.${ext}`,
+      },
+    },
+  });
+
+  return storagePath;
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -28,8 +72,8 @@ export async function POST(request: NextRequest) {
     const geoFence = formData.get("geoFence") as string | null;
     const billing = formData.get("billing") as string | null;
 
-    if (!merchantId) {
-      return NextResponse.json({ error: "merchantId is required" }, { status: 400 });
+    if (!merchantId || merchantId.includes("/") || merchantId.includes("..")) {
+      return NextResponse.json({ error: "Valid merchantId is required" }, { status: 400 });
     }
 
     getAdminApp();
@@ -81,41 +125,44 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const storage = getFirebaseStorage();
-    
-    const fssaiUpload = await uploadCertificate({
-      storage,
-      merchantId,
-      certificateType: "fssai",
-      file: fssaiCertificate,
-    });
-
-    if (!fssaiUpload.success || !fssaiUpload.downloadUrl) {
+    const bucketName = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
+    if (!bucketName) {
       return NextResponse.json(
-        { error: `FSSAI certificate upload failed: ${fssaiUpload.error}` },
+        { error: "Storage bucket is not configured" },
         { status: 500 }
       );
     }
 
-    const gstUpload = await uploadCertificate({
-      storage,
-      merchantId,
-      certificateType: "gst",
-      file: gstCertificate,
-    });
-
-    if (!gstUpload.success || !gstUpload.downloadUrl) {
-      return NextResponse.json(
-        { error: `GST certificate upload failed: ${gstUpload.error}` },
-        { status: 500 }
-      );
+    let fssaiStoragePath: string;
+    let gstStoragePath: string;
+    try {
+      fssaiStoragePath = await uploadPrivateCertificate({
+        bucketName,
+        merchantId,
+        certificateType: "fssai",
+        file: fssaiCertificate,
+        uploadedByUid: user.uid,
+      });
+      gstStoragePath = await uploadPrivateCertificate({
+        bucketName,
+        merchantId,
+        certificateType: "gst",
+        file: gstCertificate,
+        uploadedByUid: user.uid,
+      });
+    } catch (uploadErr: any) {
+      const msg = uploadErr?.message || "Certificate upload failed";
+      if (msg.startsWith("INVALID_FILE_")) {
+        return NextResponse.json({ error: msg.split(":")[1] || msg }, { status: 400 });
+      }
+      return NextResponse.json({ error: `Certificate upload failed: ${msg}` }, { status: 500 });
     }
 
     const updateData: Record<string, unknown> = {
       onboardingStatus: "PENDING_VERIFICATION",
       updatedAt: Timestamp.now(),
-      fssaiCertificateUrl: fssaiUpload.downloadUrl,
-      gstCertificateUrl: gstUpload.downloadUrl,
+      fssaiCertificateUrl: fssaiStoragePath,
+      gstCertificateUrl: gstStoragePath,
     };
 
     if (fssaiNumber) updateData.fssaiNumber = fssaiNumber;
@@ -157,7 +204,7 @@ export async function POST(request: NextRequest) {
     console.error("Submit docs error:", err);
     return NextResponse.json(
       { error: err.message || "Internal server error" },
-      { status: err.message?.includes("Authorization") ? 401 : 500 }
+      { status: getAuthErrorStatus(err) }
     );
   }
 }

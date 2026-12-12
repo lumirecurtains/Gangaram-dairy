@@ -7,14 +7,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
-import { verifyAuth } from "@/lib/api/verifyAuth";
+import { verifyAuth, getAuthErrorStatus } from "@/lib/api/verifyAuth";
 import { claimIdempotencyKey, storeIdempotencyResult } from "@/lib/security/idempotencyGuard";
 import { createNotification } from "@/lib/notify/createNotification";
 import * as crypto from "crypto";
+import { getStorage } from "firebase-admin/storage";
+import { v4 as uuidv4 } from "uuid";
 
-// Client SDK for Storage upload
-import { getFirebaseStorage } from "@/lib/firebase";
-import { uploadDeliveryProof } from "@/lib/storage/deliveryProofUpload";
+const MAX_PROOF_BYTES = 5 * 1024 * 1024; // 5MB
+const MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+function parseImageDataUri(dataUri: string): { buffer: Buffer; contentType: string; ext: string } {
+  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUri.trim());
+  if (!match) {
+    throw new Error("INVALID_PROOF_FORMAT");
+  }
+  const contentType = match[1];
+  const ext = MIME_TO_EXT[contentType];
+  const buffer = Buffer.from(match[2], "base64");
+  if (buffer.length === 0 || buffer.length > MAX_PROOF_BYTES) {
+    throw new Error("INVALID_PROOF_SIZE");
+  }
+  return { buffer, contentType, ext };
+}
 
 export async function POST(
   request: NextRequest,
@@ -28,6 +48,9 @@ export async function POST(
     }
 
     const { id: orderId } = await params;
+    if (!orderId || orderId.includes("/") || orderId.includes("..")) {
+      return NextResponse.json({ error: "Invalid orderId" }, { status: 400 });
+    }
 
     const idempotencyKey = request.headers.get("Idempotency-Key");
     if (!idempotencyKey) {
@@ -118,23 +141,35 @@ export async function POST(
       return { status: "updated", orderId, currentStatus: "delivered", proofUploadRequired: !!proofImageUri };
     });
 
-    // Upload delivery proof AFTER transaction succeeds (outside transaction)
-    let proofImageUrl: string | null = null;
+    // Upload delivery proof AFTER transaction succeeds (outside transaction) via Admin SDK
+    let proofStoragePath: string | null = null;
     if (proofImageUri && result.proofUploadRequired) {
       try {
-        const storage = getFirebaseStorage();
-        const uploadResult = await uploadDeliveryProof(storage, orderId, proofImageUri);
-        
-        if (uploadResult.success && uploadResult.downloadUrl) {
-          proofImageUrl = uploadResult.downloadUrl;
-          // Update order with proof URL (separate write to avoid transaction complexity)
+        const bucketName = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
+        if (!bucketName) {
+          console.warn("Delivery proof upload skipped: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET not configured");
+        } else {
+          const { buffer, contentType, ext } = parseImageDataUri(String(proofImageUri));
+          const storagePath = `delivery-proofs/${orderId}/${uuidv4()}.${ext}`;
+          const file = getStorage(getAdminApp()).bucket(bucketName).file(storagePath);
+
+          await file.save(buffer, {
+            contentType,
+            resumable: false,
+            metadata: {
+              metadata: {
+                orderId,
+                uploadedBy: user.uid,
+                uploadedAt: new Date().toISOString(),
+              },
+            },
+          });
+
+          proofStoragePath = storagePath;
           await orderRef.update({
-            deliveryProofUrl: proofImageUrl,
+            deliveryProofUrl: proofStoragePath,
             proofUploadedAt: FieldValue.serverTimestamp(),
           });
-        } else {
-          // Log warning but don't fail delivery - proof is important but delivery completion is priority
-          console.warn("Delivery proof upload failed:", uploadResult.error);
         }
       } catch (uploadErr: any) {
         console.error("Delivery proof upload error:", uploadErr.message);
@@ -146,7 +181,7 @@ export async function POST(
       success: true, 
       orderId, 
       currentStatus: "delivered",
-      proofUploaded: !!proofImageUrl,
+      proofUploaded: !!proofStoragePath,
     };
     await storeIdempotencyResult(idempotencyKey, user.uid, finalResult);
 
@@ -161,6 +196,6 @@ export async function POST(
       return NextResponse.json({ error: `Invalid PIN. ${remaining} attempts remaining.` }, { status: 400 });
     }
     console.error("Delivery complete error:", err);
-    return NextResponse.json({ error: err.message || "Internal server error" }, { status: 500 });
+    return NextResponse.json({ error: err.message || "Internal server error" }, { status: getAuthErrorStatus(err) });
   }
 }

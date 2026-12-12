@@ -15,11 +15,14 @@ export async function POST(request: NextRequest) {
     const authHeader = request.headers.get("authorization");
     const cronSecret = process.env.CRON_SECRET;
 
-    if (cronSecret) {
-      const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : "";
-      if (token !== cronSecret) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    if (!cronSecret) {
+      console.error("Nightly cron: CRON_SECRET is not configured");
+      return NextResponse.json({ error: "Server configuration error" }, { status: 500 });
+    }
+
+    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : "";
+    if (token !== cronSecret) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     getAdminApp();
