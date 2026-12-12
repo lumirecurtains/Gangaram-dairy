@@ -261,9 +261,12 @@ export interface Order {
   proofUploadedAt?: FirebaseTimestamp;
   // Module 3 — payment failure metadata
   paymentFailure?: PaymentFailure | null;
+  fulfillmentEffects?: { paymentId: string; createdAt: number; notification: string; coupon: string; analytics: string; loyalty: string; merchantNotification: string };
 }
 
 export interface PaymentFailure {
+  paymentId?: string;
+  providerCreatedAt?: number;
   errorCode: string | null;
   errorDescription: string | null;
   failedAt: FirebaseTimestamp;
@@ -338,6 +341,8 @@ export interface SupportTicket {
 // --- Module 9: Security ---
 
 export interface IdempotencyRecord {
+  operation?: string;
+  fingerprint?: string;
   key: string;
   uid: string;
   result: unknown | null;

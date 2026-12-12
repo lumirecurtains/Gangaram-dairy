@@ -199,18 +199,13 @@ export async function createOrder(data: {
     0
   );
 
-  // Hotel gets 70% of subtotal after delivery fee, rider gets 30%
-  // This is the split model — adjust as needed
-  const afterDeliveryFee = subTotal - data.deliveryFee;
-  const hotelShare = Math.round(afterDeliveryFee * 0.7 * 100) / 100;
-  const riderShare = Math.round(afterDeliveryFee * 0.3 * 100) / 100;
-
-  // Apply discount if coupon is used
-  const discountAmount = data.discountPercent
-    ? Math.round(subTotal * (data.discountPercent / 100) * 100) / 100
-    : 0;
-
-  const grandTotal = Math.round((subTotal + data.deliveryFee - discountAmount) * 100) / 100;
+  // Match the active order API: discount the menu subtotal, then split the
+  // net subtotal 70/30 and keep the rider share equal to the fixed delivery fee.
+  const discountAmount = Math.floor(subTotal * ((data.discountPercent ?? 0) / 100));
+  const netSubTotal = subTotal - discountAmount;
+  const hotelShare = Math.round(netSubTotal * 0.7);
+  const riderShare = data.deliveryFee;
+  const grandTotal = netSubTotal + data.deliveryFee;
 
   const order: Omit<Order, "riderId" | "razorpayOrderId" | "paymentId"> & {
     riderId: null;

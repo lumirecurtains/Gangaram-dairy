@@ -1,8 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { getFirebaseFirestore } from "@/lib/firebase";
-import { collection, addDoc, serverTimestamp } from "firebase/firestore";
+import { useRef, useState } from "react";
 import { useAuth } from "@/lib/contexts";
 import { StarRating } from "./StarRating";
 import { showToast } from "@/lib/components/common/Toast";
@@ -21,6 +19,7 @@ export function ReviewForm({ orderId, merchantId, onSuccess }: ReviewFormProps) 
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const attempt = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const charCount = comment.length;
   const charValid = charCount <= MAX_CHARS;
@@ -39,23 +38,35 @@ export function ReviewForm({ orderId, merchantId, onSuccess }: ReviewFormProps) 
       return;
     }
 
+    const trimmedComment = comment.trim();
+    const fingerprint = JSON.stringify([user.uid, orderId, rating, trimmedComment]);
+    if (!attempt.current || attempt.current.fingerprint !== fingerprint) {
+      attempt.current = { fingerprint, key: crypto.randomUUID() };
+    }
     setSubmitting(true);
     try {
-      const db = getFirebaseFirestore();
-      const docRef = await addDoc(collection(db, "reviews"), {
-        userId: user.uid,
-        userName: user.displayName || user.phoneNumber || "Anonymous",
-        merchantId,
-        orderId,
-        rating,
-        comment: comment.trim() || "",
-        createdAt: serverTimestamp(),
-        status: "pending",
+      const token = await user.getIdToken();
+      const response = await fetch("/api/v1/reviews", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          "Idempotency-Key": attempt.current.key,
+        },
+        body: JSON.stringify({ orderId, rating, comment: trimmedComment }),
       });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success !== true) {
+        if (response.status < 500 && response.status !== 408 && data.error !== "Request already processing") {
+          attempt.current = null;
+        }
+        throw new Error(data.error || "Failed to submit review");
+      }
+      attempt.current = null;
       showToast("Review submitted! Pending approval.", "success");
       onSuccess();
-    } catch (err: any) {
-      showToast(err.message || "Failed to submit review", "error");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to submit review", "error");
     } finally {
       setSubmitting(false);
     }
@@ -67,7 +78,10 @@ export function ReviewForm({ orderId, merchantId, onSuccess }: ReviewFormProps) 
 
       {/* Star selector */}
       <div className="flex justify-center">
-        <StarRating rating={rating} onChange={setRating} size="lg" />
+        <StarRating rating={rating} onChange={(value) => {
+          if (value !== rating) attempt.current = null;
+          setRating(value);
+        }} size="lg" />
       </div>
 
       {rating > 0 && (
@@ -85,7 +99,10 @@ export function ReviewForm({ orderId, merchantId, onSuccess }: ReviewFormProps) 
         <textarea
           placeholder="Share your experience (optional)..."
           value={comment}
-          onChange={(e) => setComment(e.target.value)}
+          onChange={(e) => {
+            if (e.target.value.trim() !== comment.trim()) attempt.current = null;
+            setComment(e.target.value);
+          }}
           rows={3}
           className="w-full p-3 rounded-xl text-sm outline-none resize-none transition-all"
           style={{

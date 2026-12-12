@@ -12,6 +12,8 @@ export interface IdempotencyRecord {
   uid: string;
   result: unknown | null;
   status: "processing" | "completed";
+  operation?: string;
+  fingerprint?: string;
   createdAt: FirebaseFirestore.Timestamp;
   ttl: FirebaseFirestore.Timestamp;
 }
@@ -28,7 +30,8 @@ const IDEMPOTENCY_TTL_HOURS = 24;
  */
 export async function claimIdempotencyKey(
   key: string,
-  uid: string
+  uid: string,
+  binding?: { operation: string; fingerprint: string }
 ): Promise<{ isDuplicate: boolean; existingResult: unknown | null; isProcessing: boolean }> {
   if (!key) {
     return { isDuplicate: false, existingResult: null, isProcessing: false };
@@ -46,6 +49,9 @@ export async function claimIdempotencyKey(
 
       if (snap.exists) {
         const data = snap.data() as IdempotencyRecord;
+        if (binding && (data.operation !== binding.operation || data.fingerprint !== binding.fingerprint)) {
+          return { isDuplicate: true, existingResult: { __idempotencyConflict: true }, isProcessing: false };
+        }
         return { 
           isDuplicate: true, 
           existingResult: data.status === "completed" ? data.result : null,
@@ -59,6 +65,7 @@ export async function claimIdempotencyKey(
         uid,
         result: null,
         status: "processing",
+        ...(binding ? { operation: binding.operation, fingerprint: binding.fingerprint } : {}),
         createdAt: now,
         ttl: Timestamp.fromMillis(now.toMillis() + ttlMs),
       });
