@@ -72,21 +72,23 @@ npx tsx scripts/bootstrap-first-admin.ts --uid=<your-firebase-uid>
 
 | Module | Description | Status |
 |--------|-------------|--------|
-| 1 | Database, Firestore Rules, Storefront Split | ✅ Done |
-| 2 | Customer Frontend (Pages, Components, Contexts) | ✅ Done |
-| 3 | Payments (Razorpay, Webhooks, Order API) | ✅ Done |
-| 4 | Kitchen Dashboard + Order Status | ⏳ |
-| 5 | Driver View + Invoice | ⏳ |
-| 6 | Super Admin Platform | ⏳ |
-| 7 | Merchant Onboarding | ⏳ |
-| 8 | Auth & Role Management | ⏳ |
-| 9 | Security Layer | ⏳ |
-| 10 | Scalability Layer | ⏳ |
-| 11 | SEO & Discovery | ⏳ |
-| 12 | Notification System | ⏳ |
-| 13 | Analytics Engine | ⏳ |
-| 14 | Coupon & Loyalty System | ⏳ |
-| 15 | AI Module (Optional) | ⏳ |
+| 1 | Database, Firestore Rules, Storefront Split | ✅ Implemented (Rules deployment pending) |
+| 2 | Customer Frontend (Pages, Components, Contexts) | ✅ Implemented |
+| 3 | Payments (Razorpay, Webhooks, Order API) | ✅ Implemented (Async refund webhook deferred) |
+| 4 | Kitchen Dashboard + Order Status | ✅ Implemented |
+| 5 | Driver View + Invoice | ✅ Implemented |
+| 6 | Super Admin Platform | ✅ Implemented (GCS backups disabled `503`) |
+| 7 | Merchant Onboarding | ✅ Implemented (`/hotel/settings` Coming Soon) |
+| 8 | Auth & Role Management | ✅ Implemented |
+| 9 | Security Layer | ✅ Implemented (Storage/Firestore rules deploy pending) |
+| 10 | Scalability Layer | ✅ Implemented (500-user broadcast cap) |
+| 11 | SEO & Discovery | ✅ Implemented |
+| 12 | Notification System | ✅ Implemented |
+| 13 | Analytics Engine | ✅ Implemented |
+| 14 | Coupon & Loyalty System | ✅ Implemented |
+| 15 | AI Module (Optional) | ⚙️ Heuristic Active; Chat & LLM Disabled |
+
+> **Current Verification Note:** Batches 1–6 repository fixes pass `npx tsc --noEmit`, `npx eslint .`, and `npm test` (35/35). Vercel production deployments are active on `vercel.app` (Batch 5 `767959f`; Batch 6 pending push/verification). Live end-to-end verification and Firebase Firestore/Storage rules deployment remain pending.
 
 ## Project Structure
 

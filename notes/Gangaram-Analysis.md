@@ -44,18 +44,24 @@
 
 ---
 
-### d) V1, V2, V3 Status Summary
-- **V1 (Core Direct Ordering Engine):** **100% Completed** — Storefront, OTP Auth, Razorpay Route split payments, Kitchen Kanban, Driver PIN Delivery, RBAC.
-- **V2 (Marketing & Campaign System):** **100% Completed** — Campaign Engine, Featured Sections, Banners, Smart Coupons, Super Admin Marketing Controls.
-- **V3 (Extended Business Governance & Operational Insights):** **Completed in Recent Commits**
-  - **Vision / Governance (M1.1):** Extended Business Layer (Tenant Rules & Auth)
+### d) V1, V2, V3 & Batches 1–6 Implementation Status
+- **V1 (Core Direct Ordering Engine):** **Implemented (Batches 1–6 Hardened)** — Storefront, OTP Auth, Razorpay Route split payments, Kitchen Kanban, Driver PIN Delivery, RBAC. (`/hotel/settings` is an honest Coming Soon notice directing to `/hotel/branch`.)
+- **V2 (Marketing & Campaign System):** **Implemented (Batch 4 Hardened)** — Campaign Engine, Featured Sections, Banners, Smart Coupons, Super Admin Marketing Controls.
+- **V3 (Extended Business Governance & Operational Insights):** **Implemented (Batch 5 Authorization Hardened)**
+  - **Vision / Governance (M1.1):** Extended Business Layer (Tenant Rules & Auth — `35/35` Vitest passing)
   - **Feature / Analytics (A1-A3):** Branch Performance, Cross-Branch Comparison & Customer Behavior Analytics
   - **Architecture / Reliability (B1-B3):** Operational Failure Detection, Incident Escalation & Platform Health Dashboard
 
+#### Verification & Disabled/Pending Scope
+- **Automated Checks:** `npx tsc --noEmit` PASS, `npx eslint .` PASS, `npm test` 35/35 PASS.
+- **Production Deployment:** Vercel production deployments active through Batch 5 (`767959f`, https://gangaram-dairy-3hxmkenvx-sita-ram1.vercel.app); Batch 6 deployment pending push & verification.
+- **Pending Verification & Rollout:** Live end-to-end browser/user-journey verification (pending after Batch 6); Firebase Firestore rules and Storage rules deployment pending.
+- **Disabled / Deferred:** GCS backups/restore (`503` disabled), AI support chat (`503` disabled), LLM recommendations (disabled; heuristic mode active), automatic Razorpay refund webhook settlement & dedicated `refund_pending` `OrderStatus` (not implemented).
+
 ---
 
-### e) 3 Improvements Needed
-1. **Production Deployment & Keys:** Staging se Vercel Live domain par migrate karna aur production keys (Razorpay Live, SMS/WhatsApp gateways) configure karna.
+### e) Remaining Work & Infrastructure Needed
+1. **Live Verification, Rules & Production Keys:** Live E2E user-journey verification (after Batch 6), Firestore/Storage rules deployment, custom domain setup, aur production keys (Razorpay Live, SMS/WhatsApp gateways, optional GCS/Anthropic keys) configure karna.
 2. **Distributed Queue for Notifications:** Large-scale user broadcasts (>500 notifications) ke liye Upstash QStash ya BullMQ integration.
 3. **Pessimistic Coupon Locks:** High-concurrency flash sales ke waqt coupon reservation ko Redis locks dwara handle karna.
 

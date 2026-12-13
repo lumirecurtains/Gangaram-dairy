@@ -7,7 +7,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAuth, getAuthErrorStatus } from "@/lib/api/verifyAuth";
-import { getRecommendationEngine } from "@/lib/ai/getRecommendationEngine";
+import { HeuristicRecommendationEngine } from "@/lib/ai/HeuristicRecommendationEngine";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import type { RecommendedItem } from "@/lib/ai/RecommendationEngine";
 
@@ -46,21 +46,23 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Rate limit exceeded" }, { status: 429 });
     }
 
-    // Get the recommendation engine from the factory
-    // If provider is "none", returns HeuristicRecommendationEngine (free, no API)
-    // If LLM fails, it throws — we catch and return empty gracefully
+    // Run the functional tenant-scoped heuristic engine directly (LLM recommendations are not configured).
     let recommendations: RecommendedItem[] = [];
+    let engineMode: "heuristic" | "unavailable" = "unavailable";
     try {
-      const engine = await getRecommendationEngine();
+      const engine = new HeuristicRecommendationEngine();
       recommendations = await engine.getRecommendations(merchantId, itemId);
+      engineMode = "heuristic";
     } catch {
       // Graceful degradation — AI module never blocks the user
       recommendations = [];
+      engineMode = "unavailable";
     }
 
     return NextResponse.json({
       merchantId,
       itemId: itemId || null,
+      engine: engineMode,
       count: recommendations.length,
       recommendations,
     });
