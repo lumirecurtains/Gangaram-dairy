@@ -100,19 +100,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(responseData);
     }
 
-    // Verify merchant has Razorpay account
-    const merchantSnap = await db.collection("merchants").doc(orderData.merchantId).get();
-    const merchantData = merchantSnap.data();
-    if (!merchantData?.razorpayAccountId) {
-      return NextResponse.json(
-        { error: "MERCHANT_NOT_PAYOUT_READY: Restaurant is not set up for payments yet" },
-        { status: 400 }
-      );
-    }
-
-    // Create Razorpay order
-    const razorpayKeyId = process.env.RAZORPAY_KEY_ID;
-    const razorpayKeySecret = process.env.RAZORPAY_KEY_SECRET;
+    // Validate Razorpay server credentials and Preview-only fallback guard before calling Razorpay.
+    const razorpayKeyId = process.env.RAZORPAY_KEY_ID?.trim() || "";
+    const razorpayKeySecret = process.env.RAZORPAY_KEY_SECRET?.trim() || "";
+    const publicRazorpayKeyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID?.trim() || "";
 
     if (!razorpayKeyId || !razorpayKeySecret) {
       return NextResponse.json(
@@ -121,7 +112,78 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const isPreviewEnv = process.env.VERCEL_ENV === "preview";
+    if (
+      isPreviewEnv &&
+      (!razorpayKeyId.startsWith("rzp_test_") || publicRazorpayKeyId !== razorpayKeyId)
+    ) {
+      return NextResponse.json(
+        { error: "Payment provider unavailable. Preview test key configuration is invalid." },
+        { status: 503 }
+      );
+    }
+
+    // Verify merchant & platform Razorpay Route account configuration
+    const merchantSnap = await db.collection("merchants").doc(orderData.merchantId).get();
+    const merchantData = merchantSnap.data();
+
+    const merchantRazorpayAccountId =
+      typeof merchantData?.razorpayAccountId === "string"
+        ? merchantData.razorpayAccountId.trim()
+        : "";
+    const platformRazorpayAccountId =
+      process.env.RAZORPAY_PLATFORM_ACCOUNT_ID?.trim() || "";
+
+    const hasCompleteRouteConfig =
+      merchantRazorpayAccountId.length > 0 && platformRazorpayAccountId.length > 0;
+
+    // Preview-only Standard Test Checkout fallback (never enabled in Production or local dev)
+    const canUsePreviewStandardFallback =
+      isPreviewEnv &&
+      razorpayKeyId.startsWith("rzp_test_") &&
+      publicRazorpayKeyId === razorpayKeyId;
+
+    if (!hasCompleteRouteConfig && !canUsePreviewStandardFallback) {
+      if (!merchantRazorpayAccountId) {
+        return NextResponse.json(
+          { error: "MERCHANT_NOT_PAYOUT_READY: Restaurant is not set up for payments yet" },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json(
+        { error: "Payment routing configuration is incomplete." },
+        { status: 503 }
+      );
+    }
+
     let razorpayOrderId: string;
+
+    const razorpayOrderPayload: Record<string, unknown> = {
+      amount: Math.round(orderData.grandTotal * 100), // paise
+      currency: "INR",
+      receipt: orderRef.id,
+      notes: {
+        merchantId: orderData.merchantId,
+        userId: user.uid,
+      },
+    };
+
+    if (hasCompleteRouteConfig) {
+      razorpayOrderPayload.transfers = [
+        {
+          account: merchantRazorpayAccountId,
+          amount: Math.round(orderData.hotelShare * 100),
+          currency: "INR",
+          notes: { type: "hotel_share" },
+        },
+        {
+          account: platformRazorpayAccountId,
+          amount: Math.round(orderData.riderShare * 100),
+          currency: "INR",
+          notes: { type: "rider_share" },
+        },
+      ];
+    }
 
     // Real Razorpay API call
     const razorpayRes = await fetch("https://api.razorpay.com/v1/orders", {
@@ -130,34 +192,11 @@ export async function POST(request: NextRequest) {
         "Content-Type": "application/json",
         Authorization: `Basic ${Buffer.from(`${razorpayKeyId}:${razorpayKeySecret}`).toString("base64")}`,
       },
-      body: JSON.stringify({
-        amount: Math.round(orderData.grandTotal * 100), // paise
-        currency: "INR",
-        receipt: orderRef.id,
-        notes: {
-          merchantId: orderData.merchantId,
-          userId: user.uid,
-        },
-        // Route transfers
-        transfers: [
-          {
-            account: merchantData.razorpayAccountId,
-            amount: Math.round(orderData.hotelShare * 100),
-            currency: "INR",
-            notes: { type: "hotel_share" },
-          },
-          {
-            account: process.env.RAZORPAY_PLATFORM_ACCOUNT_ID || "",
-            amount: Math.round(orderData.riderShare * 100),
-            currency: "INR",
-            notes: { type: "rider_share" },
-          },
-        ],
-      }),
+      body: JSON.stringify(razorpayOrderPayload),
     });
 
     if (!razorpayRes.ok) {
-      const errData = await razorpayRes.json();
+      const errData = await razorpayRes.json().catch(() => ({}));
       throw new Error(`Razorpay error: ${errData.error?.description || "Unknown"}`);
     }
 
