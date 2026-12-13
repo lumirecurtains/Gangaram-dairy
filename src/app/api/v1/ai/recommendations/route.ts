@@ -6,7 +6,7 @@
 // ============================================================
 
 import { NextRequest, NextResponse } from "next/server";
-import { verifyAuth } from "@/lib/api/verifyAuth";
+import { verifyAuth, getAuthErrorStatus } from "@/lib/api/verifyAuth";
 import { getRecommendationEngine } from "@/lib/ai/getRecommendationEngine";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import type { RecommendedItem } from "@/lib/ai/RecommendationEngine";
@@ -27,9 +27,19 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Merchant scoping: merchant_staff can only see their own merchant
-    const isMerchantStaff = user.isMerchantStaff && user.merchantId === merchantId;
-    const isSuperAdmin = user.isSuperAdmin;
+    // Merchant scoping: super_admin has platform scope; merchant_staff/hotel_admin are restricted to their own merchant
+    const isAuthorizedMerchantUser =
+      (user.isMerchantStaff || user.isHotelAdmin) &&
+      typeof user.merchantId === "string" &&
+      user.merchantId === merchantId;
+    const isSuperAdmin = user.isSuperAdmin === true;
+
+    if (!isAuthorizedMerchantUser && !isSuperAdmin) {
+      return NextResponse.json(
+        { error: "Forbidden" },
+        { status: 403 }
+      );
+    }
 
     const rl = await checkRateLimit(user.uid, "ai:recommendations");
     if (!rl.allowed) {
@@ -55,10 +65,13 @@ export async function GET(request: NextRequest) {
       recommendations,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json(
-      { error: message },
-      { status: message.includes("Authorization") ? 401 : 500 }
-    );
+    const status = getAuthErrorStatus(err);
+    const message =
+      status === 401 || status === 403
+        ? err instanceof Error
+          ? err.message
+          : "Unauthorized"
+        : "Internal server error";
+    return NextResponse.json({ error: message }, { status });
   }
 }

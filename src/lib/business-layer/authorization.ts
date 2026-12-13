@@ -74,6 +74,11 @@ function authorizeHotelAdmin(
   resourceType: ResourceType,
   targetBranchId?: string
 ): AuthorizationResult {
+  // Cross-branch comparison is explicitly forbidden for Hotel Admin
+  if (resourceType === 'CROSS_BRANCH_COMPARISON') {
+    return { allowed: false, reason: 'Cross-branch comparison restricted to Platform Owner' };
+  }
+
   // Hotel Admin is strictly scoped to their own branches
   const allowedResources: ResourceType[] = [
     'BRANCH_PERFORMANCE',
@@ -87,11 +92,6 @@ function authorizeHotelAdmin(
       allowed: false, 
       reason: `Hotel Admin cannot access ${resourceType}` 
     };
-  }
-
-  // Cross-branch comparison is explicitly forbidden for Hotel Admin
-  if (resourceType === 'CROSS_BRANCH_COMPARISON') {
-    return { allowed: false, reason: 'Cross-branch comparison restricted to Platform Owner' };
   }
 
   // Validate branch scope
