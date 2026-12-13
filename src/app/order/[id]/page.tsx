@@ -24,6 +24,7 @@ interface OrderData {
   subTotal: number;
   deliveryFee: number;
   grandTotal: number;
+  discountPercent?: number;
   items: Array<{ name: string; qty: number; ourPrice: number }>;
   deliveryAddress: { flat: string; street: string; city: string };
   createdAt: { toMillis: () => number } | { seconds: number };
@@ -150,8 +151,16 @@ export default function OrderConfirmationPage() {
   const isPending = order.status === "pending_payment";
   const isPaymentFailed = order.status === "payment_failed";
   const isDelivered = order.status === "delivered";
-  const canReview = isDelivered && !reviewSubmitted;
+  const canReview = isDelivered && !order.hasBeenReviewed && !reviewSubmitted;
   const alreadyReviewed = isDelivered && (order.hasBeenReviewed || reviewSubmitted);
+  const discountPercent =
+    typeof order.discountPercent === "number" &&
+    Number.isFinite(order.discountPercent) &&
+    order.discountPercent > 0
+      ? order.discountPercent
+      : 0;
+  const discount =
+    discountPercent > 0 ? Math.floor(order.subTotal * (discountPercent / 100)) : 0;
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -230,7 +239,12 @@ export default function OrderConfirmationPage() {
         </div>
 
         {/* Payment Summary */}
-        <PaymentSummary subTotal={order.subTotal} deliveryFee={order.deliveryFee} grandTotal={order.grandTotal} />
+        <PaymentSummary
+          subTotal={order.subTotal}
+          deliveryFee={order.deliveryFee}
+          discount={discount}
+          grandTotal={order.grandTotal}
+        />
 
         {/* Delivery Address */}
         <div className="rounded-xl p-4 mt-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>

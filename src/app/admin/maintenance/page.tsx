@@ -23,6 +23,7 @@ export default function AdminMaintenancePage() {
       const token = await user?.getIdToken();
       // Fetch platform settings via health check or branch endpoint
       const res = await fetch("/api/v1/health", {
+        cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
@@ -79,13 +80,13 @@ export default function AdminMaintenancePage() {
     }
   };
 
-  // Handle Manual Maintenance Cleanup Trigger calling existing endpoint /api/v1/cron/cleanup-idempotency-keys
+  // Handle Manual Maintenance Cleanup Trigger calling authenticated admin endpoint
   const handleTriggerCleanup = async () => {
     setRunningCleanup(true);
     setLastCleanupResult(null);
     try {
       const token = await user?.getIdToken();
-      const res = await fetch("/api/v1/cron/cleanup-idempotency-keys", {
+      const res = await fetch("/api/v1/admin/maintenance/cleanup", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,

@@ -35,13 +35,14 @@ export const MenuItemCard = memo(function MenuItemCard({
   const [animating, setAnimating] = useState(false);
 
   const handleAdd = useCallback(() => {
+    if (!isAvailable) return;
     setAnimating(true);
     addItem(
       { itemId, name, ourPrice, aggregatorPrice, baseCost, hotelProfit, qty: 1, imageUrl },
       merchantId, merchantName
     );
     setTimeout(() => setAnimating(false), 350);
-  }, [itemId, name, ourPrice, aggregatorPrice, baseCost, hotelProfit, imageUrl, merchantId, merchantName, addItem]);
+  }, [isAvailable, itemId, name, ourPrice, aggregatorPrice, baseCost, hotelProfit, imageUrl, merchantId, merchantName, addItem]);
 
   return (
     <div
@@ -147,7 +148,10 @@ export const MenuItemCard = memo(function MenuItemCard({
                 {qty}
               </span>
               <button
-                onClick={() => updateQty(itemId, qty + 1)}
+                onClick={() => {
+                  if (!isAvailable) return;
+                  updateQty(itemId, qty + 1);
+                }}
                 disabled={!isAvailable}
                 className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-lg flex items-center justify-center text-white transition-all hover:scale-110 active:scale-95 disabled:opacity-40"
                 style={{ background: "var(--primary)" }}

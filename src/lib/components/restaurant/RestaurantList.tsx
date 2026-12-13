@@ -93,7 +93,16 @@ export function RestaurantList() {
   }).filter(Boolean) as (StorefrontDoc & { matchingDishes?: string[] })[];
 
   if (loading) {
-    if (error) {
+    return (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <RestaurantCardSkeleton key={i} />
+        ))}
+      </div>
+    );
+  }
+
+  if (error) {
     return (
       <div className="text-center py-16 border rounded-2xl" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
         <AlertCircle className="w-16 h-16 mx-auto mb-4 text-red-500 opacity-80" />
@@ -108,15 +117,6 @@ export function RestaurantList() {
         >
           Try Again
         </button>
-      </div>
-    );
-  }
-
-  return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <RestaurantCardSkeleton key={i} />
-        ))}
       </div>
     );
   }

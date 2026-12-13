@@ -65,7 +65,16 @@ export function CouponSlot({ merchantId, menuItems }: CouponSlotProps) {
 
     return coupons.filter(c => {
       // Don't show expired coupons
-      const isExpired = c.expiresAt?._seconds ? (c.expiresAt._seconds * 1000) < Date.now() : false;
+      const ts = c.expiresAt as { toMillis?: () => number; seconds?: number; _seconds?: number } | null | undefined;
+      const expiresMs =
+        typeof ts?.toMillis === "function"
+          ? ts.toMillis()
+          : typeof ts?.seconds === "number"
+            ? ts.seconds * 1000
+            : typeof ts?._seconds === "number"
+              ? ts._seconds * 1000
+              : null;
+      const isExpired = expiresMs !== null && expiresMs < Date.now();
       if (isExpired) return false;
 
       // Use the pure resolver

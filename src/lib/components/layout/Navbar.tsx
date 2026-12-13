@@ -21,15 +21,17 @@ export function Navbar() {
 
   useEffect(() => {
     let isMounted = true;
-    fetch("/api/v1/health")
+    fetch("/api/v1/health", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
-        if (isMounted && data.maintenanceMode) {
-          setMaintenanceMode(true);
-          setMaintenanceMessage(
-            data.maintenanceMessage || "Platform is under scheduled maintenance. Ordering may be affected."
-          );
-        }
+        if (!isMounted) return;
+        const active = Boolean(data.maintenanceMode);
+        setMaintenanceMode(active);
+        setMaintenanceMessage(
+          active
+            ? data.maintenanceMessage || "Platform is under scheduled maintenance. Ordering may be affected."
+            : ""
+        );
       })
       .catch(() => {});
     return () => {

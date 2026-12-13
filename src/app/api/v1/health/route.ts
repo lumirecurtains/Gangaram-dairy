@@ -13,12 +13,36 @@ export async function GET(request: NextRequest) {
 
   // Basic Liveness Probe (Public HTTP 200 for load balancers / monitoring probes)
   if (!isDiagnostic) {
-    return NextResponse.json({
-      status: "ok",
-      timestamp: new Date().toISOString(),
-      service: "gangaram-api",
-      version: "3.0.0",
-    });
+    let maintenanceMode = false;
+    let maintenanceMessage: string | null = null;
+
+    try {
+      getAdminApp();
+      const db = getFirestore();
+      const settingsSnap = await db.collection("platformSettings").doc("global").get();
+      if (settingsSnap.exists) {
+        const settingsData = settingsSnap.data();
+        maintenanceMode = Boolean(settingsData?.maintenanceMode);
+        maintenanceMessage =
+          typeof settingsData?.maintenanceMessage === "string"
+            ? settingsData.maintenanceMessage
+            : null;
+      }
+    } catch {
+      // Preserve HTTP 200 public liveness response without exposing internal errors.
+    }
+
+    return NextResponse.json(
+      {
+        status: "ok",
+        timestamp: new Date().toISOString(),
+        service: "gangaram-api",
+        version: "3.0.0",
+        maintenanceMode,
+        maintenanceMessage,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   }
 
   // Diagnostic Probe (Authenticated & Restricted to Super Admin / Support Agent)

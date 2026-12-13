@@ -71,6 +71,15 @@ interface RestaurantPageClientProps {
   initialError: string | null;
 }
 
+function toTimestampMs(value: unknown): number | null {
+  if (!value || typeof value !== "object") return null;
+  const ts = value as { toMillis?: () => number; seconds?: number; _seconds?: number };
+  if (typeof ts.toMillis === "function") return ts.toMillis();
+  if (typeof ts.seconds === "number") return ts.seconds * 1000;
+  if (typeof ts._seconds === "number") return ts._seconds * 1000;
+  return null;
+}
+
 export default function RestaurantPageClient({
   initialStorefront,
   initialError,
@@ -143,8 +152,8 @@ export default function RestaurantPageClient({
       const now = Date.now();
       const allDocs = [...merchantDocs, ...globalDocs];
       const validBanners = allDocs.filter(b => {
-        const startMs = b.startDate?._seconds ? b.startDate._seconds * 1000 : 0;
-        const endMs = b.endDate?._seconds ? b.endDate._seconds * 1000 : Infinity;
+        const startMs = toTimestampMs(b.startDate) ?? 0;
+        const endMs = toTimestampMs(b.endDate) ?? Infinity;
         return now >= startMs && now <= endMs;
       });
       const uniqueBanners = Array.from(new Map(validBanners.map(item => [item.id, item])).values());
@@ -246,25 +255,7 @@ export default function RestaurantPageClient({
     }
   }, [coupons, user, cartItems]);
 
-  // Handle initial error
-  if (initialError) {
-    return (
-      <div className="min-h-screen flex flex-col">
-        <Navbar />
-        <main id="main-content" className="flex-1 flex items-center justify-center px-4">
-          <div className="text-center">
-            <AlertCircle className="w-16 h-16 mx-auto mb-4 opacity-30" style={{ color: "var(--text-secondary)" }} />
-            <h2 className="text-xl font-bold mb-2 heading-tight">Restaurant not found</h2>
-            <Link href="/" className="text-sm font-medium" style={{ color: "var(--primary)" }}>
-              Go home
-            </Link>
-          </div>
-        </main>
-      </div>
-    );
-  }
-
-  // Derived state for Search & Categories
+  // Derived state for Search & Categories (must run unconditionally before any early return)
   const categories = useMemo(() => [...new Set(menuItems.map((item) => item.category))], [menuItems]);
 
   const filteredItems = useMemo(() => {
@@ -286,6 +277,24 @@ export default function RestaurantPageClient({
     
     return items;
   }, [menuItems, searchQuery, selectedCategory]);
+
+  // Handle initial error
+  if (initialError) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar />
+        <main id="main-content" className="flex-1 flex items-center justify-center px-4">
+          <div className="text-center">
+            <AlertCircle className="w-16 h-16 mx-auto mb-4 opacity-30" style={{ color: "var(--text-secondary)" }} />
+            <h2 className="text-xl font-bold mb-2 heading-tight">Restaurant not found</h2>
+            <Link href="/" className="text-sm font-medium" style={{ color: "var(--primary)" }}>
+              Go home
+            </Link>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   // Compute aggregator metrics from available menu items
   const totalAggregatorPrice = menuItems.reduce((sum, item) => sum + (item.aggregatorPrice || item.ourPrice), 0);
@@ -406,6 +415,7 @@ export default function RestaurantPageClient({
                       merchantName={storefront.name}
                       baseCost={item.baseCost}
                       hotelProfit={item.hotelProfit}
+                      isAvailable={item.isAvailable === true}
                       isHighlighted={highlightedProduct === item.id}
                     />
                   ))
