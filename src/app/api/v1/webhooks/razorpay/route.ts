@@ -135,18 +135,21 @@ async function resumeMerchantNotification(
   const orderRef = db.collection("orders").doc(orderId);
   const leaseId = `${paymentId}:${crypto.randomUUID()}`;
   const now = Date.now();
-  const claimed = await db.runTransaction(async tx => {
+  const claimState = await db.runTransaction(async tx => {
     const snap = await tx.get(orderRef);
     const order = snap.data();
     const effects = order?.fulfillmentEffects as Record<string, unknown> | undefined;
-    if (!order || order.status !== "paid" || order.paymentId !== paymentId || effects?.paymentId !== paymentId) return false;
-    if (effects.merchantNotification === "sent" || effects.merchantNotification === "not_required") return false;
+    if (!order || order.status !== "paid" || order.paymentId !== paymentId || effects?.paymentId !== paymentId) return "ineligible" as const;
+    if (effects.merchantNotification === "sent") return "already_sent" as const;
+    if (effects.merchantNotification === "not_required") return "not_required" as const;
     const lease = effects.merchantNotificationLease as { expiresAt?: number } | undefined;
-    if (lease && Number(lease.expiresAt) > now) return false;
+    if (lease && Number(lease.expiresAt) > now) return "pending_or_sent" as const;
     tx.update(orderRef, { "fulfillmentEffects.merchantNotification": "processing", "fulfillmentEffects.merchantNotificationLease": { id: leaseId, expiresAt: now + 120000 } });
-    return true;
+    return "claimed" as const;
   });
-  if (!claimed) return { name: "merchantNotification", status: "pending_or_sent" };
+  if (claimState === "already_sent") return { name: "merchantNotification", status: "sent" };
+  if (claimState === "not_required") return { name: "merchantNotification", status: "not_required" };
+  if (claimState !== "claimed") return { name: "merchantNotification", status: "pending_or_sent" };
 
   // External dispatch intentionally occurs outside Firestore transaction callbacks.
   try {
@@ -330,13 +333,22 @@ async function handlePaymentCaptured(
         return { type: "error", error: "Amount mismatch", status: 400 };
       }
 
+      const fulfillmentEffects = {
+        paymentId,
+        createdAt: providerCreatedAt,
+        notification: "pending",
+        coupon: orderData.couponCode ? "pending" : "not_required",
+        analytics: "pending",
+        loyalty: "pending",
+        merchantNotification: "pending",
+      };
+      const updatedAt = Timestamp.now();
+
       t.update(orderDoc.ref, {
-        status: "paid", paymentId, updatedAt: Timestamp.now(),
-        fulfillmentEffects: {
-          paymentId, createdAt: providerCreatedAt,
-          notification: "pending", coupon: orderData.couponCode ? "pending" : "not_required",
-          analytics: "pending", loyalty: "pending", merchantNotification: "pending",
-        },
+        status: "paid",
+        paymentId,
+        updatedAt,
+        fulfillmentEffects,
       });
 
       const auditLogRef = db.collection("auditLogs").doc();
@@ -349,7 +361,17 @@ async function handlePaymentCaptured(
         timestamp: Timestamp.now(),
       });
 
-      return { type: "success", orderDoc, orderData };
+      return {
+        type: "success",
+        orderDoc,
+        orderData: {
+          ...orderData,
+          status: "paid",
+          paymentId,
+          updatedAt,
+          fulfillmentEffects,
+        },
+      };
     });
 
     if (result.type === "error") {
@@ -375,7 +397,7 @@ async function handlePaymentCaptured(
     }
 
     const capturedAt = providerCreatedAt;
-    if (!Number.isFinite(capturedAt) || capturedAt <= 0 || orderData.paymentId !== paymentId) {
+    if (!Number.isFinite(capturedAt) || capturedAt <= 0 || orderData.status !== "paid" || orderData.paymentId !== paymentId) {
       return NextResponse.json({ error: "Captured payment metadata is invalid" }, { status: 400 });
     }
     const results = await resumeInternalEffects(db, orderDoc.id, orderData, paymentId, capturedAt);
