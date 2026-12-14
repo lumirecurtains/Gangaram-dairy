@@ -61,7 +61,7 @@ Creates a demo restaurant "Gangaram Restaurant" with menu items.
 ### Bootstrap First Admin
 
 ```bash
-npx tsx scripts/bootstrap-first-admin.ts --uid=<your-firebase-uid>
+npx tsx scripts/promote-super-admin.ts --uid=<your-firebase-uid>
 ```
 
 ## Build Order
