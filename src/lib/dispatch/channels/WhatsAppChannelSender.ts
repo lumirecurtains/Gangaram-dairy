@@ -29,8 +29,8 @@ export class WhatsAppChannelSender implements ChannelSender {
       }
     }
 
-    const url = process.env.WHATSAPP_API_URL;
-    const apiKey = process.env.WHATSAPP_API_KEY;
+    const url = process.env.WHATSAPP_API_URL?.trim();
+    const apiKey = process.env.WHATSAPP_API_KEY?.trim();
 
 
 
@@ -44,7 +44,7 @@ export class WhatsAppChannelSender implements ChannelSender {
     }
 
     if (!url || !apiKey) {
-      if (process.env.NODE_ENV === 'development') {
+      if (process.env.NODE_ENV === "development") {
         console.log(`[DEV_SIMULATION] WhatsApp sent to ${job.payload.phoneNumber}: ${messageBody}`);
         return {
           success: true,
@@ -54,6 +54,34 @@ export class WhatsAppChannelSender implements ChannelSender {
           lastError: null,
         };
       }
+
+      if (
+        process.env.VERCEL_ENV === "preview" &&
+        process.env.WHATSAPP_PREVIEW_MOCK === "true"
+      ) {
+        console.info(
+          JSON.stringify({
+            level: "info",
+            mock: true,
+            simulated: true,
+            channel: "whatsapp",
+            env: "preview",
+            message: "[PREVIEW_MOCK_DISPATCH] Simulated WhatsApp dispatch (no real message sent)",
+            jobId: job.id,
+            jobType: job.type,
+            orderId: job.payload.orderId ?? null,
+            merchantId: job.payload.merchantId ?? null,
+          })
+        );
+        return {
+          success: true,
+          jobId: job.id,
+          jobType: job.type,
+          attempts: 1,
+          lastError: null,
+        };
+      }
+
       return {
         success: false,
         jobId: job.id,
