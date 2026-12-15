@@ -116,6 +116,16 @@ service cloud.firestore {
       }
     }
 
+    match /riderStates/{riderUid} {
+      allow read: if request.auth != null
+                  && (request.auth.uid == riderUid || request.auth.token.super_admin == true);
+      allow write: if false;
+    }
+
+    match /dispatchConfig/{configId} {
+      allow read, write: if false;
+    }
+
     match /{path=**} {
       match /roleAssignments/{document} { allow read: if request.auth.token.super_admin == true; allow write: if false; }
       match /platformMetrics/{document} { allow read: if request.auth.token.super_admin == true; allow write: if false; }

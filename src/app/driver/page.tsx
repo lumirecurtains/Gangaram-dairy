@@ -13,6 +13,7 @@ import { Loader2, Bike, PackageCheck, AlertCircle, WifiOff } from "lucide-react"
 import { useRouter } from "next/navigation";
 
 import { DeliveryProofCapture } from "@/lib/components/driver/DeliveryProofCapture";
+import { RiderPresenceControl } from "@/lib/components/driver/RiderPresenceControl";
 
 export default function DriverDashboardPage() {
   const { user, claims, loading: authLoading } = useAuth();
@@ -70,6 +71,7 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
   const [loadingDeliveries, setLoadingDeliveries] = useState(true);
   const [deliveriesOffline, setDeliveriesOffline] = useState(false);
   const isOffline = activeTab === "available" ? currentQueue?.offline : deliveriesOffline;
+  const hasActiveDeliveries = myDeliveries.some((order) => order.status === "out_for_delivery");
   const [transitioningId, setTransitioningId] = useState<string | null>(null);
 
   const [pinModalOrderId, setPinModalOrderId] = useState<string | null>(null);
@@ -174,6 +176,13 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
           <span>You are offline. Reconnecting...</span>
         </div>
       )}
+
+      {/* Rider Availability Presence */}
+      <RiderPresenceControl
+        user={user}
+        merchantId={merchantId}
+        hasActiveDeliveries={hasActiveDeliveries}
+      />
 
       {/* Tabs */}
       <div className="flex bg-[var(--surface)] p-1 rounded-xl border border-[var(--border)] mb-6 shadow-sm">
