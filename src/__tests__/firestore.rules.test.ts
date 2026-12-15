@@ -50,7 +50,7 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
     });
   }
 
-  it("1. allows same-merchant rider to accept an unclaimed ready order", async () => {
+  it("1. denies direct client order claim by same-merchant rider after Batch 2B server-claim cutover", async () => {
     await seedOrder("order-ready-m1", {
       userId: "customer-1",
       merchantId: "demo-merchant-1",
@@ -62,10 +62,31 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
       .firestore();
 
-    await assertSucceeds(
+    await assertFails(
       updateDoc(doc(riderDb, "orders", "order-ready-m1"), {
         status: "out_for_delivery",
         riderId: "rider-1",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-1",
+      })
+    );
+  });
+
+  it("1b. denies direct client delivery completion by assigned rider", async () => {
+    await seedOrder("order-transit-m1", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "out_for_delivery",
+      riderId: "rider-1",
+    });
+
+    const riderDb = testEnv
+      .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(riderDb, "orders", "order-transit-m1"), {
+        status: "delivered",
         updatedAt: new Date().toISOString(),
         updatedBy: "rider-1",
       })

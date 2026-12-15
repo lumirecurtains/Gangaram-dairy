@@ -46,27 +46,11 @@ service cloud.firestore {
                   || (request.auth != null && request.auth.token.rider == true && resource.data.riderId == request.auth.uid)
                   || (request.auth != null && request.auth.token.rider == true && resource.data.status == 'ready' && resource.data.riderId == null && request.auth.token.merchantId is string && resource.data.merchantId == request.auth.token.merchantId)
                   || (request.auth != null && request.auth.token.super_admin == true);
-      allow update: if (
-                      request.auth.token.merchant_staff == true
-                      && request.auth.token.merchantId == resource.data.merchantId
-                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'updatedBy', 'acceptedAt', 'readyAt'])
-                      && (request.resource.data.status == 'preparing' || request.resource.data.status == 'ready')
-                    ) || (
-                      request.auth != null
-                      && request.auth.token.rider == true
-                      && request.auth.token.merchantId is string
-                      && request.auth.token.merchantId.trim().size() > 0
-                      && request.auth.token.merchantId == request.auth.token.merchantId.trim()
-                      && resource.data.merchantId is string
-                      && resource.data.merchantId.trim().size() > 0
-                      && resource.data.merchantId == resource.data.merchantId.trim()
-                      && resource.data.merchantId == request.auth.token.merchantId
-                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'riderId', 'updatedAt', 'updatedBy'])
-                      && resource.data.status == 'ready'
-                      && request.resource.data.status == 'out_for_delivery'
-                      && resource.data.riderId == null
-                      && request.resource.data.riderId == request.auth.uid
-                    );
+      allow update: if request.auth != null
+                    && request.auth.token.merchant_staff == true
+                    && request.auth.token.merchantId == resource.data.merchantId
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'updatedBy', 'acceptedAt', 'readyAt'])
+                    && (request.resource.data.status == 'preparing' || request.resource.data.status == 'ready');
       allow delete: if false;
     }
 
