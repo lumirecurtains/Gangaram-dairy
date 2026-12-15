@@ -12,6 +12,9 @@ export const DEFAULT_DISPATCH_GLOBAL_CONFIG: DispatchPresenceConfig = {
   staleThresholdSeconds: 30,
 };
 
+export const DEFAULT_MAX_ACTIVE_ORDERS = 3;
+export const MAX_CONFIGURABLE_ACTIVE_ORDERS = 20;
+
 export interface ComputePresenceParams {
   availabilityStatus: RiderAvailabilityStatus;
   lastHeartbeatAtMs: number | null;
@@ -31,6 +34,8 @@ export interface RiderSelfPresenceDTO {
   lastOnlineAt: string | null;
   lastOfflineAt: string | null;
   hasActiveDeliveries: boolean;
+  activeOrderCount?: number;
+  effectiveMaxActiveOrders?: number;
   updatedAt: string | null;
 }
 
@@ -255,4 +260,57 @@ export function isDuplicateHeartbeat(
   }
   const elapsedSeconds = (nowMs - lastHeartbeatAtMs) / 1000;
   return elapsedSeconds >= 0 && elapsedSeconds < config.staleThresholdSeconds;
+}
+
+/**
+ * Validates whether a capacity value is a positive integer within operational bounds.
+ */
+export function isValidMaxActiveOrders(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= MAX_CONFIGURABLE_ACTIVE_ORDERS
+  );
+}
+
+/**
+ * Resolves a rider's global active-order ceiling across rider override, primary shop config, and global default.
+ */
+export function resolveEffectiveMaxActiveOrders(params: {
+  riderState?: { maxActiveOrdersOverride?: unknown } | null;
+  merchantConfig?: { maxActiveOrders?: unknown } | null;
+  globalConfig?: { maxActiveOrders?: unknown } | null;
+}): number {
+  if (isValidMaxActiveOrders(params.riderState?.maxActiveOrdersOverride)) {
+    return params.riderState.maxActiveOrdersOverride;
+  }
+  if (isValidMaxActiveOrders(params.merchantConfig?.maxActiveOrders)) {
+    return params.merchantConfig.maxActiveOrders;
+  }
+  if (isValidMaxActiveOrders(params.globalConfig?.maxActiveOrders)) {
+    return params.globalConfig.maxActiveOrders;
+  }
+  return DEFAULT_MAX_ACTIVE_ORDERS;
+}
+
+/**
+ * Normalizes and deduplicates an active order ID array while keeping canonical order.
+ */
+export function normalizeActiveOrderIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const trimmed = item.trim();
+      if (trimmed.length > 0 && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        normalized.push(trimmed);
+      }
+    }
+  }
+  return normalized;
 }

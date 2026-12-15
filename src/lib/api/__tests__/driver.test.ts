@@ -1,73 +1,68 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { ClaimOrderApiError, claimOrderViaApi } from "../driver";
 
-const mockTxUpdate = vi.fn();
-let mockOrderData: Record<string, unknown> | undefined;
-
-vi.mock("@/lib/firebase", () => ({
-  getFirebaseFirestore: () => ({ __db: true }),
-}));
-
-vi.mock("firebase/firestore", () => ({
-  collection: () => ({}),
-  query: () => ({}),
-  where: () => ({}),
-  onSnapshot: vi.fn(),
-  Timestamp: { fromMillis: (ms: number) => ({ ms }) },
-  serverTimestamp: () => "__CLIENT_SERVER_TIMESTAMP__",
-  doc: (_db: unknown, col: string, id: string) => ({ col, id }),
-  runTransaction: async (_db: unknown, cb: (tx: unknown) => Promise<void>) => {
-    const tx = {
-      get: async () => ({
-        exists: () => Boolean(mockOrderData),
-        data: () => mockOrderData,
-      }),
-      update: (ref: { col: string; id: string }, payload: Record<string, unknown>) => {
-        mockTxUpdate(ref, payload);
-      },
-    };
-    return cb(tx);
-  },
-}));
-
-import { acceptJobTransaction } from "../driver";
-
-describe("existing driver self-claim transaction compatibility (Batch 1)", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockOrderData = undefined;
-  });
-
-  it("claims an unclaimed ready order without depending on riderStates", async () => {
-    mockOrderData = {
-      status: "ready",
-      riderId: null,
-      merchantId: "demo-merchant-1",
-    };
-
-    await acceptJobTransaction("order-1", "rider-1");
-
-    expect(mockTxUpdate).toHaveBeenCalledTimes(1);
-    expect(mockTxUpdate).toHaveBeenCalledWith(
-      { col: "orders", id: "order-1" },
-      {
-        status: "out_for_delivery",
+describe("driver server claim API helper (Batch 2)", () => {
+  it("posts ACCEPT_JOB with Authorization and Idempotency-Key headers", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: "updated",
+        orderId: "order-1",
         riderId: "rider-1",
-        updatedAt: "__CLIENT_SERVER_TIMESTAMP__",
-        updatedBy: "rider-1",
-      }
-    );
+        currentStatus: "out_for_delivery",
+        activeOrderCount: 1,
+        effectiveMaxActiveOrders: 3,
+      }),
+    }));
+
+    const result = await claimOrderViaApi({
+      orderId: "order-1",
+      idToken: "token-123",
+      idempotencyKey: "idem-key-12345678",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(result).toEqual({
+      status: "updated",
+      orderId: "order-1",
+      riderId: "rider-1",
+      currentStatus: "out_for_delivery",
+      activeOrderCount: 1,
+      effectiveMaxActiveOrders: 3,
+    });
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/orders/order-1/delivery", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token-123",
+        "Idempotency-Key": "idem-key-12345678",
+      },
+      body: JSON.stringify({ action: "ACCEPT_JOB" }),
+    });
   });
 
-  it("rejects already-claimed orders unchanged", async () => {
-    mockOrderData = {
-      status: "ready",
-      riderId: "rider-other",
-      merchantId: "demo-merchant-1",
-    };
+  it("throws ClaimOrderApiError with status and code on 409 capacity or claim failure", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        error: "Maximum active delivery capacity reached (3/3).",
+        code: "CAPACITY_REACHED",
+      }),
+    }));
 
-    await expect(acceptJobTransaction("order-1", "rider-1")).rejects.toThrow(
-      "This order is no longer available."
-    );
-    expect(mockTxUpdate).not.toHaveBeenCalled();
+    await expect(
+      claimOrderViaApi({
+        orderId: "order-4",
+        idToken: "token-123",
+        idempotencyKey: "idem-key-99999999",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      })
+    ).rejects.toMatchObject({
+      name: "ClaimOrderApiError",
+      httpStatus: 409,
+      code: "CAPACITY_REACHED",
+    });
   });
 });

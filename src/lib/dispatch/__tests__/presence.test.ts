@@ -1,10 +1,14 @@
 import { describe, it, expect } from "vitest";
 import {
   DEFAULT_DISPATCH_GLOBAL_CONFIG,
+  DEFAULT_MAX_ACTIVE_ORDERS,
   computeRiderPresenceState,
   isDuplicateHeartbeat,
+  isValidMaxActiveOrders,
   isValidMerchantId,
+  normalizeActiveOrderIds,
   resolveDispatchPresenceConfig,
+  resolveEffectiveMaxActiveOrders,
   timestampToMillis,
   validateDispatchPresenceConfig,
 } from "../presence";
@@ -207,5 +211,38 @@ describe("dispatch presence state machine", () => {
       1_700_000_000_500
     );
     expect(timestampToMillis(null)).toBeNull();
+  });
+
+  it("resolves capacity precedence (rider > merchant > global > default 3) and deduplicates activeOrderIds", () => {
+    expect(DEFAULT_MAX_ACTIVE_ORDERS).toBe(3);
+    expect(isValidMaxActiveOrders(3)).toBe(true);
+    expect(isValidMaxActiveOrders(0)).toBe(false);
+    expect(isValidMaxActiveOrders(-2)).toBe(false);
+    expect(isValidMaxActiveOrders(2.5)).toBe(false);
+
+    expect(resolveEffectiveMaxActiveOrders({})).toBe(3);
+    expect(resolveEffectiveMaxActiveOrders({ globalConfig: { maxActiveOrders: 4 } })).toBe(4);
+    expect(
+      resolveEffectiveMaxActiveOrders({
+        merchantConfig: { maxActiveOrders: 2 },
+        globalConfig: { maxActiveOrders: 5 },
+      })
+    ).toBe(2);
+    expect(
+      resolveEffectiveMaxActiveOrders({
+        riderState: { maxActiveOrdersOverride: 6 },
+        merchantConfig: { maxActiveOrders: 2 },
+        globalConfig: { maxActiveOrders: 5 },
+      })
+    ).toBe(6);
+    expect(
+      resolveEffectiveMaxActiveOrders({
+        riderState: { maxActiveOrdersOverride: 0 },
+        merchantConfig: { maxActiveOrders: 2 },
+        globalConfig: { maxActiveOrders: 5 },
+      })
+    ).toBe(2);
+
+    expect(normalizeActiveOrderIds(["o1", " o2 ", "o1", "", null, 123])).toEqual(["o1", "o2"]);
   });
 });

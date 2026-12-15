@@ -3,13 +3,31 @@ import {
   query,
   where,
   onSnapshot,
-  runTransaction,
-  doc,
-  serverTimestamp,
   Timestamp
 } from "firebase/firestore";
 import { getFirebaseFirestore } from "../firebase";
 import { Order } from "../firestoreSchema";
+
+export interface ClaimOrderApiResult {
+  status: "updated" | "noop";
+  orderId: string;
+  riderId: string;
+  currentStatus: string;
+  activeOrderCount?: number;
+  effectiveMaxActiveOrders?: number;
+}
+
+export class ClaimOrderApiError extends Error {
+  readonly httpStatus: number;
+  readonly code?: string;
+
+  constructor(message: string, httpStatus: number, code?: string) {
+    super(message);
+    this.name = "ClaimOrderApiError";
+    this.httpStatus = httpStatus;
+    this.code = code;
+  }
+}
 
 export function subscribeToAvailableJobs(
   merchantId: string,
@@ -76,27 +94,42 @@ export function subscribeToMyDeliveries(
   });
 }
 
-export async function acceptJobTransaction(orderId: string, riderId: string) {
-  const db = getFirebaseFirestore();
-  const orderRef = doc(db, "orders", orderId);
-
-  await runTransaction(db, async (transaction) => {
-    const orderDoc = await transaction.get(orderRef);
-    if (!orderDoc.exists()) {
-      throw new Error("Order does not exist.");
-    }
-
-    const data = orderDoc.data() as Order;
-    
-    if (data.status !== "ready" || data.riderId !== null) {
-      throw new Error("This order is no longer available.");
-    }
-
-    transaction.update(orderRef, {
-      status: "out_for_delivery",
-      riderId: riderId,
-      updatedAt: serverTimestamp(),
-      updatedBy: riderId,
-    });
+/**
+ * Claims a ready order via the authoritative server-side atomic claim API.
+ */
+export async function claimOrderViaApi(params: {
+  orderId: string;
+  idToken: string;
+  idempotencyKey: string;
+  fetchImpl?: typeof fetch;
+}): Promise<ClaimOrderApiResult> {
+  const fetchFn = params.fetchImpl ?? fetch;
+  const res = await fetchFn(`/api/v1/orders/${params.orderId}/delivery`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${params.idToken}`,
+      "Idempotency-Key": params.idempotencyKey,
+    },
+    body: JSON.stringify({ action: "ACCEPT_JOB" }),
   });
+
+  const data = (await res.json()) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new ClaimOrderApiError(
+      typeof data.error === "string" ? data.error : "Failed to accept job",
+      res.status,
+      typeof data.code === "string" ? data.code : undefined
+    );
+  }
+
+  return {
+    status: data.status === "noop" ? "noop" : "updated",
+    orderId: typeof data.orderId === "string" ? data.orderId : params.orderId,
+    riderId: typeof data.riderId === "string" ? data.riderId : "",
+    currentStatus: typeof data.currentStatus === "string" ? data.currentStatus : "out_for_delivery",
+    activeOrderCount: typeof data.activeOrderCount === "number" ? data.activeOrderCount : undefined,
+    effectiveMaxActiveOrders:
+      typeof data.effectiveMaxActiveOrders === "number" ? data.effectiveMaxActiveOrders : undefined,
+  };
 }

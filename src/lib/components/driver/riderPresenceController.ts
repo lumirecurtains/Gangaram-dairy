@@ -1,6 +1,7 @@
 import type { RiderAvailabilityStatus, RiderPresenceState } from "@/lib/firestoreSchema";
 import {
   DEFAULT_DISPATCH_GLOBAL_CONFIG,
+  DEFAULT_MAX_ACTIVE_ORDERS,
   computeRiderPresenceState,
   resolveDispatchPresenceConfig,
   timestampToMillis,
@@ -14,6 +15,8 @@ export interface ServerPresenceSnapshot {
   lastOnlineAtMs: number | null;
   lastOfflineAtMs: number | null;
   hasActiveDeliveries: boolean;
+  activeOrderCount: number;
+  effectiveMaxActiveOrders: number;
   config: DispatchPresenceConfig;
 }
 
@@ -49,12 +52,25 @@ export function toServerPresenceSnapshot(
   presence: RiderSelfPresenceDTO,
   rawConfig?: Partial<DispatchPresenceConfig> | null
 ): ServerPresenceSnapshot {
+  const activeOrderCount =
+    typeof presence.activeOrderCount === "number"
+      ? presence.activeOrderCount
+      : presence.hasActiveDeliveries
+        ? 1
+        : 0;
+  const effectiveMaxActiveOrders =
+    typeof presence.effectiveMaxActiveOrders === "number" && presence.effectiveMaxActiveOrders >= 1
+      ? presence.effectiveMaxActiveOrders
+      : DEFAULT_MAX_ACTIVE_ORDERS;
+
   return {
     availabilityStatus: presence.availabilityStatus,
     lastHeartbeatAtMs: timestampToMillis(presence.lastHeartbeatAt),
     lastOnlineAtMs: timestampToMillis(presence.lastOnlineAt),
     lastOfflineAtMs: timestampToMillis(presence.lastOfflineAt),
-    hasActiveDeliveries: Boolean(presence.hasActiveDeliveries),
+    hasActiveDeliveries: Boolean(presence.hasActiveDeliveries) || activeOrderCount > 0,
+    activeOrderCount,
+    effectiveMaxActiveOrders,
     config: resolveDispatchPresenceConfig(rawConfig),
   };
 }
