@@ -125,7 +125,7 @@ describe("POST /api/v1/driver/heartbeat", () => {
     vi.useRealTimers();
   });
 
-  it("refreshes lastHeartbeatAt with server timestamp for an ONLINE rider", async () => {
+  it("refreshes lastHeartbeatAt with server timestamp for an ONLINE rider and ignores client timestamps", async () => {
     const nowMs = Date.now();
     mockVerifyAuth.mockResolvedValue({
       uid: "rider-1",
@@ -159,7 +159,7 @@ describe("POST /api/v1/driver/heartbeat", () => {
     });
   });
 
-  it("safely deduplicates rapid heartbeats within 30s without unnecessary writes", async () => {
+  it("returns successful connectivity confirmation without Firestore writes on rapid duplicate/tab-switch heartbeats", async () => {
     const nowMs = Date.now();
     const recentIso = new Date(nowMs - 10_000).toISOString();
     mockVerifyAuth.mockResolvedValue({
@@ -176,18 +176,23 @@ describe("POST /api/v1/driver/heartbeat", () => {
       lastHeartbeatAt: recentIso,
     };
 
-    const res = await POST(makeHeartbeatRequest());
-    const json = await res.json();
+    for (let i = 0; i < 3; i += 1) {
+      const res = await POST(makeHeartbeatRequest({}));
+      const json = await res.json();
 
-    expect(res.status).toBe(200);
-    expect(json.deduplicated).toBe(true);
-    expect(json.presence.presenceState).toBe("ONLINE");
-    expect(json.presence.lastHeartbeatAt).toBe(recentIso);
+      expect(res.status).toBe(200);
+      expect(json.success).toBe(true);
+      expect(json.deduplicated).toBe(true);
+      expect(json.presence.presenceState).toBe("ONLINE");
+      expect(json.presence.lastHeartbeatAt).toBe(recentIso);
+    }
+
     expect(mockTxUpdate).not.toHaveBeenCalled();
   });
 
-  it("allows recovering heartbeat to bypass duplicate throttle", async () => {
+  it("ignores client-supplied recovering: true and prevents forced writes within deduplication window", async () => {
     const nowMs = Date.now();
+    const recentIso = new Date(nowMs - 5_000).toISOString();
     mockVerifyAuth.mockResolvedValue({
       uid: "rider-1",
       isRider: true,
@@ -199,18 +204,51 @@ describe("POST /api/v1/driver/heartbeat", () => {
       primaryMerchantId: "demo-merchant-1",
       dispatchGroupId: null,
       availabilityStatus: "ONLINE",
-      lastHeartbeatAt: new Date(nowMs - 5_000).toISOString(),
+      lastHeartbeatAt: recentIso,
     };
 
-    const res = await POST(makeHeartbeatRequest({ recovering: true }));
+    const res1 = await POST(makeHeartbeatRequest({ recovering: true }));
+    const res2 = await POST(makeHeartbeatRequest({ recovering: true }));
+    const json1 = await res1.json();
+    const json2 = await res2.json();
+
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(json1.deduplicated).toBe(true);
+    expect(json2.deduplicated).toBe(true);
+    expect(json1.presence.presenceState).toBe("ONLINE");
+    expect(mockTxUpdate).not.toHaveBeenCalled();
+  });
+
+  it("updates state correctly on legitimate overdue/stale reconnect without needing a client bypass flag", async () => {
+    const nowMs = Date.now();
+    mockVerifyAuth.mockResolvedValue({
+      uid: "rider-1",
+      isRider: true,
+      isSuperAdmin: false,
+      merchantId: "demo-merchant-1",
+    });
+    // 115 seconds old => STALE (> 90s)
+    mockCollections.riderStates["rider-1"] = {
+      riderUid: "rider-1",
+      primaryMerchantId: "demo-merchant-1",
+      dispatchGroupId: null,
+      availabilityStatus: "ONLINE",
+      lastHeartbeatAt: new Date(nowMs - 115_000).toISOString(),
+    };
+
+    const res = await POST(makeHeartbeatRequest({}));
     const json = await res.json();
 
     expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
     expect(json.deduplicated).toBe(false);
+    expect(json.presence.presenceState).toBe("ONLINE");
+    expect(json.presence.lastHeartbeatAt).toBe("2026-12-15T12:00:00.000Z");
     expect(mockTxUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects heartbeats when rider is OFFLINE without flipping availability", async () => {
+  it("rejects heartbeats when rider is OFFLINE even if recovering: true is supplied", async () => {
     mockVerifyAuth.mockResolvedValue({
       uid: "rider-1",
       isRider: true,
@@ -225,7 +263,7 @@ describe("POST /api/v1/driver/heartbeat", () => {
       lastHeartbeatAt: null,
     };
 
-    const res = await POST(makeHeartbeatRequest());
+    const res = await POST(makeHeartbeatRequest({ recovering: true }));
     const json = await res.json();
 
     expect(res.status).toBe(409);

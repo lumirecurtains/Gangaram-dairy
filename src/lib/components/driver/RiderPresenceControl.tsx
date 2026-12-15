@@ -1,31 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import { AlertCircle, Clock, Loader2, Power, RefreshCw, Wifi } from "lucide-react";
-import type { RiderAvailabilityStatus, RiderPresenceState } from "@/lib/firestoreSchema";
+import type { RiderPresenceState } from "@/lib/firestoreSchema";
+import { DEFAULT_DISPATCH_GLOBAL_CONFIG } from "@/lib/dispatch/presence";
 import {
-  DEFAULT_DISPATCH_GLOBAL_CONFIG,
-  computeRiderPresenceState,
-  resolveDispatchPresenceConfig,
-  timestampToMillis,
-  type DispatchPresenceConfig,
-  type RiderSelfPresenceDTO,
-} from "@/lib/dispatch/presence";
+  RiderPresenceController,
+  computeControllerPresenceState,
+  type RiderPresenceUIState,
+} from "@/lib/components/driver/riderPresenceController";
 import { showToast } from "@/lib/components/common/Toast";
 
 interface RiderPresenceControlProps {
   user: User;
   merchantId: string | null;
   hasActiveDeliveries: boolean;
-}
-
-interface ServerPresenceSnapshot {
-  availabilityStatus: RiderAvailabilityStatus;
-  lastHeartbeatAtMs: number | null;
-  lastOnlineAtMs: number | null;
-  lastOfflineAtMs: number | null;
-  config: DispatchPresenceConfig;
+  loadingDeliveries?: boolean;
 }
 
 const PRESENCE_BADGE_CONFIG: Record<
@@ -69,19 +60,6 @@ const PRESENCE_BADGE_CONFIG: Record<
   },
 };
 
-function toSnapshot(
-  presence: RiderSelfPresenceDTO,
-  rawConfig?: Partial<DispatchPresenceConfig> | null
-): ServerPresenceSnapshot {
-  return {
-    availabilityStatus: presence.availabilityStatus,
-    lastHeartbeatAtMs: timestampToMillis(presence.lastHeartbeatAt),
-    lastOnlineAtMs: timestampToMillis(presence.lastOnlineAt),
-    lastOfflineAtMs: timestampToMillis(presence.lastOfflineAt),
-    config: resolveDispatchPresenceConfig(rawConfig),
-  };
-}
-
 function formatTimestamp(ms: number | null): string {
   if (ms === null) return "Never";
   return new Date(ms).toLocaleTimeString([], {
@@ -95,133 +73,71 @@ export function RiderPresenceControl({
   user,
   merchantId,
   hasActiveDeliveries,
+  loadingDeliveries = false,
 }: RiderPresenceControlProps) {
-  const [serverState, setServerState] = useState<ServerPresenceSnapshot | null>(null);
-  const [loadingInitial, setLoadingInitial] = useState(true);
-  const [toggling, setToggling] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isReconnecting, setIsReconnecting] = useState(false);
+  const [uiState, setUiState] = useState<RiderPresenceUIState>({
+    serverState: null,
+    loadingInitial: true,
+    toggling: false,
+    errorMessage: null,
+    isReconnecting: false,
+  });
   const [nowMs, setNowMs] = useState(() => Date.now());
-
-  const inFlightToggleRef = useRef(false);
-  const inFlightHeartbeatRef = useRef(false);
-  const retryAttemptRef = useRef(0);
-  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearRetryTimer = useCallback(() => {
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
-  }, []);
-
-  const fetchPresence = useCallback(async () => {
-    setErrorMessage(null);
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch("/api/v1/driver/presence", {
-        method: "GET",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json();
-      if (!res.ok || data.success !== true || !data.presence) {
-        throw new Error(data.error || "Failed to load rider presence");
-      }
-      setServerState(toSnapshot(data.presence as RiderSelfPresenceDTO, data.config));
-      setNowMs(Date.now());
-      setIsReconnecting(false);
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to load rider presence");
-    } finally {
-      setLoadingInitial(false);
-    }
-  }, [user]);
+  const controllerRef = useRef<RiderPresenceController | null>(null);
+  const prevClientActiveRef = useRef(hasActiveDeliveries);
 
   useEffect(() => {
-    if (!merchantId) {
-      setLoadingInitial(false);
-      return;
-    }
-    void fetchPresence();
-  }, [fetchPresence, merchantId]);
+    const controller = new RiderPresenceController({
+      getIdToken: () => user.getIdToken(),
+      onStateChange: (nextState, updatedAtMs) => {
+        setUiState(nextState);
+        setNowMs(updatedAtMs);
+      },
+    });
+    controllerRef.current = controller;
 
-  const sendHeartbeat = useCallback(
-    async (recovering: boolean) => {
-      if (inFlightHeartbeatRef.current) return;
-      inFlightHeartbeatRef.current = true;
-      try {
-        const token = await user.getIdToken();
-        const res = await fetch("/api/v1/driver/heartbeat", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ recovering }),
-        });
-        const data = await res.json();
-        if (res.status === 409 && data.code === "RIDER_OFFLINE") {
-          clearRetryTimer();
-          retryAttemptRef.current = 0;
-          setIsReconnecting(false);
-          await fetchPresence();
-          return;
-        }
-        if (!res.ok || data.success !== true || !data.presence) {
-          throw new Error(data.error || "Heartbeat failed");
-        }
-        clearRetryTimer();
-        retryAttemptRef.current = 0;
-        setIsReconnecting(false);
-        setErrorMessage(null);
-        setServerState(toSnapshot(data.presence as RiderSelfPresenceDTO, data.config));
-        setNowMs(Date.now());
-      } catch (err) {
-        setIsReconnecting(true);
-        setErrorMessage(err instanceof Error ? err.message : "Connection issue while syncing status");
-        const attempt = retryAttemptRef.current;
-        const delays = [10_000, 20_000, 30_000];
-        const delayMs = delays[Math.min(attempt, delays.length - 1)];
-        retryAttemptRef.current = Math.min(attempt + 1, delays.length);
-        clearRetryTimer();
-        retryTimerRef.current = setTimeout(() => {
-          void sendHeartbeat(true);
-        }, delayMs);
-      } finally {
-        inFlightHeartbeatRef.current = false;
+    if (!merchantId) {
+      controller.setLoadingCompleteWithoutMerchant();
+    } else {
+      void controller.fetchPresence(true);
+    }
+
+    return () => {
+      controller.dispose();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
       }
-    },
-    [clearRetryTimer, fetchPresence, user]
-  );
+    };
+  }, [user, merchantId]);
 
   const heartbeatIntervalSeconds =
-    serverState?.config.heartbeatIntervalSeconds ??
+    uiState.serverState?.config.heartbeatIntervalSeconds ??
     DEFAULT_DISPATCH_GLOBAL_CONFIG.heartbeatIntervalSeconds;
-  const isOnlineAvailability = serverState?.availabilityStatus === "ONLINE";
+  const isOnlineAvailability = uiState.serverState?.availabilityStatus === "ONLINE";
 
   useEffect(() => {
-    if (!isOnlineAvailability || !merchantId) {
-      clearRetryTimer();
-      retryAttemptRef.current = 0;
-      setIsReconnecting(false);
+    const controller = controllerRef.current;
+    if (!controller || !isOnlineAvailability || !merchantId) {
+      controller?.abortInFlightHeartbeat();
+      controller?.clearRetryTimer();
       return;
     }
 
     const intervalMs = heartbeatIntervalSeconds * 1000;
     const heartbeatTimer = setInterval(() => {
-      void sendHeartbeat(false);
+      void controller.sendHeartbeat();
     }, intervalMs);
 
     const handleOffline = () => {
-      setIsReconnecting(true);
+      controller.markReconnecting();
     };
     const handleOnline = () => {
-      setIsReconnecting(true);
-      void sendHeartbeat(true);
+      controller.markReconnecting();
+      void controller.sendHeartbeat();
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        void sendHeartbeat(true);
+        void controller.sendHeartbeat();
       }
     };
 
@@ -231,12 +147,28 @@ export function RiderPresenceControl({
 
     return () => {
       clearInterval(heartbeatTimer);
-      clearRetryTimer();
+      controller.abortInFlightHeartbeat();
+      controller.clearRetryTimer();
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [clearRetryTimer, heartbeatIntervalSeconds, isOnlineAvailability, merchantId, sendHeartbeat]);
+  }, [heartbeatIntervalSeconds, isOnlineAvailability, merchantId]);
+
+  // Refresh authoritative server active-delivery status if rider completes their last active order.
+  useEffect(() => {
+    const wasActive = prevClientActiveRef.current;
+    prevClientActiveRef.current = hasActiveDeliveries;
+    if (
+      wasActive &&
+      !hasActiveDeliveries &&
+      !loadingDeliveries &&
+      merchantId &&
+      uiState.serverState?.hasActiveDeliveries
+    ) {
+      void controllerRef.current?.fetchPresence(false);
+    }
+  }, [hasActiveDeliveries, loadingDeliveries, merchantId, uiState.serverState?.hasActiveDeliveries]);
 
   useEffect(() => {
     const tick = setInterval(() => {
@@ -246,44 +178,17 @@ export function RiderPresenceControl({
   }, []);
 
   const handleTogglePresence = async () => {
-    if (!serverState || inFlightToggleRef.current || toggling) return;
-    const nextStatus: RiderAvailabilityStatus =
-      serverState.availabilityStatus === "ONLINE" ? "OFFLINE" : "ONLINE";
-
-    inFlightToggleRef.current = true;
-    setToggling(true);
-    setErrorMessage(null);
-    clearRetryTimer();
-
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch("/api/v1/driver/presence", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.success !== true || !data.presence) {
-        throw new Error(data.error || "Failed to update presence");
-      }
-      setServerState(toSnapshot(data.presence as RiderSelfPresenceDTO, data.config));
-      setNowMs(Date.now());
-      setIsReconnecting(false);
-      retryAttemptRef.current = 0;
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const result = await controller.togglePresence();
+    if (!result) return;
+    if (result.ok) {
       showToast(
-        nextStatus === "ONLINE" ? "You are now Online for dispatch" : "You are now Offline",
+        result.status === "ONLINE" ? "You are now Online for dispatch" : "You are now Offline",
         "success"
       );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to update presence";
-      setErrorMessage(msg);
-      showToast(msg, "error");
-    } finally {
-      inFlightToggleRef.current = false;
-      setToggling(false);
+    } else {
+      showToast(result.error || "Failed to update presence", "error");
     }
   };
 
@@ -291,7 +196,7 @@ export function RiderPresenceControl({
     return null;
   }
 
-  if (loadingInitial) {
+  if (uiState.loadingInitial) {
     return (
       <div className="mb-4 p-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex items-center gap-3">
         <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--primary)" }} />
@@ -302,19 +207,16 @@ export function RiderPresenceControl({
     );
   }
 
-  if (!serverState) {
+  if (!uiState.serverState) {
     return (
       <div className="mb-4 p-4 rounded-xl border border-red-200 bg-red-50 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-red-700 text-sm font-medium">
           <AlertCircle className="w-5 h-5 shrink-0" />
-          <span>{errorMessage || "Unable to load rider presence state."}</span>
+          <span>{uiState.errorMessage || "Unable to load rider presence state."}</span>
         </div>
         <button
           type="button"
-          onClick={() => {
-            setLoadingInitial(true);
-            void fetchPresence();
-          }}
+          onClick={() => void controllerRef.current?.fetchPresence(true)}
           className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-red-200 text-red-700 hover:bg-red-100 flex items-center gap-1.5"
         >
           <RefreshCw className="w-3.5 h-3.5" />
@@ -324,13 +226,13 @@ export function RiderPresenceControl({
     );
   }
 
-  const computedState = computeRiderPresenceState({
-    availabilityStatus: serverState.availabilityStatus,
-    lastHeartbeatAtMs: serverState.lastHeartbeatAtMs,
+  const serverState = uiState.serverState;
+  const computedState = computeControllerPresenceState({
+    serverState,
     nowMs,
-    hasActiveDeliveries,
-    isReconnecting,
-    config: serverState.config,
+    clientHasActiveDeliveries: hasActiveDeliveries,
+    clientDeliveriesLoaded: !loadingDeliveries,
+    isReconnecting: uiState.isReconnecting,
   });
 
   const badge = PRESENCE_BADGE_CONFIG[computedState];
@@ -369,14 +271,14 @@ export function RiderPresenceControl({
         <button
           type="button"
           onClick={() => void handleTogglePresence()}
-          disabled={toggling}
+          disabled={uiState.toggling}
           className={`px-4 py-2.5 rounded-xl text-sm font-bold text-white transition-all active:scale-95 disabled:opacity-60 flex items-center gap-2 ${
             serverState.availabilityStatus === "ONLINE"
               ? "bg-slate-700 hover:bg-slate-800"
               : "bg-emerald-600 hover:bg-emerald-700"
           }`}
         >
-          {toggling ? (
+          {uiState.toggling ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
               Updating...
@@ -396,18 +298,18 @@ export function RiderPresenceControl({
         </p>
       )}
 
-      {errorMessage && (
+      {uiState.errorMessage && (
         <div className="flex items-center justify-between gap-2 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
           <div className="flex items-center gap-1.5">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{errorMessage}</span>
+            <span>{uiState.errorMessage}</span>
           </div>
           <button
             type="button"
             onClick={() =>
               serverState.availabilityStatus === "ONLINE"
-                ? void sendHeartbeat(true)
-                : void fetchPresence()
+                ? void controllerRef.current?.sendHeartbeat()
+                : void controllerRef.current?.fetchPresence(false)
             }
             className="underline font-semibold shrink-0"
           >

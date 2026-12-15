@@ -182,6 +182,7 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
         user={user}
         merchantId={merchantId}
         hasActiveDeliveries={hasActiveDeliveries}
+        loadingDeliveries={loadingDeliveries}
       />
 
       {/* Tabs */}

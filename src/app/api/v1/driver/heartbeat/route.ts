@@ -57,7 +57,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const recovering = body.recovering === true;
     const riderMerchantId = user.merchantId;
 
     getAdminApp();
@@ -80,7 +79,7 @@ export async function POST(request: NextRequest) {
       const data = snap.data() as Record<string, unknown>;
       const lastHeartbeatAtMs = timestampToMillis(data.lastHeartbeatAt);
 
-      if (isDuplicateHeartbeat(lastHeartbeatAtMs, nowMs, config, recovering)) {
+      if (isDuplicateHeartbeat(lastHeartbeatAtMs, nowMs, config)) {
         return {
           deduplicated: true,
           data,

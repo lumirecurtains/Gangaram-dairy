@@ -48,22 +48,90 @@ function isPositiveFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
+export interface DispatchPresenceConfigValidation {
+  valid: boolean;
+  reason?: string;
+}
+
 /**
- * Resolves dispatch presence thresholds from config storage with Spark-safe defaults.
+ * Validates presence timing invariants so deduplication, stale detection, and offline timeout never conflict.
+ */
+export function validateDispatchPresenceConfig(
+  config: Partial<DispatchPresenceConfig> | null | undefined
+): DispatchPresenceConfigValidation {
+  if (!config || typeof config !== "object") {
+    return { valid: false, reason: "Configuration object is required" };
+  }
+
+  const { heartbeatIntervalSeconds, offlineThresholdSeconds, staleThresholdSeconds } = config;
+  if (
+    !isPositiveFiniteNumber(heartbeatIntervalSeconds) ||
+    !isPositiveFiniteNumber(offlineThresholdSeconds) ||
+    !isPositiveFiniteNumber(staleThresholdSeconds)
+  ) {
+    return {
+      valid: false,
+      reason: "All presence timing thresholds must be positive finite numbers",
+    };
+  }
+
+  if (!(staleThresholdSeconds < heartbeatIntervalSeconds)) {
+    return {
+      valid: false,
+      reason: "staleThresholdSeconds must be strictly less than heartbeatIntervalSeconds",
+    };
+  }
+
+  if (!(heartbeatIntervalSeconds + staleThresholdSeconds < offlineThresholdSeconds)) {
+    return {
+      valid: false,
+      reason:
+        "heartbeatIntervalSeconds + staleThresholdSeconds must be strictly less than offlineThresholdSeconds",
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Resolves dispatch presence thresholds from config storage.
+ * Preserves valid configurations untouched and safely rejects invalid ones back to approved defaults.
  */
 export function resolveDispatchPresenceConfig(
   raw?: Partial<DispatchPresenceConfig> | null
 ): DispatchPresenceConfig {
-  return {
-    heartbeatIntervalSeconds: isPositiveFiniteNumber(raw?.heartbeatIntervalSeconds)
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_DISPATCH_GLOBAL_CONFIG };
+  }
+
+  const hasHeartbeat = raw.heartbeatIntervalSeconds !== undefined;
+  const hasOffline = raw.offlineThresholdSeconds !== undefined;
+  const hasStale = raw.staleThresholdSeconds !== undefined;
+
+  if (!hasHeartbeat && !hasOffline && !hasStale) {
+    return { ...DEFAULT_DISPATCH_GLOBAL_CONFIG };
+  }
+
+  const candidate: Partial<DispatchPresenceConfig> = {
+    heartbeatIntervalSeconds: hasHeartbeat
       ? raw.heartbeatIntervalSeconds
       : DEFAULT_DISPATCH_GLOBAL_CONFIG.heartbeatIntervalSeconds,
-    offlineThresholdSeconds: isPositiveFiniteNumber(raw?.offlineThresholdSeconds)
+    offlineThresholdSeconds: hasOffline
       ? raw.offlineThresholdSeconds
       : DEFAULT_DISPATCH_GLOBAL_CONFIG.offlineThresholdSeconds,
-    staleThresholdSeconds: isPositiveFiniteNumber(raw?.staleThresholdSeconds)
+    staleThresholdSeconds: hasStale
       ? raw.staleThresholdSeconds
       : DEFAULT_DISPATCH_GLOBAL_CONFIG.staleThresholdSeconds,
+  };
+
+  if (!validateDispatchPresenceConfig(candidate).valid) {
+    return { ...DEFAULT_DISPATCH_GLOBAL_CONFIG };
+  }
+
+  return {
+    heartbeatIntervalSeconds: candidate.heartbeatIntervalSeconds!,
+    offlineThresholdSeconds: candidate.offlineThresholdSeconds!,
+    staleThresholdSeconds: candidate.staleThresholdSeconds!,
   };
 }
 
@@ -175,15 +243,14 @@ export function computeRiderPresenceState({
 }
 
 /**
- * Deduplicates rapid duplicate heartbeats within staleThresholdSeconds unless recovering connectivity.
+ * Deduplicates rapid duplicate heartbeats strictly from server-authoritative lastHeartbeatAt timestamps.
  */
 export function isDuplicateHeartbeat(
   lastHeartbeatAtMs: number | null,
   nowMs: number,
-  config: DispatchPresenceConfig,
-  isRecovering = false
+  config: DispatchPresenceConfig
 ): boolean {
-  if (isRecovering || lastHeartbeatAtMs === null) {
+  if (lastHeartbeatAtMs === null) {
     return false;
   }
   const elapsedSeconds = (nowMs - lastHeartbeatAtMs) / 1000;
