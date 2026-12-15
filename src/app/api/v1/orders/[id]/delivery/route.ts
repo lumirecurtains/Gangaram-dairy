@@ -43,6 +43,20 @@ export async function POST(
         if (!orderSnap.exists) throw new Error("NOT_FOUND");
         const orderData = orderSnap.data()!;
 
+        if (!user.isSuperAdmin) {
+          const hasValidRiderMerchant =
+            typeof user.merchantId === "string" &&
+            user.merchantId.trim().length > 0 &&
+            user.merchantId === user.merchantId.trim();
+          const hasValidOrderMerchant =
+            typeof orderData.merchantId === "string" &&
+            orderData.merchantId.trim().length > 0 &&
+            orderData.merchantId === orderData.merchantId.trim();
+          if (!hasValidRiderMerchant || !hasValidOrderMerchant || user.merchantId !== orderData.merchantId) {
+            throw new Error("FORBIDDEN_MERCHANT_SCOPE");
+          }
+        }
+
         if (orderData.status !== "ready") {
           throw new Error(`Cannot accept job: order is in '${orderData.status}' state, expected 'ready'`);
         }
@@ -130,6 +144,7 @@ export async function POST(
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
     if (err.message === "ALREADY_CLAIMED") return NextResponse.json({ error: "This order is already assigned to another rider" }, { status: 409 });
+    if (err.message === "FORBIDDEN_MERCHANT_SCOPE") return NextResponse.json({ error: "Forbidden: rider merchant scope mismatch" }, { status: 403 });
     if (err.message === "UNAUTHORIZED_RIDER") return NextResponse.json({ error: "This order is assigned to another rider" }, { status: 403 });
     return NextResponse.json({ error: err.message || "Internal server error" }, { status: err.message?.includes("Authorization") ? 401 : 500 });
   }

@@ -1,0 +1,315 @@
+import { describe, it, beforeAll, afterAll, beforeEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  initializeTestEnvironment,
+  assertSucceeds,
+  assertFails,
+  type RulesTestEnvironment,
+} from "@firebase/rules-unit-testing";
+import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
+
+const EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST;
+
+function parseEmulatorHost(raw: string): { host: string; port: number } {
+  const [host, portStr] = raw.split(":");
+  return { host: host || "127.0.0.1", port: Number(portStr || "8080") };
+}
+
+describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rider & Staff Order Authorization", () => {
+  let testEnv: RulesTestEnvironment;
+
+  beforeAll(async () => {
+    const { host, port } = parseEmulatorHost(EMULATOR_HOST!);
+    const rules = fs.readFileSync(path.resolve(process.cwd(), "firestore.rules"), "utf8");
+    testEnv = await initializeTestEnvironment({
+      projectId: "demo-gangaram-rules-test",
+      firestore: { host, port, rules },
+    });
+  });
+
+  afterAll(async () => {
+    if (testEnv) {
+      await testEnv.cleanup();
+    }
+  });
+
+  beforeEach(async () => {
+    await testEnv.clearFirestore();
+  });
+
+  async function seedOrder(orderId: string, data: Record<string, unknown>) {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "orders", orderId), data);
+    });
+  }
+
+  it("1. allows same-merchant rider to accept an unclaimed ready order", async () => {
+    await seedOrder("order-ready-m1", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "ready",
+      riderId: null,
+    });
+
+    const riderDb = testEnv
+      .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertSucceeds(
+      updateDoc(doc(riderDb, "orders", "order-ready-m1"), {
+        status: "out_for_delivery",
+        riderId: "rider-1",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-1",
+      })
+    );
+  });
+
+  it("2. denies cross-merchant rider from accepting another merchant's ready order", async () => {
+    await seedOrder("order-ready-m2", {
+      userId: "customer-1",
+      merchantId: "other-merchant-2",
+      status: "ready",
+      riderId: null,
+    });
+
+    const riderDb = testEnv
+      .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(riderDb, "orders", "order-ready-m2"), {
+        status: "out_for_delivery",
+        riderId: "rider-1",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-1",
+      })
+    );
+  });
+
+  it("3. denies rider with missing or empty merchantId claim", async () => {
+    await seedOrder("order-ready-m1", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "ready",
+      riderId: null,
+    });
+
+    const riderMissingClaimDb = testEnv
+      .authenticatedContext("rider-no-merchant", { rider: true })
+      .firestore();
+    const riderEmptyClaimDb = testEnv
+      .authenticatedContext("rider-empty-merchant", { rider: true, merchantId: "   " })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(riderMissingClaimDb, "orders", "order-ready-m1"), {
+        status: "out_for_delivery",
+        riderId: "rider-no-merchant",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-no-merchant",
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(riderEmptyClaimDb, "orders", "order-ready-m1"), {
+        status: "out_for_delivery",
+        riderId: "rider-empty-merchant",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-empty-merchant",
+      })
+    );
+  });
+
+  it("4. denies rider when order document has missing or empty merchantId", async () => {
+    await seedOrder("order-missing-merchant", {
+      userId: "customer-1",
+      status: "ready",
+      riderId: null,
+    });
+    await seedOrder("order-empty-merchant", {
+      userId: "customer-1",
+      merchantId: "",
+      status: "ready",
+      riderId: null,
+    });
+
+    const riderDb = testEnv
+      .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(riderDb, "orders", "order-missing-merchant"), {
+        status: "out_for_delivery",
+        riderId: "rider-1",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-1",
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(riderDb, "orders", "order-empty-merchant"), {
+        status: "out_for_delivery",
+        riderId: "rider-1",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-1",
+      })
+    );
+  });
+
+  it("5. denies rider from claiming an already-assigned order", async () => {
+    await seedOrder("order-assigned", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "ready",
+      riderId: "rider-other",
+    });
+
+    const riderDb = testEnv
+      .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(riderDb, "orders", "order-assigned"), {
+        status: "out_for_delivery",
+        riderId: "rider-1",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-1",
+      })
+    );
+  });
+
+  it("6. denies rider from claiming a non-ready order", async () => {
+    await seedOrder("order-paid", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "paid",
+      riderId: null,
+    });
+
+    const riderDb = testEnv
+      .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(riderDb, "orders", "order-paid"), {
+        status: "out_for_delivery",
+        riderId: "rider-1",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-1",
+      })
+    );
+  });
+
+  it("7. denies rider from assigning an order to another UID", async () => {
+    await seedOrder("order-ready-m1", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "ready",
+      riderId: null,
+    });
+
+    const riderDb = testEnv
+      .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(riderDb, "orders", "order-ready-m1"), {
+        status: "out_for_delivery",
+        riderId: "rider-other",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-1",
+      })
+    );
+  });
+
+  it("8. preserves existing merchant_staff order status transitions and cross-merchant denial", async () => {
+    await seedOrder("order-paid-m1", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "paid",
+      riderId: null,
+    });
+    await seedOrder("order-paid-m2", {
+      userId: "customer-1",
+      merchantId: "other-merchant-2",
+      status: "paid",
+      riderId: null,
+    });
+
+    const staffDb = testEnv
+      .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertSucceeds(
+      updateDoc(doc(staffDb, "orders", "order-paid-m1"), {
+        status: "preparing",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "staff-1",
+        acceptedAt: new Date().toISOString(),
+      })
+    );
+
+    await assertSucceeds(
+      updateDoc(doc(staffDb, "orders", "order-paid-m1"), {
+        status: "ready",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "staff-1",
+        readyAt: new Date().toISOString(),
+      })
+    );
+
+    await assertFails(
+      updateDoc(doc(staffDb, "orders", "order-paid-m2"), {
+        status: "preparing",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "staff-1",
+        acceptedAt: new Date().toISOString(),
+      })
+    );
+  });
+
+  it("verifies rider read isolation across own assigned, unclaimed ready, pending_payment, other rider, and other merchant", async () => {
+    await seedOrder("order-own", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "out_for_delivery",
+      riderId: "rider-1",
+    });
+    await seedOrder("order-ready-m1", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "ready",
+      riderId: null,
+    });
+    await seedOrder("order-pending", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "pending_payment",
+      riderId: null,
+    });
+    await seedOrder("order-other-rider", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "delivered",
+      riderId: "rider-2",
+    });
+    await seedOrder("order-other-merchant", {
+      userId: "customer-1",
+      merchantId: "other-merchant-2",
+      status: "ready",
+      riderId: null,
+    });
+
+    const riderDb = testEnv
+      .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertSucceeds(getDoc(doc(riderDb, "orders", "order-own")));
+    await assertSucceeds(getDoc(doc(riderDb, "orders", "order-ready-m1")));
+    await assertFails(getDoc(doc(riderDb, "orders", "order-pending")));
+    await assertFails(getDoc(doc(riderDb, "orders", "order-other-rider")));
+    await assertFails(getDoc(doc(riderDb, "orders", "order-other-merchant")));
+  });
+});
