@@ -44,6 +44,12 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
     });
   }
 
+  async function seedMenuItem(merchantId: string, itemId: string, data: Record<string, unknown>) {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "merchants", merchantId, "menus", itemId), data);
+    });
+  }
+
   it("1. allows same-merchant rider to accept an unclaimed ready order", async () => {
     await seedOrder("order-ready-m1", {
       userId: "customer-1",
@@ -355,5 +361,88 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
         updatedBy: "rider-1",
       })
     );
+  });
+
+  describe("FND-005 Menu Availability & Field/Tenant Isolation", () => {
+    const baseMenuItem = {
+      name: "Naan",
+      ourPrice: 40,
+      isAvailable: true,
+      category: "Breads",
+    };
+
+    it("allows same-merchant merchant_staff to toggle isAvailable boolean only", async () => {
+      await seedMenuItem("demo-merchant-1", "naan-1", baseMenuItem);
+
+      const staffDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      await assertSucceeds(
+        updateDoc(doc(staffDb, "merchants", "demo-merchant-1", "menus", "naan-1"), {
+          isAvailable: false,
+        })
+      );
+
+      await assertSucceeds(
+        updateDoc(doc(staffDb, "merchants", "demo-merchant-1", "menus", "naan-1"), {
+          isAvailable: true,
+        })
+      );
+    });
+
+    it("denies same-merchant merchant_staff from updating ourPrice, name, or extra fields with isAvailable", async () => {
+      await seedMenuItem("demo-merchant-1", "naan-1", baseMenuItem);
+
+      const staffDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const menuRef = doc(staffDb, "merchants", "demo-merchant-1", "menus", "naan-1");
+
+      await assertFails(updateDoc(menuRef, { ourPrice: 99 }));
+      await assertFails(updateDoc(menuRef, { name: "Tampered Naan" }));
+      await assertFails(updateDoc(menuRef, { isAvailable: false, ourPrice: 99 }));
+      await assertFails(updateDoc(menuRef, { isAvailable: false, name: "Tampered Naan" }));
+    });
+
+    it("denies same-merchant merchant_staff from setting isAvailable to a non-boolean value", async () => {
+      await seedMenuItem("demo-merchant-1", "naan-1", baseMenuItem);
+
+      const staffDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const menuRef = doc(staffDb, "merchants", "demo-merchant-1", "menus", "naan-1");
+
+      await assertFails(updateDoc(menuRef, { isAvailable: "false" as unknown as boolean }));
+      await assertFails(updateDoc(menuRef, { isAvailable: 0 as unknown as boolean }));
+    });
+
+    it("denies cross-merchant merchant_staff, rider, and unauthenticated users from updating menu items", async () => {
+      await seedMenuItem("demo-merchant-1", "naan-1", baseMenuItem);
+
+      const otherStaffDb = testEnv
+        .authenticatedContext("staff-other", { merchant_staff: true, merchantId: "other-merchant-2" })
+        .firestore();
+      const riderDb = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const anonDb = testEnv.unauthenticatedContext().firestore();
+
+      await assertFails(
+        updateDoc(doc(otherStaffDb, "merchants", "demo-merchant-1", "menus", "naan-1"), {
+          isAvailable: false,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(riderDb, "merchants", "demo-merchant-1", "menus", "naan-1"), {
+          isAvailable: false,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(anonDb, "merchants", "demo-merchant-1", "menus", "naan-1"), {
+          isAvailable: false,
+        })
+      );
+    });
   });
 });
