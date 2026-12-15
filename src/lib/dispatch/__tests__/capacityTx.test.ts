@@ -27,19 +27,30 @@ describe("capacityTx helpers — seeding, presence, and capacity enforcement", (
     >
   >;
 
+  function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
+    return path.split(".").reduce<unknown>((acc, key) => {
+      if (acc && typeof acc === "object") {
+        return (acc as Record<string, unknown>)[key];
+      }
+      return undefined;
+    }, obj);
+  }
+
+  function makeQuery(col: string, filters: Array<[string, unknown]>) {
+    return {
+      __col: col,
+      filters,
+      where: (field: string, _op: string, value: unknown) =>
+        makeQuery(col, [...filters, [field, value]]),
+    };
+  }
+
   function makeDb() {
+    let autoSeq = 0;
     return {
       collection: (col: string) => ({
-        doc: (id: string) => ({ __col: col, id }),
-        where: (f1: string, _op1: string, v1: unknown) => ({
-          where: (f2: string, _op2: string, v2: unknown) => ({
-            __col: col,
-            filters: [
-              [f1, v1],
-              [f2, v2],
-            ],
-          }),
-        }),
+        doc: (id?: string) => ({ __col: col, id: id ?? `auto_${++autoSeq}` }),
+        where: (f1: string, _op1: string, v1: unknown) => makeQuery(col, [[f1, v1]]),
       }),
     };
   }
@@ -52,7 +63,7 @@ describe("capacityTx helpers — seeding, presence, and capacity enforcement", (
           return { exists: Boolean(d), id: target.id, data: () => d };
         }
         const matched = mockActiveOrders.filter((o) =>
-          (target.filters ?? []).every(([f, v]) => o.data[f] === v)
+          (target.filters ?? []).every(([f, v]) => getNestedValue(o.data, f) === v)
         );
         return {
           empty: matched.length === 0,

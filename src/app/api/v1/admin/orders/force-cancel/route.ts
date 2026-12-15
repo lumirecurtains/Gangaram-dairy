@@ -1,7 +1,6 @@
 // ============================================================
 // POST /api/v1/admin/orders/force-cancel
-// Module 6 / Phase 1 Batch 2 — Transactional cancel + atomic rider capacity release
-// Module 18 — Sends order.cancelled notification post-commit
+// Module 6 / Phase 1 Batch 2 & 3 — Atomic dual-rider release during pending handoff + outbox
 // ============================================================
 
 import { NextRequest, NextResponse } from "next/server";
@@ -9,11 +8,17 @@ import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getAuthErrorStatus, requireSuperAdmin } from "@/lib/api/verifyAuth";
 import { writeAuditLog } from "@/lib/admin/auditLogger";
-import { createNotification } from "@/lib/notify/createNotification";
 import {
   readRiderCapacitySnapshotTx,
+  readTwoRidersCapacitySortedTx,
   writeReleasedRiderSlotTx,
 } from "@/lib/dispatch/capacityTx";
+import {
+  enqueueNotificationOutboxTx,
+  flushOutboxNotification,
+  writeDispatchEventTx,
+} from "@/lib/dispatch/outbox";
+import type { CreateNotificationParams } from "@/lib/notify/createNotification";
 
 export async function POST(request: NextRequest) {
   try {
@@ -41,44 +46,118 @@ export async function POST(request: NextRequest) {
         return { kind: "noop" as const, previousStatus };
       }
 
-      const riderUid =
+      const merchantId = typeof orderData.merchantId === "string" ? orderData.merchantId : undefined;
+      const primaryRiderUid =
         typeof orderData.riderId === "string" && orderData.riderId.trim().length > 0
           ? orderData.riderId.trim()
           : null;
-      const shouldRelease = previousStatus === "out_for_delivery" && riderUid !== null;
 
-      const capacitySnapshot = shouldRelease
-        ? await readRiderCapacitySnapshotTx(
-            tx,
-            db,
-            riderUid,
-            typeof orderData.merchantId === "string" ? orderData.merchantId : undefined
-          )
-        : null;
+      const handoff =
+        orderData.handoff && typeof orderData.handoff === "object"
+          ? (orderData.handoff as Record<string, unknown>)
+          : null;
+      const pendingToRiderUid =
+        previousStatus === "out_for_delivery" &&
+        handoff?.status === "PENDING" &&
+        typeof handoff.toRiderId === "string" &&
+        handoff.toRiderId.trim().length > 0 &&
+        handoff.toRiderId.trim() !== primaryRiderUid
+          ? handoff.toRiderId.trim()
+          : null;
 
-      tx.update(orderRef, {
+      const shouldReleasePrimary = previousStatus === "out_for_delivery" && primaryRiderUid !== null;
+
+      let primarySnap = null;
+      let pendingToSnap = null;
+      if (shouldReleasePrimary && pendingToRiderUid) {
+        const pair = await readTwoRidersCapacitySortedTx(
+          tx,
+          db,
+          primaryRiderUid,
+          pendingToRiderUid,
+          merchantId,
+          merchantId
+        );
+        primarySnap = pair.first;
+        pendingToSnap = pair.second;
+      } else if (shouldReleasePrimary) {
+        primarySnap = await readRiderCapacitySnapshotTx(tx, db, primaryRiderUid, merchantId);
+      } else if (pendingToRiderUid) {
+        pendingToSnap = await readRiderCapacitySnapshotTx(tx, db, pendingToRiderUid, merchantId);
+      }
+
+      const nowTs = Timestamp.now();
+      const orderUpdate: Record<string, unknown> = {
         status: "cancelled",
+        custodyState: null,
         cancelledByAdmin: admin.uid,
         cancellationReason: reason || "Force cancelled by admin",
-        updatedAt: Timestamp.now(),
+        updatedAt: nowTs,
         updatedBy: admin.uid,
-      });
+      };
 
-      if (shouldRelease && capacitySnapshot && riderUid) {
+      if (handoff?.status === "PENDING") {
+        orderUpdate["handoff.status"] = "CANCELLED";
+        orderUpdate["handoff.cancelledAt"] = nowTs;
+        orderUpdate["handoff.cancelledBy"] = admin.uid;
+      }
+
+      tx.update(orderRef, orderUpdate);
+
+      if (primarySnap && primaryRiderUid) {
         writeReleasedRiderSlotTx(tx, db, {
-          riderUid,
-          riderExists: capacitySnapshot.riderExists,
-          currentOrderIds: capacitySnapshot.currentOrderIds,
+          riderUid: primaryRiderUid,
+          riderExists: primarySnap.riderExists,
+          currentOrderIds: primarySnap.currentOrderIds,
           orderId,
-          wasSeeded: capacitySnapshot.wasSeeded,
+          wasSeeded: primarySnap.wasSeeded,
           actorUid: admin.uid,
         });
+      }
+
+      if (pendingToSnap && pendingToRiderUid) {
+        writeReleasedRiderSlotTx(tx, db, {
+          riderUid: pendingToRiderUid,
+          riderExists: pendingToSnap.riderExists,
+          currentOrderIds: pendingToSnap.currentOrderIds,
+          orderId,
+          wasSeeded: pendingToSnap.wasSeeded,
+          actorUid: admin.uid,
+        });
+      }
+
+      const eventId = writeDispatchEventTx(tx, db, {
+        orderId,
+        merchantId: merchantId ?? null,
+        eventType: "ORDER_FORCE_CANCELLED",
+        actorUid: admin.uid,
+        actorRole: "super_admin",
+        fromRiderId: primaryRiderUid,
+        toRiderId: pendingToRiderUid,
+        reason: reason || null,
+      });
+
+      const notification: CreateNotificationParams | null =
+        typeof orderData.userId === "string" && orderData.userId
+          ? {
+              userId: orderData.userId,
+              type: "order.cancelled",
+              title: "Order Cancelled",
+              body: `Your order #${orderId.slice(-8).toUpperCase()} has been cancelled.${reason ? ` Reason: ${reason}` : ""}`,
+              link: `/order/${orderId}`,
+              metadata: { orderId, reason: reason || null },
+            }
+          : null;
+
+      if (notification) {
+        enqueueNotificationOutboxTx(tx, db, { eventId, notification });
       }
 
       return {
         kind: "cancelled" as const,
         previousStatus,
-        notifyUserId: typeof orderData.userId === "string" ? orderData.userId : null,
+        outboxEventId: notification ? eventId : null,
+        notification,
       };
     });
 
@@ -103,15 +182,8 @@ export async function POST(request: NextRequest) {
       afterState: { status: "cancelled", reason: reason || null },
     });
 
-    if (txResult.notifyUserId) {
-      await createNotification({
-        userId: txResult.notifyUserId,
-        type: "order.cancelled",
-        title: "Order Cancelled",
-        body: `Your order #${orderId.slice(-8).toUpperCase()} has been cancelled.${reason ? ` Reason: ${reason}` : ""}`,
-        link: `/order/${orderId}`,
-        metadata: { orderId, reason: reason || null },
-      });
+    if (txResult.outboxEventId && txResult.notification) {
+      await flushOutboxNotification(txResult.outboxEventId, txResult.notification);
     }
 
     return NextResponse.json({

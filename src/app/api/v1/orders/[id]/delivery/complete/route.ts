@@ -1,7 +1,6 @@
 // ============================================================
 // POST /api/v1/orders/[id]/delivery/complete — Verify PIN & Deliver
-// Module 5 / Phase 1 Batch 2 — Releases rider capacity atomically on delivery
-// Module 18 — Sends order.delivered notification strictly post-commit
+// Module 5 / Phase 1 Batch 2 & 3 — Custody guard + atomic capacity release + outbox
 // ============================================================
 
 import { NextRequest, NextResponse } from "next/server";
@@ -9,11 +8,18 @@ import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { verifyAuth, getAuthErrorStatus } from "@/lib/api/verifyAuth";
 import { claimIdempotencyKey, storeIdempotencyResult } from "@/lib/security/idempotencyGuard";
-import { createNotification } from "@/lib/notify/createNotification";
 import {
   readRiderCapacitySnapshotTx,
   writeReleasedRiderSlotTx,
 } from "@/lib/dispatch/capacityTx";
+import { resolveOrderCustodyState } from "@/lib/dispatch/handoff";
+import {
+  enqueueNotificationOutboxTx,
+  flushOutboxNotification,
+  resolveActorRoleLabel,
+  writeDispatchEventTx,
+} from "@/lib/dispatch/outbox";
+import type { CreateNotificationParams } from "@/lib/notify/createNotification";
 import * as crypto from "crypto";
 import { getStorage } from "firebase-admin/storage";
 import { v4 as uuidv4 } from "uuid";
@@ -99,7 +105,6 @@ export async function POST(
     const body = await request.json();
     const { deliveryPin, proofImageUri } = body ?? {};
 
-    // At least one of PIN or proof image is required
     if ((!deliveryPin || String(deliveryPin).length !== 4) && !proofImageUri) {
       await clearUnfinishedIdempotencyLock();
       return NextResponse.json({ error: "PIN or delivery proof required" }, { status: 400 });
@@ -114,7 +119,8 @@ export async function POST(
       | {
           kind: "delivered";
           proofUploadRequired: boolean;
-          notifyUserId: string | null;
+          outboxEventId: string | null;
+          notification: CreateNotificationParams | null;
           activeOrderCount: number | null;
         };
 
@@ -133,6 +139,10 @@ export async function POST(
 
       if (orderData.riderId !== user.uid) {
         throw new Error("UNAUTHORIZED_RIDER");
+      }
+
+      if (resolveOrderCustodyState(orderData) === "HANDOFF_PENDING") {
+        throw new Error("HANDOFF_IN_PROGRESS");
       }
 
       const capacitySnapshot = await readRiderCapacitySnapshotTx(
@@ -162,9 +172,10 @@ export async function POST(
         }
       }
 
-      // Phase 3 — Atomic writes: mark delivered and release capacity slot together
+      // Phase 3 — Atomic writes: mark delivered, release capacity, write event + outbox
       transaction.update(orderRef, {
         status: "delivered",
+        custodyState: null,
         deliveredAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
         updatedBy: user.uid,
@@ -179,10 +190,39 @@ export async function POST(
         actorUid: user.uid,
       });
 
+      const eventId = writeDispatchEventTx(transaction, db, {
+        orderId,
+        merchantId: typeof orderData.merchantId === "string" ? orderData.merchantId : null,
+        eventType: "ORDER_DELIVERED",
+        actorUid: user.uid,
+        actorRole: resolveActorRoleLabel(user),
+        fromRiderId: user.uid,
+      });
+
+      const notification: CreateNotificationParams | null =
+        typeof orderData.userId === "string" && orderData.userId
+          ? {
+              userId: orderData.userId,
+              type: "order.delivered",
+              title: "Delivered!",
+              body: "Your order has been delivered. Enjoy your meal!",
+              link: `/order/${orderId}`,
+              metadata: { orderId },
+            }
+          : null;
+
+      if (notification) {
+        enqueueNotificationOutboxTx(transaction, db, {
+          eventId,
+          notification,
+        });
+      }
+
       return {
         kind: "delivered",
         proofUploadRequired: Boolean(proofImageUri),
-        notifyUserId: typeof orderData.userId === "string" ? orderData.userId : null,
+        outboxEventId: notification ? eventId : null,
+        notification,
         activeOrderCount: released ? released.activeOrderCount : null,
       };
     });
@@ -195,19 +235,10 @@ export async function POST(
       );
     }
 
-    // Post-commit notification strictly outside transaction
-    if (result.notifyUserId) {
-      await createNotification({
-        userId: result.notifyUserId,
-        type: "order.delivered",
-        title: "Delivered!",
-        body: "Your order has been delivered. Enjoy your meal!",
-        link: `/order/${orderId}`,
-        metadata: { orderId },
-      });
+    if (result.outboxEventId && result.notification) {
+      await flushOutboxNotification(result.outboxEventId, result.notification);
     }
 
-    // Upload delivery proof AFTER transaction succeeds via Admin SDK
     let proofStoragePath: string | null = null;
     if (proofImageUri && result.proofUploadRequired) {
       try {
@@ -261,6 +292,15 @@ export async function POST(
     const message = err instanceof Error ? err.message : "Internal server error";
     if (message === "NOT_FOUND") {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+    if (message === "HANDOFF_IN_PROGRESS") {
+      return NextResponse.json(
+        {
+          error: "Cannot complete delivery while a physical rider handoff is pending",
+          code: "HANDOFF_IN_PROGRESS",
+        },
+        { status: 409 }
+      );
     }
     if (message.startsWith("Cannot deliver")) {
       return NextResponse.json({ error: message }, { status: 400 });

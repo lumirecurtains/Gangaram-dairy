@@ -6,6 +6,9 @@ import { useMerchant } from "@/lib/contexts/MerchantContext";
 import { showToast } from "@/lib/components/common/Toast";
 import { Loader2, Package, Search, Filter, Clock, MapPin, IndianRupee, Eye, ExternalLink, Bike } from "lucide-react";
 import { Modal } from "@/lib/components/common/Modal";
+import { ManualDispatchModal } from "@/lib/components/dispatch/ManualDispatchModal";
+import { resolveOrderCustodyState } from "@/lib/dispatch/handoff";
+import { confirmPickupViaApi } from "@/lib/api/dispatchClient";
 
 interface OrderData {
   id: string;
@@ -15,6 +18,14 @@ interface OrderData {
   items: any[];
   deliveryAddress: any;
   riderId: string | null;
+  custodyState?: "ASSIGNED_AT_SHOP" | "PICKED_UP_IN_TRANSIT" | "HANDOFF_PENDING" | null;
+  handoff?: {
+    status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+    fromRiderId: string;
+    toRiderId: string;
+    reason?: string;
+  } | null;
+  merchantId?: string;
 }
 
 const STATUS_FILTERS = ["all", "pending_payment", "paid", "preparing", "ready", "out_for_delivery", "delivered", "cancelled", "payment_failed"];
@@ -30,6 +41,7 @@ export default function HotelOrdersPage() {
   const [cursor, setCursor] = useState<string | null>(null);
 
   const [selectedOrder, setSelectedOrder] = useState<OrderData | null>(null);
+  const [dispatchOrder, setDispatchOrder] = useState<OrderData | null>(null);
 
   const loadOrders = useCallback(async (isLoadMore = false) => {
     if (!user || !merchantId) return;
@@ -198,13 +210,58 @@ export default function HotelOrdersPage() {
                   <span>{selectedOrder.deliveryAddress.flat}, {selectedOrder.deliveryAddress.street}, {selectedOrder.deliveryAddress.city}</span>
                 </div>
                 {selectedOrder.riderId && (
-                  <div className="flex items-start gap-2 text-sm pt-2 border-t border-[var(--border)]">
-                    <Bike className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "var(--primary)" }} />
-                    <span className="font-medium">Assigned Rider ID: <span className="font-mono text-xs font-normal text-gray-500">{selectedOrder.riderId}</span></span>
+                  <div className="flex items-start justify-between gap-2 text-sm pt-2 border-t border-[var(--border)]">
+                    <div className="flex items-start gap-2">
+                      <Bike className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "var(--primary)" }} />
+                      <div>
+                        <span className="font-medium">Assigned Rider ID: <span className="font-mono text-xs font-normal text-gray-500">{selectedOrder.riderId}</span></span>
+                        {resolveOrderCustodyState(selectedOrder as never) && (
+                          <div className="mt-1">
+                            <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-bold uppercase">
+                              Custody: {resolveOrderCustodyState(selectedOrder as never)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
             </div>
+
+            {(selectedOrder.status === "ready" || selectedOrder.status === "out_for_delivery") && merchantId && (
+              <div className="flex flex-wrap gap-2">
+                {selectedOrder.status === "out_for_delivery" &&
+                  resolveOrderCustodyState(selectedOrder as never) === "ASSIGNED_AT_SHOP" && (
+                    <button
+                      onClick={async () => {
+                        try {
+                          await confirmPickupViaApi(selectedOrder.id);
+                          showToast("Marked handed to rider (pickup confirmed)", "success");
+                          setSelectedOrder(null);
+                          loadOrders();
+                        } catch (err: unknown) {
+                          showToast(err instanceof Error ? err.message : "Failed to confirm pickup", "error");
+                        }
+                      }}
+                      className="flex-1 py-2.5 px-3 rounded-lg font-bold text-xs text-white bg-blue-600 hover:opacity-90"
+                    >
+                      Mark Handed to Rider
+                    </button>
+                  )}
+                <button
+                  onClick={() => {
+                    const target = selectedOrder;
+                    setSelectedOrder(null);
+                    setDispatchOrder(target);
+                  }}
+                  className="flex-1 py-2.5 px-3 rounded-lg font-bold text-xs border hover:bg-gray-50"
+                  style={{ borderColor: "var(--border)" }}
+                >
+                  Manual Dispatch / Handoff
+                </button>
+              </div>
+            )}
             
             <div className="pt-2">
               <a 
@@ -219,6 +276,22 @@ export default function HotelOrdersPage() {
             </div>
           </div>
         </Modal>
+      )}
+
+      {dispatchOrder && merchantId && (
+        <ManualDispatchModal
+          order={{
+            id: dispatchOrder.id,
+            merchantId: dispatchOrder.merchantId ?? merchantId,
+            status: dispatchOrder.status,
+            riderId: dispatchOrder.riderId ?? null,
+            custodyState: dispatchOrder.custodyState ?? null,
+            handoff: dispatchOrder.handoff ?? null,
+          }}
+          isSuperAdmin={false}
+          onClose={() => setDispatchOrder(null)}
+          onCompleted={() => loadOrders()}
+        />
       )}
     </div>
   );

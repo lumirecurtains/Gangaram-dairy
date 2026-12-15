@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore } from "firebase-admin/firestore";
 import { verifyAuth } from "@/lib/api/verifyAuth";
+import { resolveOrderCustodyState, sanitizeHandoffForClient } from "@/lib/dispatch/handoff";
 
 export async function GET(request: NextRequest) {
   try {
@@ -71,7 +72,12 @@ export async function GET(request: NextRequest) {
           city: data.deliveryAddress?.city || "",
           pincode: data.deliveryAddress?.pincode || ""
         },
-        riderId: data.riderId || null
+        riderId: data.riderId || null,
+        custodyState: resolveOrderCustodyState(data),
+        pickupConfirmedAt: data.pickupConfirmedAt || null,
+        assignmentVersion: Number(data.assignmentVersion || 0),
+        dispatchGroupId: data.dispatchGroupId || null,
+        handoff: sanitizeHandoffForClient(data.handoff),
       };
     });
 

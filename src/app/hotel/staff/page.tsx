@@ -4,8 +4,9 @@ import { useEffect, useState, useCallback } from "react";
 import { useAuth } from "@/lib/contexts";
 import { useMerchant } from "@/lib/contexts/MerchantContext";
 import { showToast } from "@/lib/components/common/Toast";
-import { Loader2, Users, Shield, Phone, ShieldAlert, Trash2, Plus } from "lucide-react";
+import { Loader2, Users, Shield, Phone, ShieldAlert, Trash2, Plus, Bike, RefreshCw } from "lucide-react";
 import { Modal } from "@/lib/components/common/Modal";
+import { fetchDispatchRidersViaApi, type SanitizedDispatchRiderDTO } from "@/lib/api/dispatchClient";
 
 interface StaffMember {
   uid: string;
@@ -19,6 +20,7 @@ export default function HotelStaffPage() {
   const { merchantId } = useMerchant();
   
   const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [dispatchRiders, setDispatchRiders] = useState<SanitizedDispatchRiderDTO[]>([]);
   const [loading, setLoading] = useState(true);
   
   // Create Staff Modal
@@ -40,6 +42,13 @@ export default function HotelStaffPage() {
       if (!res.ok) throw new Error(data.error);
 
       setStaff(data.staff);
+
+      try {
+        const dispatchRes = await fetchDispatchRidersViaApi(merchantId, false);
+        setDispatchRiders(dispatchRes.riders ?? []);
+      } catch {
+        setDispatchRiders([]);
+      }
     } catch (err: any) {
       showToast(err.message, "error");
     } finally {
@@ -182,8 +191,62 @@ export default function HotelStaffPage() {
                     </span>
                   </div>
                   <p className="text-xs font-mono text-gray-500">UID: {member.uid}</p>
+                  {(() => {
+                    const liveRider = dispatchRiders.find((r) => r.riderUid === member.uid);
+                    if (!liveRider) return null;
+                    return (
+                      <div className="mt-2 pt-2 border-t border-[var(--border)] flex items-center justify-between text-xs">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            liveRider.presenceState === "ONLINE"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : liveRider.presenceState === "STALE"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-gray-100 text-gray-700"
+                          }`}
+                        >
+                          {liveRider.presenceState}
+                        </span>
+                        <span className="font-mono font-bold">
+                          Load: {liveRider.activeOrderCount}/{liveRider.effectiveMaxActiveOrders}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
+            </div>
+          )}
+
+          {dispatchRiders.some((r) => !riders.some((m) => m.uid === r.riderUid)) && (
+            <div className="mt-4 pt-4 border-t border-[var(--border)] space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: "var(--text-secondary)" }}>
+                  <Bike className="w-3.5 h-3.5" /> Group Dispatch Riders (Sanitized Live Load)
+                </p>
+                <button
+                  onClick={loadStaff}
+                  className="text-xs font-semibold flex items-center gap-1 hover:underline"
+                  style={{ color: "var(--primary)" }}
+                >
+                  <RefreshCw className="w-3 h-3" /> Refresh
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {dispatchRiders
+                  .filter((r) => !riders.some((m) => m.uid === r.riderUid))
+                  .map((r) => (
+                    <div key={r.riderUid} className="p-3 rounded-xl border bg-[var(--bg)] flex items-center justify-between text-xs" style={{ borderColor: "var(--border)" }}>
+                      <div>
+                        <p className="font-bold">{r.label}</p>
+                        <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{r.presenceState}</p>
+                      </div>
+                      <span className="font-mono font-bold">
+                        {r.activeOrderCount}/{r.effectiveMaxActiveOrders}
+                      </span>
+                    </div>
+                  ))}
+              </div>
             </div>
           )}
         </section>

@@ -1,18 +1,36 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Navbar } from "@/lib/components/layout/Navbar";
-import { Loader2, Bike } from "lucide-react";
+import { Loader2, Bike, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { collection, query, limit, getDocs, orderBy, startAfter } from "firebase/firestore";
 import { showToast } from "@/lib/components/common/Toast";
+import { ManualDispatchModal } from "@/lib/components/dispatch/ManualDispatchModal";
+import {
+  fetchDispatchGroupsViaApi,
+  reconcileCapacityViaApi,
+  updateDispatchGroupViaApi,
+} from "@/lib/api/dispatchClient";
+import { resolveOrderCustodyState } from "@/lib/dispatch/handoff";
 
 export default function AdminOrdersPage() {
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastDoc, setLastDoc] = useState<any>(null);
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [merchantFilter, setMerchantFilter] = useState<string>("");
+  const [dispatchOrder, setDispatchOrder] = useState<any | null>(null);
+  const [reconciling, setReconciling] = useState(false);
+  const [showGroupPanel, setShowGroupPanel] = useState(false);
+  const [groupMerchants, setGroupMerchants] = useState<
+    Array<{ merchantId: string; dispatchGroupId: string | null; onboardingStatus: string | null }>
+  >([]);
+  const [targetMerchantId, setTargetMerchantId] = useState("");
+  const [targetGroupId, setTargetGroupId] = useState("");
+  const [savingGroup, setSavingGroup] = useState(false);
 
-  async function loadOrders(cursor: any = null) {
+  const loadOrders = useCallback(async (cursor: any = null) => {
     try {
       const db = getFirebaseFirestore();
       let q = query(
@@ -39,20 +57,168 @@ export default function AdminOrdersPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
+
+  const loadDispatchGroups = useCallback(async () => {
+    try {
+      const res = await fetchDispatchGroupsViaApi();
+      setGroupMerchants(res.merchants ?? []);
+    } catch {
+      // Ignore if token isn't ready yet
+    }
+  }, []);
 
   useEffect(() => {
     loadOrders();
-  }, []);
+    loadDispatchGroups();
+  }, [loadOrders, loadDispatchGroups]);
+
+  const handleReconcileCapacity = async () => {
+    setReconciling(true);
+    try {
+      const res = await reconcileCapacityViaApi();
+      showToast(
+        `Capacity reconciled (${res.scannedCount} scanned, ${res.repairedCount} repaired).`,
+        "success"
+      );
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to reconcile capacity", "error");
+    } finally {
+      setReconciling(false);
+    }
+  };
+
+  const handleSaveDispatchGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetMerchantId.trim()) return;
+    setSavingGroup(true);
+    try {
+      const res = await updateDispatchGroupViaApi({
+        merchantId: targetMerchantId.trim(),
+        dispatchGroupId: targetGroupId.trim() ? targetGroupId.trim() : null,
+      });
+      showToast(
+        `Updated group for ${res.merchantId} (refreshed ${res.refreshedReadyOrders} ready orders).`,
+        "success"
+      );
+      await Promise.all([loadDispatchGroups(), loadOrders()]);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to update dispatch group", "error");
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const visibleOrders = orders.filter((o) => {
+    if (statusFilter !== "all" && o.status !== statusFilter) return false;
+    if (
+      merchantFilter.trim() &&
+      !String(o.merchantId ?? "").toLowerCase().includes(merchantFilter.trim().toLowerCase())
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <>
       <Navbar />
       <main className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full">
-        <h1 className="text-2xl font-bold mb-6 flex items-center gap-2">
-          <Bike className="w-6 h-6" style={{ color: "var(--primary)" }} />
-          Global Order Oversight
-        </h1>
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+          <h1 className="text-2xl font-bold flex items-center gap-2">
+            <Bike className="w-6 h-6" style={{ color: "var(--primary)" }} />
+            Global Order Oversight
+          </h1>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => setShowGroupPanel((prev) => !prev)}
+              className="px-3 py-2 rounded-lg text-xs font-semibold border flex items-center gap-1.5"
+              style={{ borderColor: "var(--border)", background: "var(--surface)" }}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" /> Dispatch Zones
+            </button>
+            <button
+              onClick={handleReconcileCapacity}
+              disabled={reconciling}
+              className="px-3 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 disabled:opacity-50"
+              style={{ background: "var(--primary)" }}
+            >
+              {reconciling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              Reconcile Rider Capacity
+            </button>
+          </div>
+        </div>
+
+        {showGroupPanel && (
+          <form
+            onSubmit={handleSaveDispatchGroup}
+            className="p-4 rounded-xl border grid grid-cols-1 md:grid-cols-4 gap-3 items-end mb-4"
+            style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+          >
+            <div>
+              <label className="block text-xs font-semibold mb-1">Merchant</label>
+              <input
+                type="text"
+                list="admin-dispatch-merchants"
+                value={targetMerchantId}
+                onChange={(e) => setTargetMerchantId(e.target.value)}
+                placeholder="e.g. demo-merchant-1"
+                className="w-full px-3 py-2 rounded-lg border text-xs font-mono"
+                style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+              />
+              <datalist id="admin-dispatch-merchants">
+                {groupMerchants.map((m) => (
+                  <option key={m.merchantId} value={m.merchantId}>
+                    {m.merchantId} ({m.dispatchGroupId ?? "solo"})
+                  </option>
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Dispatch Group ID (blank = solo)</label>
+              <input
+                type="text"
+                value={targetGroupId}
+                onChange={(e) => setTargetGroupId(e.target.value)}
+                placeholder="e.g. zone-patna-west"
+                className="w-full px-3 py-2 rounded-lg border text-xs font-mono"
+                style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingGroup || !targetMerchantId.trim()}
+              className="px-4 py-2 rounded-lg text-xs font-bold text-white disabled:opacity-50"
+              style={{ background: "var(--primary)" }}
+            >
+              {savingGroup ? "Saving..." : "Update Zone & Refresh Ready Orders"}
+            </button>
+          </form>
+        )}
+
+        <div className="flex flex-wrap gap-3 mb-4">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-3 py-2 rounded-lg border text-xs font-semibold"
+            style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+          >
+            <option value="all">All Statuses</option>
+            <option value="ready">ready</option>
+            <option value="out_for_delivery">out_for_delivery</option>
+            <option value="preparing">preparing</option>
+            <option value="delivered">delivered</option>
+            <option value="cancelled">cancelled</option>
+          </select>
+          <input
+            type="text"
+            value={merchantFilter}
+            onChange={(e) => setMerchantFilter(e.target.value)}
+            placeholder="Filter by merchantId..."
+            className="px-3 py-2 rounded-lg border text-xs"
+            style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+          />
+        </div>
 
         {loading ? (
           <div className="flex justify-center p-12"><Loader2 className="w-8 h-8 animate-spin" /></div>
@@ -63,15 +229,22 @@ export default function AdminOrdersPage() {
                 <thead>
                   <tr className="border-b" style={{ borderColor: "var(--border)", background: "var(--bg)" }}>
                     <th className="p-4 font-semibold text-sm">Order ID</th>
+                    <th className="p-4 font-semibold text-sm">Merchant</th>
                     <th className="p-4 font-semibold text-sm">Status</th>
+                    <th className="p-4 font-semibold text-sm">Rider / Custody</th>
                     <th className="p-4 font-semibold text-sm">Grand Total</th>
                     <th className="p-4 font-semibold text-sm">Date</th>
+                    <th className="p-4 font-semibold text-sm text-right">Dispatch</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {orders.map((o) => (
+                  {visibleOrders.map((o) => {
+                    const custody = resolveOrderCustodyState(o);
+                    const canDispatch = o.status === "ready" || o.status === "out_for_delivery";
+                    return (
                     <tr key={o.id} className="border-b last:border-0" style={{ borderColor: "var(--border)" }}>
                       <td className="p-4 font-mono text-sm">{o.id.slice(-8)}</td>
+                      <td className="p-4 font-mono text-xs">{o.merchantId ?? "—"}</td>
                       <td className="p-4">
                         <span
                           className="px-2.5 py-1 rounded-full text-xs font-bold"
@@ -84,12 +257,40 @@ export default function AdminOrdersPage() {
                           {o.status}
                         </span>
                       </td>
+                      <td className="p-4 text-xs">
+                        {o.riderId ? (
+                          <div className="space-y-0.5">
+                            <div className="font-mono">{o.riderId}</div>
+                            {custody && (
+                              <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold text-[10px]">
+                                {custody}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ color: "var(--text-secondary)" }}>Unassigned</span>
+                        )}
+                      </td>
                       <td className="p-4 font-semibold text-sm">₹{o.grandTotal}</td>
                       <td className="p-4 text-xs text-gray-500">
                         {o.createdAt?.toDate?.()?.toLocaleString()}
                       </td>
+                      <td className="p-4 text-right">
+                        {canDispatch && o.merchantId ? (
+                          <button
+                            onClick={() => setDispatchOrder(o)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white inline-flex items-center gap-1"
+                            style={{ background: "var(--primary)" }}
+                          >
+                            <Bike className="w-3.5 h-3.5" /> Dispatch
+                          </button>
+                        ) : (
+                          <span className="text-xs text-gray-400">—</span>
+                        )}
+                      </td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -105,6 +306,14 @@ export default function AdminOrdersPage() {
           </>
         )}
       </main>
+      {dispatchOrder && (
+        <ManualDispatchModal
+          order={dispatchOrder}
+          isSuperAdmin={true}
+          onClose={() => setDispatchOrder(null)}
+          onCompleted={() => loadOrders()}
+        />
+      )}
     </>
   );
 }

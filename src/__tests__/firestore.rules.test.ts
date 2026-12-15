@@ -584,4 +584,110 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       );
     });
   });
+
+  describe("Batch 3 Manual Dispatch, Handoff Read Scope & Collections", () => {
+    it("allows receiving rider (handoff.toRiderId) to read HANDOFF_PENDING order while denying unrelated riders", async () => {
+      await seedOrder("order-handoff-1", {
+        userId: "customer-1",
+        merchantId: "demo-merchant-1",
+        status: "out_for_delivery",
+        riderId: "rider-a",
+        custodyState: "HANDOFF_PENDING",
+        handoff: {
+          status: "PENDING",
+          fromRiderId: "rider-a",
+          toRiderId: "rider-b",
+        },
+      });
+
+      const fromRiderDb = testEnv
+        .authenticatedContext("rider-a", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const toRiderDb = testEnv
+        .authenticatedContext("rider-b", { rider: true, merchantId: "other-merchant-2" })
+        .firestore();
+      const unrelatedRiderDb = testEnv
+        .authenticatedContext("rider-c", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      await assertSucceeds(getDoc(doc(fromRiderDb, "orders", "order-handoff-1")));
+      await assertSucceeds(getDoc(doc(toRiderDb, "orders", "order-handoff-1")));
+      await assertFails(getDoc(doc(unrelatedRiderDb, "orders", "order-handoff-1")));
+    });
+
+    it("locks dispatchGroups reads to super_admin and denies all client writes", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "dispatchGroups", "zone-west"), {
+          name: "West Zone",
+          merchantIds: ["demo-merchant-1"],
+        });
+      });
+
+      const superDb = testEnv.authenticatedContext("super-1", { super_admin: true }).firestore();
+      const hotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const riderDb = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      await assertSucceeds(getDoc(doc(superDb, "dispatchGroups", "zone-west")));
+      await assertFails(getDoc(doc(hotelDb, "dispatchGroups", "zone-west")));
+      await assertFails(getDoc(doc(riderDb, "dispatchGroups", "zone-west")));
+      await assertFails(setDoc(doc(superDb, "dispatchGroups", "zone-west"), { name: "Tampered" }));
+      await assertFails(deleteDoc(doc(superDb, "dispatchGroups", "zone-west")));
+    });
+
+    it("scopes dispatchEvents reads to own-merchant staff/hotel_admin or super_admin and denies all writes", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "dispatchEvents", "evt-1"), {
+          orderId: "order-1",
+          merchantId: "demo-merchant-1",
+          eventType: "MANUAL_ASSIGNED",
+        });
+      });
+
+      const superDb = testEnv.authenticatedContext("super-1", { super_admin: true }).firestore();
+      const hotelOwnDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelOtherDb = testEnv
+        .authenticatedContext("hotel-2", { hotel_admin: true, merchantId: "other-merchant-2" })
+        .firestore();
+      const riderDb = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      await assertSucceeds(getDoc(doc(superDb, "dispatchEvents", "evt-1")));
+      await assertSucceeds(getDoc(doc(hotelOwnDb, "dispatchEvents", "evt-1")));
+      await assertFails(getDoc(doc(hotelOtherDb, "dispatchEvents", "evt-1")));
+      await assertFails(getDoc(doc(riderDb, "dispatchEvents", "evt-1")));
+      await assertFails(
+        setDoc(doc(hotelOwnDb, "dispatchEvents", "evt-new"), { merchantId: "demo-merchant-1" })
+      );
+      await assertFails(deleteDoc(doc(superDb, "dispatchEvents", "evt-1")));
+    });
+
+    it("denies all direct client reads and writes on dispatchOutbox", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "dispatchOutbox", "out-1"), {
+          orderId: "order-1",
+          status: "PENDING",
+        });
+      });
+
+      const superDb = testEnv.authenticatedContext("super-1", { super_admin: true }).firestore();
+      const hotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const riderDb = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      await assertFails(getDoc(doc(superDb, "dispatchOutbox", "out-1")));
+      await assertFails(getDoc(doc(hotelDb, "dispatchOutbox", "out-1")));
+      await assertFails(getDoc(doc(riderDb, "dispatchOutbox", "out-1")));
+      await assertFails(setDoc(doc(superDb, "dispatchOutbox", "out-1"), { status: "SENT" }));
+    });
+  });
 });

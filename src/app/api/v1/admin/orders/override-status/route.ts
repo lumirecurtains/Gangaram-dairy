@@ -1,6 +1,6 @@
 // ============================================================
 // POST /api/v1/admin/orders/override-status
-// Module 6 / Phase 1 Batch 2 — Transactional override + atomic capacity release
+// Module 6 / Phase 1 Batch 2 & 3 — Atomic dual-rider release during pending handoff
 // ============================================================
 
 import { NextRequest, NextResponse } from "next/server";
@@ -10,8 +10,10 @@ import { getAuthErrorStatus, requireSuperAdmin } from "@/lib/api/verifyAuth";
 import { writeAuditLog } from "@/lib/admin/auditLogger";
 import {
   readRiderCapacitySnapshotTx,
+  readTwoRidersCapacitySortedTx,
   writeReleasedRiderSlotTx,
 } from "@/lib/dispatch/capacityTx";
+import { writeDispatchEventTx } from "@/lib/dispatch/outbox";
 
 export async function POST(request: NextRequest) {
   try {
@@ -46,40 +48,94 @@ export async function POST(request: NextRequest) {
         return { kind: "noop" as const, previousStatus };
       }
 
-      const riderUid =
-        typeof orderData.riderId === "string" && orderData.riderId.trim().length > 0
+      const merchantId = typeof orderData.merchantId === "string" ? orderData.merchantId : undefined;
+      const leavingActive = previousStatus === "out_for_delivery" && newStatus !== "out_for_delivery";
+      const primaryRiderUid =
+        leavingActive && typeof orderData.riderId === "string" && orderData.riderId.trim().length > 0
           ? orderData.riderId.trim()
           : null;
-      const shouldRelease =
-        previousStatus === "out_for_delivery" &&
-        newStatus !== "out_for_delivery" &&
-        riderUid !== null;
 
-      const capacitySnapshot = shouldRelease
-        ? await readRiderCapacitySnapshotTx(
-            tx,
-            db,
-            riderUid,
-            typeof orderData.merchantId === "string" ? orderData.merchantId : undefined
-          )
-        : null;
+      const handoff =
+        orderData.handoff && typeof orderData.handoff === "object"
+          ? (orderData.handoff as Record<string, unknown>)
+          : null;
+      const pendingToRiderUid =
+        leavingActive &&
+        handoff?.status === "PENDING" &&
+        typeof handoff.toRiderId === "string" &&
+        handoff.toRiderId.trim().length > 0 &&
+        handoff.toRiderId.trim() !== primaryRiderUid
+          ? handoff.toRiderId.trim()
+          : null;
 
-      tx.update(orderRef, {
+      let primarySnap = null;
+      let pendingToSnap = null;
+      if (primaryRiderUid && pendingToRiderUid) {
+        const pair = await readTwoRidersCapacitySortedTx(
+          tx,
+          db,
+          primaryRiderUid,
+          pendingToRiderUid,
+          merchantId,
+          merchantId
+        );
+        primarySnap = pair.first;
+        pendingToSnap = pair.second;
+      } else if (primaryRiderUid) {
+        primarySnap = await readRiderCapacitySnapshotTx(tx, db, primaryRiderUid, merchantId);
+      } else if (pendingToRiderUid) {
+        pendingToSnap = await readRiderCapacitySnapshotTx(tx, db, pendingToRiderUid, merchantId);
+      }
+
+      const nowTs = Timestamp.now();
+      const updatePayload: Record<string, unknown> = {
         status: newStatus,
-        updatedAt: Timestamp.now(),
+        updatedAt: nowTs,
         updatedBy: admin.uid,
-      });
+      };
+      if (leavingActive) {
+        updatePayload.custodyState = null;
+        if (handoff?.status === "PENDING") {
+          updatePayload["handoff.status"] = "CANCELLED";
+          updatePayload["handoff.cancelledAt"] = nowTs;
+          updatePayload["handoff.cancelledBy"] = admin.uid;
+        }
+      }
 
-      if (shouldRelease && capacitySnapshot && riderUid) {
+      tx.update(orderRef, updatePayload);
+
+      if (primarySnap && primaryRiderUid) {
         writeReleasedRiderSlotTx(tx, db, {
-          riderUid,
-          riderExists: capacitySnapshot.riderExists,
-          currentOrderIds: capacitySnapshot.currentOrderIds,
+          riderUid: primaryRiderUid,
+          riderExists: primarySnap.riderExists,
+          currentOrderIds: primarySnap.currentOrderIds,
           orderId,
-          wasSeeded: capacitySnapshot.wasSeeded,
+          wasSeeded: primarySnap.wasSeeded,
           actorUid: admin.uid,
         });
       }
+
+      if (pendingToSnap && pendingToRiderUid) {
+        writeReleasedRiderSlotTx(tx, db, {
+          riderUid: pendingToRiderUid,
+          riderExists: pendingToSnap.riderExists,
+          currentOrderIds: pendingToSnap.currentOrderIds,
+          orderId,
+          wasSeeded: pendingToSnap.wasSeeded,
+          actorUid: admin.uid,
+        });
+      }
+
+      writeDispatchEventTx(tx, db, {
+        orderId,
+        merchantId: merchantId ?? null,
+        eventType: "ORDER_STATUS_OVERRIDDEN",
+        actorUid: admin.uid,
+        actorRole: "super_admin",
+        fromRiderId: primaryRiderUid,
+        toRiderId: pendingToRiderUid,
+        metadata: { previousStatus, newStatus },
+      });
 
       return { kind: "updated" as const, previousStatus };
     });
