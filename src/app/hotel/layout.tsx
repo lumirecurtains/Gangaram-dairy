@@ -1,6 +1,7 @@
 "use client";
 
 import { WithRoleGuard } from "@/lib/components/auth/WithRoleGuard";
+import { MerchantProvider } from "@/lib/contexts/MerchantContext";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/contexts";
@@ -43,7 +44,8 @@ export default function HotelAdminLayout({ children }: { children: React.ReactNo
 
   return (
     <WithRoleGuard routeType="hotel">
-      <div className="min-h-screen bg-[var(--bg)] flex flex-col md:flex-row">
+      <MerchantProvider>
+        <div className="min-h-screen bg-[var(--bg)] flex flex-col md:flex-row">
         
         {/* Mobile Header */}
         <div className="md:hidden flex items-center justify-between p-4 bg-[var(--surface)] border-b border-[var(--border)] sticky top-0 z-50">
@@ -109,7 +111,8 @@ export default function HotelAdminLayout({ children }: { children: React.ReactNo
         <main className="flex-1 overflow-y-auto">
           {children}
         </main>
-      </div>
+        </div>
+      </MerchantProvider>
     </WithRoleGuard>
   );
 }

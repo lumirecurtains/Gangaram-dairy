@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/lib/contexts";
 import { useMerchant } from "@/lib/contexts/MerchantContext";
-import { Loader2, Star, Filter, Package } from "lucide-react";
+import { Loader2, Star, Filter, Package, AlertCircle, RotateCcw } from "lucide-react";
 import { showToast } from "@/lib/components/common/Toast";
 
 interface ReviewData {
@@ -22,11 +22,13 @@ export default function HotelReviewsPage() {
   
   const [reviews, setReviews] = useState<ReviewData[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("all");
 
   const loadReviews = useCallback(async () => {
     if (!user || !merchantId) return;
     setLoading(true);
+    setError(null);
 
     try {
       const token = await user.getIdToken();
@@ -34,11 +36,14 @@ export default function HotelReviewsPage() {
         headers: { Authorization: `Bearer ${token}` }
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+      if (!res.ok) throw new Error(data.error || "Failed to load reviews");
       
       setReviews(data.reviews || []);
+      setError(null);
     } catch (err: any) {
-      showToast(err.message, "error");
+      const message = err instanceof Error ? err.message : "Failed to load reviews";
+      setError(message);
+      showToast(message, "error");
     } finally {
       setLoading(false);
     }
@@ -82,7 +87,24 @@ export default function HotelReviewsPage() {
         </div>
       </div>
 
-      {reviews.length === 0 ? (
+      {error ? (
+        <div role="alert" className="text-center py-16 px-6 bg-[var(--surface)] rounded-xl border border-red-200">
+          <AlertCircle className="w-12 h-12 mx-auto mb-3 text-red-500" />
+          <p className="font-medium text-lg text-red-600">Failed to load reviews</p>
+          <p className="text-sm mt-1 max-w-xl mx-auto break-words" style={{ color: "var(--text-secondary)" }}>
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={loadReviews}
+            className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white transition-opacity hover:opacity-90"
+            style={{ background: "var(--primary)" }}
+          >
+            <RotateCcw className="w-4 h-4" />
+            Retry
+          </button>
+        </div>
+      ) : reviews.length === 0 ? (
         <div className="text-center py-16 bg-[var(--surface)] rounded-xl border border-[var(--border)]">
           <Star className="w-12 h-12 mx-auto mb-3 opacity-30" style={{ color: "var(--text-secondary)" }} />
           <p className="font-medium text-lg">No reviews found</p>
