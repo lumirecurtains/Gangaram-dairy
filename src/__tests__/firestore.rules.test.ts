@@ -312,4 +312,48 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
     await assertFails(getDoc(doc(riderDb, "orders", "order-other-rider")));
     await assertFails(getDoc(doc(riderDb, "orders", "order-other-merchant")));
   });
+
+  it("denies rider update when rider token merchantId is whitespace-padded", async () => {
+    await seedOrder("order-ready-m1", {
+      userId: "customer-1",
+      merchantId: "demo-merchant-1",
+      status: "ready",
+      riderId: null,
+    });
+
+    const paddedRiderDb = testEnv
+      .authenticatedContext("rider-padded", { rider: true, merchantId: " demo-merchant-1 " })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(paddedRiderDb, "orders", "order-ready-m1"), {
+        status: "out_for_delivery",
+        riderId: "rider-padded",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-padded",
+      })
+    );
+  });
+
+  it("denies rider update when order document merchantId is whitespace-padded", async () => {
+    await seedOrder("order-padded-merchant", {
+      userId: "customer-1",
+      merchantId: " demo-merchant-1 ",
+      status: "ready",
+      riderId: null,
+    });
+
+    const riderDb = testEnv
+      .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+      .firestore();
+
+    await assertFails(
+      updateDoc(doc(riderDb, "orders", "order-padded-merchant"), {
+        status: "out_for_delivery",
+        riderId: "rider-1",
+        updatedAt: new Date().toISOString(),
+        updatedBy: "rider-1",
+      })
+    );
+  });
 });
