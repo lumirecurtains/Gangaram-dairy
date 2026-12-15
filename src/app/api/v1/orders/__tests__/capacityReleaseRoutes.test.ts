@@ -45,6 +45,25 @@ function cloneDeep<T>(v: T): T {
   return JSON.parse(JSON.stringify(v));
 }
 
+function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
+  return path.split(".").reduce<unknown>((acc, key) => {
+    if (acc && typeof acc === "object") {
+      return (acc as Record<string, unknown>)[key];
+    }
+    return undefined;
+  }, obj);
+}
+
+let releaseAutoId = 0;
+
+function makeQuery(colName: string, filters: Array<[string, unknown]>) {
+  return {
+    __col: colName,
+    filters,
+    where: (f: string, _op: string, v: unknown) => makeQuery(colName, [...filters, [f, v]]),
+  };
+}
+
 vi.mock("firebase-admin/firestore", () => ({
   FieldValue: {
     serverTimestamp: () => "__SERVER_TIMESTAMP__",
@@ -56,22 +75,14 @@ vi.mock("firebase-admin/firestore", () => ({
   },
   getFirestore: () => ({
     collection: (colName: string) => ({
-      doc: (docId: string) => ({
+      doc: (docId?: string) => ({
         __col: colName,
-        id: docId,
+        id: docId ?? `auto_${++releaseAutoId}`,
         delete: async () => {
-          if (mockCollections[colName]) delete mockCollections[colName][docId];
+          if (docId && mockCollections[colName]) delete mockCollections[colName][docId];
         },
       }),
-      where: (f1: string, _op1: string, v1: unknown) => ({
-        where: (f2: string, _op2: string, v2: unknown) => ({
-          __col: colName,
-          filters: [
-            [f1, v1],
-            [f2, v2],
-          ],
-        }),
-      }),
+      where: (f1: string, _op1: string, v1: unknown) => makeQuery(colName, [[f1, v1]]),
     }),
     runTransaction: async (callback: (tx: unknown) => Promise<unknown>) => {
       const attemptLimit = simulateRetryOnNextTx ? 2 : 1;
@@ -97,7 +108,8 @@ vi.mock("firebase-admin/firestore", () => ({
             const docsMap = mockCollections[target.__col] ?? {};
             const matched = Object.entries(docsMap)
               .filter(
-                ([, data]) => data && (target.filters ?? []).every(([f, v]) => data[f] === v)
+                ([, data]) =>
+                  data && (target.filters ?? []).every(([f, v]) => getNestedValue(data, f) === v)
               )
               .map(([id, data]) => ({ id, data: () => cloneDeep(data!) }));
             return { empty: matched.length === 0, docs: matched };
@@ -255,7 +267,11 @@ describe("Batch 2 Capacity Release Across Completion, Status, Cancel, Override, 
 
     const riderBypassReq = new NextRequest("http://localhost:3000/api/v1/orders/order-1/status", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer token" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token",
+        "Idempotency-Key": "idem-handoff-block",
+      },
       body: JSON.stringify({ newStatus: "delivered" }),
     });
     const riderRes = await statusPOST(riderBypassReq, {
@@ -280,7 +296,11 @@ describe("Batch 2 Capacity Release Across Completion, Status, Cancel, Override, 
     });
     const staffReq = new NextRequest("http://localhost:3000/api/v1/orders/order-prep/status", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer token" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token",
+        "Idempotency-Key": "idem-handoff-block",
+      },
       body: JSON.stringify({ newStatus: "ready" }),
     });
     const staffRes = await statusPOST(staffReq, {
@@ -296,7 +316,11 @@ describe("Batch 2 Capacity Release Across Completion, Status, Cancel, Override, 
 
     const req1 = new NextRequest("http://localhost:3000/api/v1/admin/orders/force-cancel", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer token" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token",
+        "Idempotency-Key": "idem-handoff-block",
+      },
       body: JSON.stringify({ orderId: "order-1", reason: "Customer called support" }),
     });
     const res1 = await forceCancelPOST(req1);
@@ -308,7 +332,11 @@ describe("Batch 2 Capacity Release Across Completion, Status, Cancel, Override, 
     // Repeat cancel is a safe noop
     const req2 = new NextRequest("http://localhost:3000/api/v1/admin/orders/force-cancel", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer token" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token",
+        "Idempotency-Key": "idem-handoff-block",
+      },
       body: JSON.stringify({ orderId: "order-1" }),
     });
     const res2 = await forceCancelPOST(req2);
@@ -322,7 +350,11 @@ describe("Batch 2 Capacity Release Across Completion, Status, Cancel, Override, 
 
     const req = new NextRequest("http://localhost:3000/api/v1/admin/orders/override-status", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer token" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token",
+        "Idempotency-Key": "idem-handoff-block",
+      },
       body: JSON.stringify({ orderId: "order-1", newStatus: "delivered" }),
     });
     const res = await overrideStatusPOST(req);
@@ -352,7 +384,11 @@ describe("Batch 2 Capacity Release Across Completion, Status, Cancel, Override, 
     try {
       const req = new NextRequest("http://localhost:3000/api/v1/admin/orders/trigger-refund", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer token" },
+        headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token",
+        "Idempotency-Key": "idem-handoff-block",
+      },
         body: JSON.stringify({ orderId: "order-1" }),
       });
       const res = await triggerRefundPOST(req);
@@ -363,5 +399,64 @@ describe("Batch 2 Capacity Release Across Completion, Status, Cancel, Override, 
     } finally {
       global.fetch = originalFetch;
     }
+  });
+
+  it("blocks delivery completion with HTTP 409 HANDOFF_IN_PROGRESS when handoff is PENDING", async () => {
+    mockVerifyAuth.mockResolvedValue({ uid: "rider-1", isRider: true, merchantId: "demo-merchant-1" });
+    mockCollections.orders["order-1"]!.custodyState = "HANDOFF_PENDING";
+    mockCollections.orders["order-1"]!.handoff = {
+      status: "PENDING",
+      fromRiderId: "rider-1",
+      toRiderId: "rider-2",
+    };
+
+    const req = new NextRequest("http://localhost:3000/api/v1/orders/order-1/delivery/complete", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token",
+        "Idempotency-Key": "idem-handoff-block",
+      },
+      body: JSON.stringify({ deliveryPin: "4807" }),
+    });
+    const res = await completeDeliveryPOST(req, { params: Promise.resolve({ id: "order-1" }) });
+    const json = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(json.code).toBe("HANDOFF_IN_PROGRESS");
+    expect(mockCollections.orders["order-1"]?.status).toBe("out_for_delivery");
+    expect(mockCollections.riderStates["rider-1"]?.activeOrderIds).toEqual(["order-1", "order-2"]);
+  });
+
+  it("force-cancel on a HANDOFF_PENDING order atomically releases BOTH Rider A and Rider B slots", async () => {
+    mockRequireSuperAdmin.mockResolvedValue({ uid: "admin-1", isSuperAdmin: true });
+    mockCollections.orders["order-1"]!.custodyState = "HANDOFF_PENDING";
+    mockCollections.orders["order-1"]!.handoff = {
+      status: "PENDING",
+      fromRiderId: "rider-1",
+      toRiderId: "rider-2",
+    };
+    mockCollections.riderStates["rider-2"] = {
+      activeOrderIds: ["order-1", "order-9"],
+      activeOrderCount: 2,
+    };
+
+    const req = new NextRequest("http://localhost:3000/api/v1/admin/orders/force-cancel", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer token",
+        "Idempotency-Key": "idem-handoff-block",
+      },
+      body: JSON.stringify({ orderId: "order-1", reason: "Emergency operational cancellation" }),
+    });
+    const res = await forceCancelPOST(req);
+    expect(res.status).toBe(200);
+    expect(mockCollections.orders["order-1"]?.status).toBe("cancelled");
+    expect(mockCollections.orders["order-1"]?.custodyState).toBeNull();
+    expect(mockCollections.riderStates["rider-1"]?.activeOrderIds).toEqual(["order-2"]);
+    expect(mockCollections.riderStates["rider-1"]?.activeOrderCount).toBe(1);
+    expect(mockCollections.riderStates["rider-2"]?.activeOrderIds).toEqual(["order-9"]);
+    expect(mockCollections.riderStates["rider-2"]?.activeOrderCount).toBe(1);
   });
 });

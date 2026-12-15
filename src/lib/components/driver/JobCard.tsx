@@ -1,4 +1,5 @@
-import { IndianRupee, MapPin, Clock, Bike, ChevronRight, Loader2, Phone, MessageSquare, AlertTriangle } from "lucide-react";
+import { IndianRupee, MapPin, Clock, Bike, ChevronRight, Loader2, Phone, MessageSquare, AlertTriangle, PackageCheck } from "lucide-react";
+import type { OrderCustodyState } from "@/lib/firestoreSchema";
 
 interface JobCardOrderItem {
   name: string;
@@ -18,7 +19,9 @@ interface JobCardProps {
   riderId: string | null;
   currentUserId: string;
   isMyJob: boolean;
+  custodyState?: OrderCustodyState | null;
   onAccept?: () => void;
+  onConfirmPickup?: () => void;
   onMarkDelivered?: () => void;
   onViewInvoice?: () => void;
   isTransitioning: boolean;
@@ -37,7 +40,9 @@ export function JobCard({
   riderId,
   currentUserId,
   isMyJob,
+  custodyState,
   onAccept,
+  onConfirmPickup,
   onMarkDelivered,
   onViewInvoice,
   isTransitioning,
@@ -183,6 +188,23 @@ export function JobCard({
               My Job
             </span>
           )}
+          {isMyDelivery && custodyState && (
+            <span
+              className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
+                custodyState === "HANDOFF_PENDING"
+                  ? "bg-amber-100 text-amber-800"
+                  : custodyState === "PICKED_UP_IN_TRANSIT"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-blue-100 text-blue-800"
+              }`}
+            >
+              {custodyState === "HANDOFF_PENDING"
+                ? "Handoff Pending"
+                : custodyState === "PICKED_UP_IN_TRANSIT"
+                ? "Picked Up"
+                : "At Shop"}
+            </span>
+          )}
         </div>
 
         {/* Transit SLA Timer / Delay Warning */}
@@ -217,7 +239,27 @@ export function JobCard({
         </button>
       )}
 
-      {isMyDelivery && onMarkDelivered && (
+      {isMyDelivery && custodyState === "ASSIGNED_AT_SHOP" && onConfirmPickup && (
+        <button
+          onClick={onConfirmPickup}
+          disabled={isTransitioning}
+          className="w-full mb-2 flex items-center justify-center gap-1.5 py-2.5 rounded-lg font-semibold text-sm bg-blue-600 text-white transition-all hover:opacity-90 disabled:opacity-60"
+        >
+          {isTransitioning ? (
+            <><Loader2 className="w-4 h-4 animate-spin" /> Confirming Pickup...</>
+          ) : (
+            <><PackageCheck className="w-4 h-4" /> Confirm Pickup</>
+          )}
+        </button>
+      )}
+
+      {isMyDelivery && custodyState === "HANDOFF_PENDING" && (
+        <div className="mb-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-900">
+          Physical handoff pending confirmation. Delivery completion is locked until handoff completes or is cancelled.
+        </div>
+      )}
+
+      {isMyDelivery && onMarkDelivered && custodyState !== "HANDOFF_PENDING" && (
         <button
           onClick={onMarkDelivered}
           disabled={isTransitioning}

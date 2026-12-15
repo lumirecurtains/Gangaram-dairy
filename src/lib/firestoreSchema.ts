@@ -255,7 +255,13 @@ export interface Order {
   acceptedAt?: FirebaseTimestamp;
   readyAt?: FirebaseTimestamp;
   assignedAt?: FirebaseTimestamp;
-  assignmentSource?: "SELF_CLAIM";
+  assignmentSource?: "SELF_CLAIM" | "MANUAL_ASSIGN" | "MANUAL_REASSIGN" | "HANDOFF";
+  dispatchGroupId?: string | null;
+  custodyState?: OrderCustodyState | null;
+  pickupConfirmedAt?: FirebaseTimestamp | null;
+  pickupConfirmedBy?: string | null;
+  handoff?: OrderHandoff | null;
+  assignmentVersion?: number;
   deliveredAt?: FirebaseTimestamp;
   updatedBy?: string;
   hasBeenReviewed?: boolean;
@@ -489,6 +495,75 @@ export interface RiderState {
   createdAt: FirebaseTimestamp;
   updatedAt: FirebaseTimestamp;
   updatedBy: string;
+}
+
+// --- Phase 1 Batch 3: Physical Custody, Handoff, Dispatch Groups & Outbox ---
+
+export type OrderCustodyState =
+  | "ASSIGNED_AT_SHOP"
+  | "PICKED_UP_IN_TRANSIT"
+  | "HANDOFF_PENDING";
+
+export interface OrderHandoff {
+  status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+  fromRiderId: string;
+  toRiderId: string;
+  initiatedBy: string;
+  reason: string;
+  handoffCodeHash: string;
+  failedAttempts?: number;
+  initiatedAt: FirebaseTimestamp;
+  expiresAt: FirebaseTimestamp;
+  confirmedAt?: FirebaseTimestamp;
+  confirmedBy?: string;
+  custodyVerifiedReason?: string;
+  cancelledAt?: FirebaseTimestamp;
+  cancelledBy?: string;
+}
+
+export interface DispatchGroup {
+  groupId: string;
+  name: string;
+  merchantIds: string[];
+  isActive: boolean;
+  createdAt: FirebaseTimestamp;
+  updatedAt: FirebaseTimestamp;
+  updatedBy: string;
+}
+
+export interface DispatchEvent {
+  eventId: string;
+  orderId: string | null;
+  merchantId: string | null;
+  eventType: string;
+  actorUid: string;
+  actorRole: string;
+  fromRiderId?: string | null;
+  toRiderId?: string | null;
+  reason?: string | null;
+  crossZoneOverride?: boolean;
+  metadata?: Record<string, unknown> | null;
+  createdAt: FirebaseTimestamp;
+}
+
+export interface DispatchOutboxRecord {
+  eventId: string;
+  type: "notification";
+  status: "pending" | "sent" | "dead_letter";
+  attempts: number;
+  notificationPayload: {
+    userId: string;
+    type: string;
+    title: string;
+    body: string;
+    link: string;
+    metadata?: Record<string, unknown>;
+  } | null;
+  lastError?: string | null;
+  nextRetryAt?: FirebaseTimestamp | null;
+  sentAt?: FirebaseTimestamp | null;
+  createdAt: FirebaseTimestamp;
+  updatedAt: FirebaseTimestamp;
 }
 
 // --- Utility Types ---

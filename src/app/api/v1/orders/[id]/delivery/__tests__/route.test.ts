@@ -34,6 +34,25 @@ function cloneDeep<T>(val: T): T {
   return JSON.parse(JSON.stringify(val));
 }
 
+function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
+  return path.split(".").reduce<unknown>((acc, key) => {
+    if (acc && typeof acc === "object") {
+      return (acc as Record<string, unknown>)[key];
+    }
+    return undefined;
+  }, obj);
+}
+
+let autoIdCounter = 0;
+
+function makeQuery(colName: string, filters: Array<[string, unknown]>) {
+  return {
+    __col: colName,
+    filters,
+    where: (f: string, _op: string, v: unknown) => makeQuery(colName, [...filters, [f, v]]),
+  };
+}
+
 vi.mock("firebase-admin/firestore", () => ({
   FieldValue: {
     serverTimestamp: () => "__SERVER_TIMESTAMP__",
@@ -44,19 +63,11 @@ vi.mock("firebase-admin/firestore", () => ({
   },
   getFirestore: () => ({
     collection: (colName: string) => ({
-      doc: (docId: string) => ({
+      doc: (docId?: string) => ({
         __col: colName,
-        id: docId,
+        id: docId ?? `auto_${++autoIdCounter}`,
       }),
-      where: (f1: string, _op1: string, v1: unknown) => ({
-        where: (f2: string, _op2: string, v2: unknown) => ({
-          __col: colName,
-          filters: [
-            [f1, v1],
-            [f2, v2],
-          ],
-        }),
-      }),
+      where: (f1: string, _op1: string, v1: unknown) => makeQuery(colName, [[f1, v1]]),
     }),
     runTransaction: async (callback: (tx: unknown) => Promise<unknown>) => {
       // Serialize concurrent mocked transactions to mirror Firestore optimistic lock retry on shared riderStates doc
@@ -95,7 +106,7 @@ vi.mock("firebase-admin/firestore", () => ({
               const matched = Object.entries(docsMap)
                 .filter(
                   ([, data]) =>
-                    data && (target.filters ?? []).every(([f, v]) => data[f] === v)
+                    data && (target.filters ?? []).every(([f, v]) => getNestedValue(data, f) === v)
                 )
                 .map(([id, data]) => ({ id, data: () => cloneDeep(data!) }));
               return { empty: matched.length === 0, docs: matched };

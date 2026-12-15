@@ -44,6 +44,7 @@ service cloud.firestore {
       allow read: if (request.auth != null && request.auth.uid == resource.data.userId)
                   || (request.auth != null && (request.auth.token.merchant_staff == true || request.auth.token.hotel_admin == true) && request.auth.token.merchantId == resource.data.merchantId)
                   || (request.auth != null && request.auth.token.rider == true && resource.data.riderId == request.auth.uid)
+                  || (request.auth != null && request.auth.token.rider == true && resource.data.status == 'out_for_delivery' && resource.data.handoff != null && resource.data.handoff.status == 'PENDING' && resource.data.handoff.toRiderId == request.auth.uid)
                   || (request.auth != null && request.auth.token.rider == true && resource.data.status == 'ready' && resource.data.riderId == null && request.auth.token.merchantId is string && resource.data.merchantId == request.auth.token.merchantId)
                   || (request.auth != null && request.auth.token.super_admin == true);
       allow update: if request.auth != null
@@ -107,6 +108,24 @@ service cloud.firestore {
     }
 
     match /dispatchConfig/{configId} {
+      allow read, write: if false;
+    }
+
+    match /dispatchGroups/{groupId} {
+      allow read: if request.auth != null && request.auth.token.super_admin == true;
+      allow write: if false;
+    }
+
+    match /dispatchEvents/{eventId} {
+      allow read: if request.auth != null
+                  && (request.auth.token.super_admin == true
+                      || ((request.auth.token.hotel_admin == true || request.auth.token.merchant_staff == true)
+                          && request.auth.token.merchantId is string
+                          && resource.data.merchantId == request.auth.token.merchantId));
+      allow write: if false;
+    }
+
+    match /dispatchOutbox/{outboxId} {
       allow read, write: if false;
     }
 

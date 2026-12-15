@@ -133,3 +133,12 @@ export async function claimOrderViaApi(params: {
       typeof data.effectiveMaxActiveOrders === "number" ? data.effectiveMaxActiveOrders : undefined,
   };
 }
+
+export {
+  DispatchApiError,
+  subscribeToInboundHandoffs,
+  confirmPickupViaApi,
+  confirmHandoffViaApi,
+  cancelHandoffViaApi,
+  type InboundHandoffOrder,
+} from "./dispatchClient";

@@ -1,21 +1,27 @@
 // ============================================================
 // POST /api/v1/orders/[id]/delivery — Server-Side Atomic Claim
-// Module 5 / Phase 1 Batch 2 — Authoritative Presence + Capacity Claim
-// Module 18 — Sends rider.assigned notification strictly post-commit
+// Module 5 / Phase 1 Batch 2 & 3 — Presence + Capacity + Custody + Outbox
 // ============================================================
 
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getAuthErrorStatus, verifyAuth } from "@/lib/api/verifyAuth";
-import { createNotification } from "@/lib/notify/createNotification";
 import { isValidMerchantId } from "@/lib/dispatch/presence";
 import {
   DispatchClaimError,
   assertRiderEligibleForClaim,
+  isRiderEligibleForShop,
   readRiderCapacitySnapshotTx,
   writeReservedRiderSlotTx,
 } from "@/lib/dispatch/capacityTx";
+import {
+  enqueueNotificationOutboxTx,
+  flushOutboxNotification,
+  resolveActorRoleLabel,
+  writeDispatchEventTx,
+} from "@/lib/dispatch/outbox";
+import type { CreateNotificationParams } from "@/lib/notify/createNotification";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -36,8 +42,6 @@ export async function POST(
       return NextResponse.json({ error: "Invalid orderId" }, { status: 400 });
     }
 
-    // Locked Decisions 1 & 2: Only authenticated riders may claim through this endpoint;
-    // Super Admin cannot bypass rider presence or capacity.
     if (!user.isRider) {
       return NextResponse.json(
         { error: "Forbidden: only riders can claim orders through this endpoint" },
@@ -91,7 +95,8 @@ export async function POST(
       | {
           kind: "updated";
           response: Record<string, unknown>;
-          notifyUserId: string | null;
+          outboxEventId: string | null;
+          notification: CreateNotificationParams | null;
         };
 
     const txOutcome = await db.runTransaction<ClaimOutcome>(async (transaction) => {
@@ -101,6 +106,14 @@ export async function POST(
         transaction.get(orderRef),
         readRiderCapacitySnapshotTx(transaction, db, user.uid, user.merchantId),
       ]);
+
+      const orderMerchantId =
+        orderSnap.exists && isValidMerchantId(orderSnap.data()?.merchantId)
+          ? String(orderSnap.data()!.merchantId)
+          : null;
+      const merchantSnap = orderMerchantId
+        ? await transaction.get(db.collection("merchants").doc(orderMerchantId))
+        : null;
 
       // Phase 2 — Pure in-memory validation
       if (idemSnap.exists) {
@@ -126,12 +139,26 @@ export async function POST(
         throw new DispatchClaimError("NOT_FOUND", "Order not found", 404);
       }
       const orderData = orderSnap.data()!;
+      const merchantData =
+        merchantSnap && merchantSnap.exists
+          ? ((merchantSnap.data() as Record<string, unknown>) ?? null)
+          : null;
 
-      if (
-        !isValidMerchantId(user.merchantId) ||
-        !isValidMerchantId(orderData.merchantId) ||
-        user.merchantId !== orderData.merchantId
-      ) {
+      if (!orderMerchantId || !isValidMerchantId(user.merchantId)) {
+        throw new DispatchClaimError(
+          "FORBIDDEN_MERCHANT_SCOPE",
+          "Forbidden: rider merchant scope mismatch",
+          403
+        );
+      }
+
+      const eligibleForShop = isRiderEligibleForShop({
+        riderData: capacitySnapshot.riderData,
+        riderPrimaryMerchantIdFallback: user.merchantId,
+        merchantData,
+        orderMerchantId,
+      });
+      if (!eligibleForShop) {
         throw new DispatchClaimError(
           "FORBIDDEN_MERCHANT_SCOPE",
           "Forbidden: rider merchant scope mismatch",
@@ -178,10 +205,23 @@ export async function POST(
         nowMs,
       });
 
+      const liveMerchantGroupId =
+        typeof merchantData?.dispatchGroupId === "string" &&
+        merchantData.dispatchGroupId.trim().length > 0
+          ? merchantData.dispatchGroupId.trim()
+          : null;
+      const nextVersion = Number(orderData.assignmentVersion || 0) + 1;
+
       // Phase 3 — Atomic writes together
       transaction.update(orderRef, {
         riderId: user.uid,
         status: "out_for_delivery",
+        custodyState: "ASSIGNED_AT_SHOP",
+        pickupConfirmedAt: null,
+        pickupConfirmedBy: null,
+        handoff: null,
+        dispatchGroupId: liveMerchantGroupId,
+        assignmentVersion: nextVersion,
         assignedAt: FieldValue.serverTimestamp(),
         assignmentSource: "SELF_CLAIM",
         updatedAt: FieldValue.serverTimestamp(),
@@ -195,6 +235,35 @@ export async function POST(
         wasSeeded: capacitySnapshot.wasSeeded,
         actorUid: user.uid,
       });
+
+      const eventId = writeDispatchEventTx(transaction, db, {
+        orderId: id,
+        merchantId: orderMerchantId,
+        eventType: "ORDER_CLAIMED",
+        actorUid: user.uid,
+        actorRole: resolveActorRoleLabel(user),
+        toRiderId: user.uid,
+        metadata: { assignmentVersion: nextVersion, dispatchGroupId: liveMerchantGroupId },
+      });
+
+      const notification: CreateNotificationParams | null =
+        typeof orderData.userId === "string" && orderData.userId
+          ? {
+              userId: orderData.userId,
+              type: "rider.assigned",
+              title: "Delivery Partner Assigned",
+              body: "A delivery partner has been assigned to your order.",
+              link: `/track/${id}`,
+              metadata: { orderId: id },
+            }
+          : null;
+
+      if (notification) {
+        enqueueNotificationOutboxTx(transaction, db, {
+          eventId,
+          notification,
+        });
+      }
 
       const response: Record<string, unknown> = {
         status: "updated",
@@ -222,20 +291,13 @@ export async function POST(
       return {
         kind: "updated",
         response,
-        notifyUserId: typeof orderData.userId === "string" ? orderData.userId : null,
+        outboxEventId: notification ? eventId : null,
+        notification,
       };
     });
 
-    // Post-commit notification strictly outside transaction
-    if (txOutcome.kind === "updated" && txOutcome.notifyUserId) {
-      await createNotification({
-        userId: txOutcome.notifyUserId,
-        type: "rider.assigned",
-        title: "Delivery Partner Assigned",
-        body: "A delivery partner has been assigned to your order.",
-        link: `/track/${id}`,
-        metadata: { orderId: id },
-      });
+    if (txOutcome.kind === "updated" && txOutcome.outboxEventId && txOutcome.notification) {
+      await flushOutboxNotification(txOutcome.outboxEventId, txOutcome.notification);
     }
 
     return NextResponse.json(txOutcome.response);

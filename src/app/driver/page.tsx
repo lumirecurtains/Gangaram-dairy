@@ -10,10 +10,17 @@ import { Skeleton } from "@/lib/components/common/Skeleton";
 import {
   subscribeToAvailableJobs,
   subscribeToMyDeliveries,
+  subscribeToInboundHandoffs,
   claimOrderViaApi,
+  confirmPickupViaApi,
+  confirmHandoffViaApi,
+  cancelHandoffViaApi,
   ClaimOrderApiError,
+  DispatchApiError,
+  type InboundHandoffOrder,
 } from "@/lib/api/driver";
-import { Order } from "@/lib/firestoreSchema";
+import type { Order } from "@/lib/firestoreSchema";
+import { resolveOrderCustodyState } from "@/lib/dispatch/handoff";
 import { Loader2, Bike, PackageCheck, AlertCircle, WifiOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -64,7 +71,7 @@ export default function DriverDashboardPage() {
 
 function RiderDashboard({ user, merchantId }: { user: User; merchantId: string | null }) {
   const riderId = user.uid;
-  const [activeTab, setActiveTab] = useState<"available" | "my_deliveries">("available");
+  const [activeTab, setActiveTab] = useState<"available" | "my_deliveries" | "handoffs">("available");
   const [queue, setQueue] = useState<{
     merchantId: string;
     jobs: (Order & { id: string })[];
@@ -80,6 +87,8 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
   const [transitioningId, setTransitioningId] = useState<string | null>(null);
 
   const [pinModalOrderId, setPinModalOrderId] = useState<string | null>(null);
+  const [inboundHandoffs, setInboundHandoffs] = useState<InboundHandoffOrder[]>([]);
+  const [handoffCodes, setHandoffCodes] = useState<Record<string, string>>({});
   const [deliveryPin, setDeliveryPin] = useState("");
   const [submittingPin, setSubmittingPin] = useState(false);
   const [proofImageUri, setProofImageUri] = useState<string | null>(null);
@@ -101,6 +110,12 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
       setMyDeliveries(deliveries);
       setDeliveriesOffline(offline);
       setLoadingDeliveries(false);
+    });
+  }, [riderId]);
+
+  useEffect(() => {
+    return subscribeToInboundHandoffs(riderId, (orders) => {
+      setInboundHandoffs(orders);
     });
   }, [riderId]);
 
@@ -131,6 +146,64 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
         delete claimKeys.current[orderId];
       }
       showToast(err instanceof Error ? err.message : "Failed to accept job", "error");
+    } finally {
+      setTransitioningId(null);
+    }
+  };
+
+  const handleConfirmPickup = async (orderId: string) => {
+    setTransitioningId(orderId);
+    try {
+      const res = await confirmPickupViaApi(orderId);
+      setPresenceRefreshTick((tick) => tick + 1);
+      showToast(
+        res.status === "noop" ? "Pickup already confirmed." : "Pickup custody confirmed!",
+        "success"
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof DispatchApiError || err instanceof Error
+          ? err.message
+          : "Failed to confirm pickup",
+        "error"
+      );
+    } finally {
+      setTransitioningId(null);
+    }
+  };
+
+  const handleConfirmHandoff = async (orderId: string) => {
+    const code = (handoffCodes[orderId] ?? "").trim();
+    if (code.length !== 4) {
+      showToast("Enter the 4-digit handoff code", "error");
+      return;
+    }
+    setTransitioningId(orderId);
+    try {
+      await confirmHandoffViaApi({ orderId, handoffCode: code });
+      setHandoffCodes((prev) => {
+        const next = { ...prev };
+        delete next[orderId];
+        return next;
+      });
+      setPresenceRefreshTick((tick) => tick + 1);
+      showToast("Physical handoff confirmed! Order is now in your active deliveries.", "success");
+      setActiveTab("my_deliveries");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to confirm handoff", "error");
+    } finally {
+      setTransitioningId(null);
+    }
+  };
+
+  const handleCancelHandoff = async (orderId: string) => {
+    setTransitioningId(orderId);
+    try {
+      await cancelHandoffViaApi({ orderId, reason: "Cancelled from driver app" });
+      setPresenceRefreshTick((tick) => tick + 1);
+      showToast("Handoff cancelled.", "success");
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Failed to cancel handoff", "error");
     } finally {
       setTransitioningId(null);
     }
@@ -252,6 +325,26 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
             </span>
           )}
         </button>
+        <button
+          onClick={() => setActiveTab("handoffs")}
+          className={`flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-lg text-sm font-semibold transition-all ${
+            activeTab === "handoffs" ? "shadow-md" : ""
+          }`}
+          style={{
+            background: activeTab === "handoffs" ? "var(--bg)" : "transparent",
+            color: activeTab === "handoffs" ? "var(--primary)" : "var(--text-secondary)",
+          }}
+        >
+          <Bike className="w-4 h-4" />
+          Handoffs
+          {inboundHandoffs.length > 0 && (
+            <span
+              className="px-2 py-0.5 rounded-full text-xs bg-amber-600 text-white"
+            >
+              {inboundHandoffs.length}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* Content */}
@@ -336,9 +429,107 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                   riderId={order.riderId}
                   currentUserId={riderId}
                   isMyJob={true}
+                  custodyState={resolveOrderCustodyState(order as unknown as Record<string, unknown>)}
+                  onConfirmPickup={() => handleConfirmPickup(order.id)}
                   onMarkDelivered={() => resetPinModal(order.id)}
                   isTransitioning={transitioningId === order.id}
                 />
+              ))
+            )}
+          </>
+        )}
+
+        {activeTab === "handoffs" && (
+          <>
+            {inboundHandoffs.length === 0 ? (
+              <div className="text-center py-16">
+                <Bike
+                  className="w-12 h-12 mx-auto mb-3 opacity-30"
+                  style={{ color: "var(--text-secondary)" }}
+                />
+                <p className="font-medium text-lg">No inbound handoffs</p>
+                <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
+                  Physical delivery handoffs assigned to you by Dispatch will appear here.
+                </p>
+              </div>
+            ) : (
+              inboundHandoffs.map((order) => (
+                <div
+                  key={order.id}
+                  className="rounded-2xl p-5 border shadow-sm space-y-4"
+                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-100 text-amber-800">
+                        Inbound Physical Handoff
+                      </span>
+                      <h3 className="font-bold text-lg mt-1 font-mono">
+                        #{order.id.slice(-6).toUpperCase()}
+                      </h3>
+                      <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
+                        {order.deliveryAddress?.flat}, {order.deliveryAddress?.street},{" "}
+                        {order.deliveryAddress?.city}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-bold">₹{order.grandTotal}</p>
+                      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                        {(order.items ?? []).length} item(s)
+                      </p>
+                    </div>
+                  </div>
+
+                  {order.handoff?.reason && (
+                    <p className="text-xs px-3 py-2 rounded-lg bg-amber-50 text-amber-900 border border-amber-200">
+                      Reason: {order.handoff.reason}
+                    </p>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={handoffCodes[order.id] ?? ""}
+                      onChange={(e) =>
+                        setHandoffCodes((prev) => ({
+                          ...prev,
+                          [order.id]: e.target.value.replace(/\D/g, ""),
+                        }))
+                      }
+                      placeholder="4-digit handoff code"
+                      className="flex-1 px-3 py-2.5 rounded-xl border text-sm font-mono outline-none"
+                      style={{
+                        background: "var(--bg)",
+                        borderColor: "var(--border)",
+                        color: "var(--text)",
+                      }}
+                    />
+                    <button
+                      onClick={() => handleConfirmHandoff(order.id)}
+                      disabled={
+                        transitioningId === order.id ||
+                        (handoffCodes[order.id] ?? "").length !== 4
+                      }
+                      className="px-4 py-2.5 rounded-xl font-bold text-sm text-white disabled:opacity-50 flex items-center justify-center gap-2"
+                      style={{ background: "var(--primary)" }}
+                    >
+                      {transitioningId === order.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        "Confirm Handshake"
+                      )}
+                    </button>
+                    <button
+                      onClick={() => handleCancelHandoff(order.id)}
+                      disabled={transitioningId === order.id}
+                      className="px-3 py-2.5 rounded-xl font-semibold text-sm border hover:bg-red-50 text-red-700 disabled:opacity-50"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
               ))
             )}
           </>

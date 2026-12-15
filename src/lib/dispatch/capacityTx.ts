@@ -32,8 +32,45 @@ export interface RiderCapacitySnapshot {
 }
 
 /**
+ * Checks live merchant dispatch-group or primary-shop eligibility for a rider.
+ */
+export function isRiderEligibleForShop(params: {
+  riderData: Record<string, unknown> | null;
+  riderPrimaryMerchantIdFallback?: string;
+  merchantData: Record<string, unknown> | null;
+  orderMerchantId: string;
+}): boolean {
+  const { riderData, riderPrimaryMerchantIdFallback, merchantData, orderMerchantId } = params;
+  if (!isValidMerchantId(orderMerchantId)) {
+    return false;
+  }
+
+  const riderPrimary =
+    typeof riderData?.primaryMerchantId === "string" && isValidMerchantId(riderData.primaryMerchantId)
+      ? riderData.primaryMerchantId
+      : isValidMerchantId(riderPrimaryMerchantIdFallback)
+        ? riderPrimaryMerchantIdFallback
+        : null;
+
+  if (riderPrimary === orderMerchantId) {
+    return true;
+  }
+
+  const shopGroup =
+    typeof merchantData?.dispatchGroupId === "string" && merchantData.dispatchGroupId.trim().length > 0
+      ? merchantData.dispatchGroupId.trim()
+      : null;
+  const riderGroup =
+    typeof riderData?.dispatchGroupId === "string" && riderData.dispatchGroupId.trim().length > 0
+      ? riderData.dispatchGroupId.trim()
+      : null;
+
+  return shopGroup !== null && riderGroup !== null && shopGroup === riderGroup;
+}
+
+/**
  * Reads rider state, capacity configs, and seeds pre-existing active out_for_delivery orders
- * during the transaction read phase (must run strictly before any transaction writes).
+ * (both direct riderId assignments and PENDING inbound handoffs) during the transaction read phase.
  */
 export async function readRiderCapacitySnapshotTx(
   tx: Transaction,
@@ -92,13 +129,24 @@ export async function readRiderCapacitySnapshotTx(
   }
 
   // Seed active orders from authoritative orders collection for uninitialized or Batch 1 riderStates docs.
-  const activeOrdersSnap = await tx.get(
+  const directActiveSnap = await tx.get(
     db
       .collection("orders")
       .where("riderId", "==", riderUid)
       .where("status", "==", "out_for_delivery")
   );
-  const seededIds = normalizeActiveOrderIds(activeOrdersSnap.docs.map((d) => d.id));
+  const inboundHandoffSnap = await tx.get(
+    db
+      .collection("orders")
+      .where("status", "==", "out_for_delivery")
+      .where("handoff.status", "==", "PENDING")
+      .where("handoff.toRiderId", "==", riderUid)
+  );
+
+  const seededIds = normalizeActiveOrderIds([
+    ...directActiveSnap.docs.map((d) => d.id),
+    ...inboundHandoffSnap.docs.map((d) => d.id),
+  ]);
 
   return {
     riderExists,
@@ -108,6 +156,35 @@ export async function readRiderCapacitySnapshotTx(
     currentOrderIds: seededIds,
     wasSeeded: true,
   };
+}
+
+/**
+ * Reads two distinct riders' capacity snapshots in lexicographical UID order to prevent read-order drift.
+ */
+export async function readTwoRidersCapacitySortedTx(
+  tx: Transaction,
+  db: Firestore,
+  riderUidA: string,
+  riderUidB: string,
+  fallbackMerchantA?: string,
+  fallbackMerchantB?: string
+): Promise<{ first: RiderCapacitySnapshot; second: RiderCapacitySnapshot }> {
+  if (riderUidA === riderUidB) {
+    const snap = await readRiderCapacitySnapshotTx(tx, db, riderUidA, fallbackMerchantA);
+    return { first: snap, second: snap };
+  }
+
+  const aFirst = riderUidA.localeCompare(riderUidB) < 0;
+  const [firstUid, firstFallback, secondUid, secondFallback] = aFirst
+    ? [riderUidA, fallbackMerchantA, riderUidB, fallbackMerchantB]
+    : [riderUidB, fallbackMerchantB, riderUidA, fallbackMerchantA];
+
+  const firstSnap = await readRiderCapacitySnapshotTx(tx, db, firstUid, firstFallback);
+  const secondSnap = await readRiderCapacitySnapshotTx(tx, db, secondUid, secondFallback);
+
+  return aFirst
+    ? { first: firstSnap, second: secondSnap }
+    : { first: secondSnap, second: firstSnap };
 }
 
 /**
@@ -142,7 +219,7 @@ export function assertRiderEligibleForClaim(params: {
   if (presenceState === "STALE") {
     throw new DispatchClaimError(
       "RIDER_STALE",
-      "Your signal is stale. Wait for connection recovery or toggle Online again.",
+      "Rider signal is stale. Wait for connection recovery before taking new orders.",
       409
     );
   }
@@ -150,7 +227,7 @@ export function assertRiderEligibleForClaim(params: {
   if (presenceState !== "ONLINE") {
     throw new DispatchClaimError(
       "RIDER_OFFLINE",
-      "Offline riders cannot claim new orders. Go Online first.",
+      "Offline riders cannot accept or be assigned new orders.",
       409
     );
   }
@@ -204,7 +281,7 @@ export function writeReservedRiderSlotTx(
 
 /**
  * Releases an active order slot from riderStates/{riderUid} atomically inside the transaction
- * when an out_for_delivery order exits active delivery state.
+ * when an out_for_delivery order exits active delivery state or transfers custody.
  */
 export function writeReleasedRiderSlotTx(
   tx: Transaction,
