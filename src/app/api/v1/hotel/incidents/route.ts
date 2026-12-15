@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    if (!user.isSuperAdmin && user.merchantId && user.merchantId !== merchantId) {
+    if (!user.isSuperAdmin && (!user.merchantId || user.merchantId !== merchantId)) {
       return NextResponse.json(
         { error: "Forbidden: Cannot access another branch's incident records" },
         { status: 403 }
@@ -91,7 +91,7 @@ export async function PATCH(request: NextRequest) {
     }
 
     const incidentData = incidentDoc.data()!;
-    if (!user.isSuperAdmin && user.merchantId && user.merchantId !== incidentData.merchantId) {
+    if (!user.isSuperAdmin && (!user.merchantId || user.merchantId !== incidentData.merchantId)) {
       return NextResponse.json(
         { error: "Forbidden: Cannot update another branch's incident" },
         { status: 403 }
