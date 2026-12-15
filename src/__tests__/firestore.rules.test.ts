@@ -7,7 +7,7 @@ import {
   assertFails,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc } from "firebase/firestore";
 
 const EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST;
 
@@ -442,6 +442,124 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
         updateDoc(doc(anonDb, "merchants", "demo-merchant-1", "menus", "naan-1"), {
           isAvailable: false,
         })
+      );
+    });
+  });
+
+  describe("Phase 1 Batch 1 — Rider Presence & Dispatch Config Rules", () => {
+    it("allows rider and super_admin to read riderStates while denying other riders, hotel_admin, merchant_staff, and anon", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "riderStates", "rider-1"), {
+          riderUid: "rider-1",
+          primaryMerchantId: "demo-merchant-1",
+          dispatchGroupId: null,
+          availabilityStatus: "ONLINE",
+        });
+      });
+
+      const ownerRiderDb = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const otherRiderDb = testEnv
+        .authenticatedContext("rider-2", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const staffDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superDb = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+      const anonDb = testEnv.unauthenticatedContext().firestore();
+
+      await assertSucceeds(getDoc(doc(ownerRiderDb, "riderStates", "rider-1")));
+      await assertSucceeds(getDoc(doc(superDb, "riderStates", "rider-1")));
+      await assertFails(getDoc(doc(otherRiderDb, "riderStates", "rider-1")));
+      await assertFails(getDoc(doc(hotelDb, "riderStates", "rider-1")));
+      await assertFails(getDoc(doc(staffDb, "riderStates", "rider-1")));
+      await assertFails(getDoc(doc(anonDb, "riderStates", "rider-1")));
+    });
+
+    it("denies all direct client create, update, and delete operations on riderStates", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "riderStates", "rider-1"), {
+          riderUid: "rider-1",
+          primaryMerchantId: "demo-merchant-1",
+          dispatchGroupId: null,
+          availabilityStatus: "OFFLINE",
+        });
+      });
+
+      const ownerRiderDb = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superDb = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+      const anonDb = testEnv.unauthenticatedContext().firestore();
+
+      await assertFails(
+        setDoc(doc(ownerRiderDb, "riderStates", "rider-new"), {
+          riderUid: "rider-new",
+          availabilityStatus: "ONLINE",
+        })
+      );
+      await assertFails(
+        updateDoc(doc(ownerRiderDb, "riderStates", "rider-1"), {
+          availabilityStatus: "ONLINE",
+        })
+      );
+      await assertFails(deleteDoc(doc(ownerRiderDb, "riderStates", "rider-1")));
+      await assertFails(
+        updateDoc(doc(hotelDb, "riderStates", "rider-1"), { availabilityStatus: "ONLINE" })
+      );
+      await assertFails(
+        updateDoc(doc(superDb, "riderStates", "rider-1"), { availabilityStatus: "ONLINE" })
+      );
+      await assertFails(
+        updateDoc(doc(anonDb, "riderStates", "rider-1"), { availabilityStatus: "ONLINE" })
+      );
+    });
+
+    it("denies all direct client reads and writes on dispatchConfig", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "dispatchConfig", "global"), {
+          heartbeatIntervalSeconds: 60,
+          offlineThresholdSeconds: 150,
+          staleThresholdSeconds: 30,
+        });
+      });
+
+      const riderDb = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superDb = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+      const anonDb = testEnv.unauthenticatedContext().firestore();
+
+      await assertFails(getDoc(doc(riderDb, "dispatchConfig", "global")));
+      await assertFails(getDoc(doc(hotelDb, "dispatchConfig", "global")));
+      await assertFails(getDoc(doc(superDb, "dispatchConfig", "global")));
+      await assertFails(getDoc(doc(anonDb, "dispatchConfig", "global")));
+
+      await assertFails(
+        setDoc(doc(riderDb, "dispatchConfig", "global"), { heartbeatIntervalSeconds: 10 })
+      );
+      await assertFails(
+        updateDoc(doc(superDb, "dispatchConfig", "global"), { heartbeatIntervalSeconds: 10 })
+      );
+      await assertFails(deleteDoc(doc(superDb, "dispatchConfig", "global")));
+      await assertFails(
+        setDoc(doc(anonDb, "dispatchConfig", "global"), { heartbeatIntervalSeconds: 10 })
       );
     });
   });

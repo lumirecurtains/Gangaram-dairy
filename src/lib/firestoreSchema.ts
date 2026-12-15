@@ -89,6 +89,7 @@ export interface Merchant {
     featuredEnabled?: boolean;
     couponsEnabled?: boolean;
   };
+  dispatchGroupId?: string | null;
 }
 
 export interface GeoFence {
@@ -441,6 +442,38 @@ export interface PlatformMarketingConfig {
   campaignsEnabled: boolean;
   featuredEnabled: boolean;
   couponsEnabled: boolean;
+  updatedAt: FirebaseTimestamp;
+  updatedBy: string;
+}
+
+// --- Phase 1 Batch 1: Rider Presence & Dispatch Config ---
+
+export type RiderAvailabilityStatus = "ONLINE" | "OFFLINE";
+
+export type RiderPresenceState =
+  | "ONLINE"
+  | "OFFLINE"
+  | "STALE"
+  | "RECONNECTING"
+  | "OFFLINE_WITH_ACTIVE_ORDERS";
+
+export interface DispatchGlobalConfig {
+  heartbeatIntervalSeconds: number;
+  offlineThresholdSeconds: number;
+  staleThresholdSeconds: number;
+  updatedAt?: FirebaseTimestamp;
+  updatedBy?: string;
+}
+
+export interface RiderState {
+  riderUid: string;
+  primaryMerchantId: string;
+  dispatchGroupId: string | null;
+  availabilityStatus: RiderAvailabilityStatus;
+  lastHeartbeatAt: FirebaseTimestamp | null;
+  lastOnlineAt?: FirebaseTimestamp | null;
+  lastOfflineAt?: FirebaseTimestamp | null;
+  createdAt: FirebaseTimestamp;
   updatedAt: FirebaseTimestamp;
   updatedBy: string;
 }
