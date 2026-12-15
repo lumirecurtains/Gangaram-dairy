@@ -315,6 +315,8 @@ describe("RiderPresenceController — Race Conditions & Active Delivery Preserva
       lastOnlineAtMs: nowMs - 60_000,
       lastOfflineAtMs: nowMs - 5_000,
       hasActiveDeliveries: true,
+      activeOrderCount: 1,
+      effectiveMaxActiveOrders: 3,
       config: DEFAULT_DISPATCH_GLOBAL_CONFIG,
     };
 

@@ -254,6 +254,8 @@ export interface Order {
   updatedAt: FirebaseTimestamp;
   acceptedAt?: FirebaseTimestamp;
   readyAt?: FirebaseTimestamp;
+  assignedAt?: FirebaseTimestamp;
+  assignmentSource?: "SELF_CLAIM";
   deliveredAt?: FirebaseTimestamp;
   updatedBy?: string;
   hasBeenReviewed?: boolean;
@@ -461,6 +463,13 @@ export interface DispatchGlobalConfig {
   heartbeatIntervalSeconds: number;
   offlineThresholdSeconds: number;
   staleThresholdSeconds: number;
+  maxActiveOrders?: number;
+  updatedAt?: FirebaseTimestamp;
+  updatedBy?: string;
+}
+
+export interface DispatchMerchantConfig {
+  maxActiveOrders?: number;
   updatedAt?: FirebaseTimestamp;
   updatedBy?: string;
 }
@@ -473,6 +482,10 @@ export interface RiderState {
   lastHeartbeatAt: FirebaseTimestamp | null;
   lastOnlineAt?: FirebaseTimestamp | null;
   lastOfflineAt?: FirebaseTimestamp | null;
+  activeOrderIds?: string[];
+  activeOrderCount?: number;
+  maxActiveOrdersOverride?: number | null;
+  capacitySeededAt?: FirebaseTimestamp | null;
   createdAt: FirebaseTimestamp;
   updatedAt: FirebaseTimestamp;
   updatedBy: string;

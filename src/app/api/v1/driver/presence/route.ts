@@ -4,15 +4,18 @@ import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getAuthErrorStatus, verifyAuth } from "@/lib/api/verifyAuth";
 import {
   isValidMerchantId,
+  normalizeActiveOrderIds,
   timestampToMillis,
   type MerchantRiderPresenceDTO,
 } from "@/lib/dispatch/presence";
 import {
   buildMerchantRiderPresenceDTO,
   buildSelfPresenceDTO,
+  countActiveRiderDeliveries,
   getMerchantDispatchGroupId,
   hasActiveRiderDeliveries,
   loadGlobalDispatchConfig,
+  loadRiderEffectiveMaxActiveOrders,
   normalizeAvailabilityStatus,
 } from "@/lib/dispatch/presenceServer";
 
@@ -120,14 +123,21 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      const [config, riderStateSnap, dispatchGroupId, activeDeliveries] = await Promise.all([
+      const [config, riderStateSnap, dispatchGroupId] = await Promise.all([
         loadGlobalDispatchConfig(db),
         db.collection("riderStates").doc(user.uid).get(),
         getMerchantDispatchGroupId(db, user.merchantId),
-        hasActiveRiderDeliveries(db, user.uid),
       ]);
 
       const data = riderStateSnap.exists ? (riderStateSnap.data() as Record<string, unknown>) : {};
+      const hasInitializedCapacity = Array.isArray(data.activeOrderIds);
+      const [effectiveMaxActiveOrders, activeOrderCount] = await Promise.all([
+        loadRiderEffectiveMaxActiveOrders(db, data, user.merchantId),
+        hasInitializedCapacity
+          ? Promise.resolve(normalizeActiveOrderIds(data.activeOrderIds).length)
+          : countActiveRiderDeliveries(db, user.uid),
+      ]);
+      const activeDeliveries = activeOrderCount > 0;
       const availabilityStatus = normalizeAvailabilityStatus(data.availabilityStatus);
       const lastHeartbeatAtMs = timestampToMillis(data.lastHeartbeatAt);
       const effectiveGroupId =
@@ -147,6 +157,8 @@ export async function GET(request: NextRequest) {
         updatedAt: data.updatedAt,
         nowMs,
         hasActiveDeliveries: activeDeliveries,
+        activeOrderCount,
+        effectiveMaxActiveOrders,
         config,
       });
 
@@ -250,7 +262,14 @@ export async function POST(request: NextRequest) {
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const activeDeliveries = await hasActiveRiderDeliveries(db, user.uid);
+    const hasInitializedCapacity = Array.isArray(existingData?.activeOrderIds);
+    const [effectiveMaxActiveOrders, activeOrderCount] = await Promise.all([
+      loadRiderEffectiveMaxActiveOrders(db, existingData, riderMerchantId),
+      hasInitializedCapacity
+        ? Promise.resolve(normalizeActiveOrderIds(existingData?.activeOrderIds).length)
+        : countActiveRiderDeliveries(db, user.uid),
+    ]);
+    const activeDeliveries = activeOrderCount > 0;
 
     const lastHeartbeatAtMs =
       nextStatus === "ONLINE" ? nowMs : timestampToMillis(existingData?.lastHeartbeatAt);
@@ -266,6 +285,8 @@ export async function POST(request: NextRequest) {
       updatedAt: nowIso,
       nowMs,
       hasActiveDeliveries: activeDeliveries,
+      activeOrderCount,
+      effectiveMaxActiveOrders,
       config,
     });
 

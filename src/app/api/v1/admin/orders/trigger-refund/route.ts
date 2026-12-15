@@ -11,6 +11,10 @@ import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { requireSuperAdmin, getAuthErrorStatus } from "@/lib/api/verifyAuth";
 import { writeAuditLog } from "@/lib/admin/auditLogger";
 import { createNotification } from "@/lib/notify/createNotification";
+import {
+  readRiderCapacitySnapshotTx,
+  writeReleasedRiderSlotTx,
+} from "@/lib/dispatch/capacityTx";
 
 type RefundProviderStatus =
   | "initiating"
@@ -289,6 +293,20 @@ export async function POST(request: NextRequest) {
         };
 
         if (options.finalizeOrder) {
+          const riderUid =
+            typeof cur.riderId === "string" && cur.riderId.trim().length > 0
+              ? cur.riderId.trim()
+              : null;
+          const shouldRelease = cur.status === "out_for_delivery" && riderUid !== null;
+          const capacitySnapshot = shouldRelease
+            ? await readRiderCapacitySnapshotTx(
+                tx,
+                db,
+                riderUid,
+                typeof cur.merchantId === "string" ? cur.merchantId : undefined
+              )
+            : null;
+
           tx.update(orderRef, {
             status: "refunded",
             refundedAt: updateTs,
@@ -296,6 +314,18 @@ export async function POST(request: NextRequest) {
             updatedAt: updateTs,
             refundAttempt: updatedAttempt,
           });
+
+          if (shouldRelease && capacitySnapshot && riderUid) {
+            writeReleasedRiderSlotTx(tx, db, {
+              riderUid,
+              riderExists: capacitySnapshot.riderExists,
+              currentOrderIds: capacitySnapshot.currentOrderIds,
+              orderId,
+              wasSeeded: capacitySnapshot.wasSeeded,
+              actorUid: admin.uid,
+            });
+          }
+
           return { ok: true, statusSnapshot: "refunded" };
         }
 

@@ -17,6 +17,7 @@ interface RiderPresenceControlProps {
   merchantId: string | null;
   hasActiveDeliveries: boolean;
   loadingDeliveries?: boolean;
+  refreshTrigger?: number;
 }
 
 const PRESENCE_BADGE_CONFIG: Record<
@@ -74,6 +75,7 @@ export function RiderPresenceControl({
   merchantId,
   hasActiveDeliveries,
   loadingDeliveries = false,
+  refreshTrigger = 0,
 }: RiderPresenceControlProps) {
   const [uiState, setUiState] = useState<RiderPresenceUIState>({
     serverState: null,
@@ -171,6 +173,12 @@ export function RiderPresenceControl({
   }, [hasActiveDeliveries, loadingDeliveries, merchantId, uiState.serverState?.hasActiveDeliveries]);
 
   useEffect(() => {
+    if (refreshTrigger > 0 && merchantId) {
+      void controllerRef.current?.fetchPresence(false);
+    }
+  }, [merchantId, refreshTrigger]);
+
+  useEffect(() => {
     const tick = setInterval(() => {
       setNowMs(Date.now());
     }, 15_000);
@@ -258,6 +266,15 @@ export function RiderPresenceControl({
                 Live
               </span>
             )}
+            <span
+              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                serverState.activeOrderCount >= serverState.effectiveMaxActiveOrders
+                  ? "bg-amber-50 border-amber-200 text-amber-800"
+                  : "bg-slate-50 border-slate-200 text-slate-700"
+              }`}
+            >
+              Active: {serverState.activeOrderCount} / {serverState.effectiveMaxActiveOrders}
+            </span>
           </div>
           <div className="flex items-center gap-1.5 text-xs" style={{ color: "var(--text-secondary)" }}>
             <Clock className="w-3.5 h-3.5" />

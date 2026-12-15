@@ -5,13 +5,15 @@ import { getAuthErrorStatus, verifyAuth } from "@/lib/api/verifyAuth";
 import {
   isDuplicateHeartbeat,
   isValidMerchantId,
+  normalizeActiveOrderIds,
   timestampToMillis,
 } from "@/lib/dispatch/presence";
 import {
   buildSelfPresenceDTO,
+  countActiveRiderDeliveries,
   getMerchantDispatchGroupId,
-  hasActiveRiderDeliveries,
   loadGlobalDispatchConfig,
+  loadRiderEffectiveMaxActiveOrders,
 } from "@/lib/dispatch/presenceServer";
 
 export const dynamic = "force-dynamic";
@@ -100,7 +102,14 @@ export async function POST(request: NextRequest) {
       };
     });
 
-    const activeDeliveries = await hasActiveRiderDeliveries(db, user.uid);
+    const hasInitializedCapacity = Array.isArray(txResult.data.activeOrderIds);
+    const [effectiveMaxActiveOrders, activeOrderCount] = await Promise.all([
+      loadRiderEffectiveMaxActiveOrders(db, txResult.data, riderMerchantId),
+      hasInitializedCapacity
+        ? Promise.resolve(normalizeActiveOrderIds(txResult.data.activeOrderIds).length)
+        : countActiveRiderDeliveries(db, user.uid),
+    ]);
+    const activeDeliveries = activeOrderCount > 0;
     const effectiveGroupId =
       typeof txResult.data.dispatchGroupId === "string" &&
       txResult.data.dispatchGroupId.trim().length > 0
@@ -118,6 +127,8 @@ export async function POST(request: NextRequest) {
       updatedAt: txResult.deduplicated ? txResult.data.updatedAt : new Date(nowMs).toISOString(),
       nowMs,
       hasActiveDeliveries: activeDeliveries,
+      activeOrderCount,
+      effectiveMaxActiveOrders,
       config,
     });
 

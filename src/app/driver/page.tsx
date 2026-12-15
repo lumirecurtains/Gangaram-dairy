@@ -7,7 +7,12 @@ import { JobCard } from "@/lib/components/driver/JobCard";
 import { showToast } from "@/lib/components/common/Toast";
 import { Modal } from "@/lib/components/common/Modal";
 import { Skeleton } from "@/lib/components/common/Skeleton";
-import { subscribeToAvailableJobs, subscribeToMyDeliveries, acceptJobTransaction } from "@/lib/api/driver";
+import {
+  subscribeToAvailableJobs,
+  subscribeToMyDeliveries,
+  claimOrderViaApi,
+  ClaimOrderApiError,
+} from "@/lib/api/driver";
 import { Order } from "@/lib/firestoreSchema";
 import { Loader2, Bike, PackageCheck, AlertCircle, WifiOff } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -79,6 +84,8 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
   const [submittingPin, setSubmittingPin] = useState(false);
   const [proofImageUri, setProofImageUri] = useState<string | null>(null);
   const completionKey = useRef<string | null>(null);
+  const claimKeys = useRef<Record<string, string>>({});
+  const [presenceRefreshTick, setPresenceRefreshTick] = useState(0);
 
   useEffect(() => {
     setQueue(null);
@@ -105,11 +112,25 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
 
     setTransitioningId(orderId);
     try {
-      await acceptJobTransaction(orderId, riderId);
-      showToast("Job accepted successfully!", "success");
+      const token = await user.getIdToken();
+      claimKeys.current[orderId] ??= crypto.randomUUID();
+      const result = await claimOrderViaApi({
+        orderId,
+        idToken: token,
+        idempotencyKey: claimKeys.current[orderId],
+      });
+      delete claimKeys.current[orderId];
+      setPresenceRefreshTick((tick) => tick + 1);
+      showToast(
+        result.status === "noop" ? "Job already assigned to you!" : "Job accepted successfully!",
+        "success"
+      );
       setActiveTab("my_deliveries");
-    } catch (err: any) {
-      showToast(err.message || "Failed to accept job", "error");
+    } catch (err: unknown) {
+      if (err instanceof ClaimOrderApiError && err.httpStatus < 500 && err.httpStatus !== 408) {
+        delete claimKeys.current[orderId];
+      }
+      showToast(err instanceof Error ? err.message : "Failed to accept job", "error");
     } finally {
       setTransitioningId(null);
     }
@@ -159,6 +180,7 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
       } else {
         showToast("Delivery successfully completed!", "success");
       }
+      setPresenceRefreshTick((tick) => tick + 1);
       resetPinModal(null);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to complete delivery", "error");
@@ -183,6 +205,7 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
         merchantId={merchantId}
         hasActiveDeliveries={hasActiveDeliveries}
         loadingDeliveries={loadingDeliveries}
+        refreshTrigger={presenceRefreshTick}
       />
 
       {/* Tabs */}

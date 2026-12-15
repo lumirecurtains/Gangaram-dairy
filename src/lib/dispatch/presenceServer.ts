@@ -2,7 +2,10 @@ import type { Firestore } from "firebase-admin/firestore";
 import type { RiderAvailabilityStatus } from "@/lib/firestoreSchema";
 import {
   computeRiderPresenceState,
+  isValidMerchantId,
+  normalizeActiveOrderIds,
   resolveDispatchPresenceConfig,
+  resolveEffectiveMaxActiveOrders,
   timestampToIso,
   timestampToMillis,
   type DispatchPresenceConfig,
@@ -15,6 +18,37 @@ export async function loadGlobalDispatchConfig(db: Firestore): Promise<DispatchP
   return resolveDispatchPresenceConfig(
     snap.exists ? (snap.data() as Partial<DispatchPresenceConfig>) : null
   );
+}
+
+export async function loadRiderEffectiveMaxActiveOrders(
+  db: Firestore,
+  riderData: Record<string, unknown> | null | undefined,
+  primaryMerchantId: string
+): Promise<number> {
+  const [globalSnap, merchantSnap] = await Promise.all([
+    db.collection("dispatchConfig").doc("global").get(),
+    isValidMerchantId(primaryMerchantId)
+      ? db.collection("dispatchConfig").doc(primaryMerchantId).get()
+      : Promise.resolve(null),
+  ]);
+
+  return resolveEffectiveMaxActiveOrders({
+    riderState: riderData ?? null,
+    merchantConfig: merchantSnap && merchantSnap.exists ? (merchantSnap.data() as Record<string, unknown>) : null,
+    globalConfig: globalSnap.exists ? (globalSnap.data() as Record<string, unknown>) : null,
+  });
+}
+
+export async function countActiveRiderDeliveries(
+  db: Firestore,
+  riderUid: string
+): Promise<number> {
+  const snap = await db
+    .collection("orders")
+    .where("riderId", "==", riderUid)
+    .where("status", "==", "out_for_delivery")
+    .get();
+  return normalizeActiveOrderIds(snap.docs.map((d) => d.id)).length;
 }
 
 export async function getMerchantDispatchGroupId(
@@ -57,6 +91,8 @@ export function buildSelfPresenceDTO(params: {
   updatedAt: unknown;
   nowMs: number;
   hasActiveDeliveries: boolean;
+  activeOrderCount?: number;
+  effectiveMaxActiveOrders?: number;
   config: DispatchPresenceConfig;
 }): RiderSelfPresenceDTO {
   const presenceState = computeRiderPresenceState({
@@ -79,6 +115,12 @@ export function buildSelfPresenceDTO(params: {
     lastOnlineAt: timestampToIso(params.lastOnlineAt),
     lastOfflineAt: timestampToIso(params.lastOfflineAt),
     hasActiveDeliveries: params.hasActiveDeliveries,
+    ...(typeof params.activeOrderCount === "number"
+      ? { activeOrderCount: params.activeOrderCount }
+      : {}),
+    ...(typeof params.effectiveMaxActiveOrders === "number"
+      ? { effectiveMaxActiveOrders: params.effectiveMaxActiveOrders }
+      : {}),
     updatedAt: timestampToIso(params.updatedAt),
   };
 }
