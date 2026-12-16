@@ -252,9 +252,14 @@ export interface Order {
   failedPinAttempts?: number;
   createdAt: FirebaseTimestamp;
   updatedAt: FirebaseTimestamp;
+  paidAt?: FirebaseTimestamp;
   acceptedAt?: FirebaseTimestamp;
   readyAt?: FirebaseTimestamp;
   assignedAt?: FirebaseTimestamp;
+  priorityTier?: OrderPriorityTier;
+  priorityUpdatedAt?: FirebaseTimestamp;
+  priorityUpdatedBy?: string;
+  priorityReason?: string | null;
   assignmentSource?: "SELF_CLAIM" | "MANUAL_ASSIGN" | "MANUAL_REASSIGN" | "HANDOFF";
   dispatchGroupId?: string | null;
   custodyState?: OrderCustodyState | null;
@@ -465,17 +470,33 @@ export type RiderPresenceState =
   | "RECONNECTING"
   | "OFFLINE_WITH_ACTIVE_ORDERS";
 
+export type OrderPriorityTier = "NORMAL" | "HIGH" | "URGENT";
+
+export interface DispatchPriorityWeights {
+  NORMAL: number;
+  HIGH: number;
+  URGENT: number;
+  readyWaitPointsPerMin: number;
+  prepDelayPointsPerMin: number;
+  prepDelayWarnMin: number;
+  readyWaitWarnMin: number;
+  readyWaitCritMin: number;
+  maxWaitCapMin: number;
+}
+
 export interface DispatchGlobalConfig {
   heartbeatIntervalSeconds: number;
   offlineThresholdSeconds: number;
   staleThresholdSeconds: number;
   maxActiveOrders?: number;
+  priorityWeights?: Partial<DispatchPriorityWeights>;
   updatedAt?: FirebaseTimestamp;
   updatedBy?: string;
 }
 
 export interface DispatchMerchantConfig {
   maxActiveOrders?: number;
+  priorityWeights?: Partial<DispatchPriorityWeights>;
   updatedAt?: FirebaseTimestamp;
   updatedBy?: string;
 }
@@ -490,6 +511,7 @@ export interface RiderState {
   lastOfflineAt?: FirebaseTimestamp | null;
   activeOrderIds?: string[];
   activeOrderCount?: number;
+  deliverFirstOrderId?: string | null;
   maxActiveOrdersOverride?: number | null;
   capacitySeededAt?: FirebaseTimestamp | null;
   createdAt: FirebaseTimestamp;

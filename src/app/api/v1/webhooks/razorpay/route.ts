@@ -347,6 +347,7 @@ async function handlePaymentCaptured(
       t.update(orderDoc.ref, {
         status: "paid",
         paymentId,
+        paidAt: updatedAt,
         updatedAt,
         fulfillmentEffects,
       });

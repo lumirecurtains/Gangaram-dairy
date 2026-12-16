@@ -236,6 +236,7 @@ export async function POST(request: NextRequest) {
         orderId,
         wasSeeded: riders.first.wasSeeded,
         actorUid: user.uid,
+        currentDeliverFirstOrderId: riders.first.riderData?.deliverFirstOrderId,
       });
 
       const reservedTo = writeReservedRiderSlotTx(tx, db, {

@@ -17,7 +17,9 @@ export type DispatchEventType =
   | "ORDER_FORCE_CANCELLED"
   | "ORDER_STATUS_OVERRIDDEN"
   | "DISPATCH_GROUP_UPDATED"
-  | "CAPACITY_RECONCILED";
+  | "CAPACITY_RECONCILED"
+  | "ORDER_PRIORITY_UPDATED"
+  | "DELIVER_FIRST_UPDATED";
 
 export function resolveActorRoleLabel(user: Pick<
   AuthenticatedUser,

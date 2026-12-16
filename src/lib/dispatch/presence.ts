@@ -36,6 +36,7 @@ export interface RiderSelfPresenceDTO {
   hasActiveDeliveries: boolean;
   activeOrderCount?: number;
   effectiveMaxActiveOrders?: number;
+  deliverFirstOrderId?: string | null;
   updatedAt: string | null;
 }
 

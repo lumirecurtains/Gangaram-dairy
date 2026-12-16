@@ -1,5 +1,5 @@
 import { IndianRupee, MapPin, Clock, Bike, ChevronRight, Loader2, Phone, MessageSquare, AlertTriangle, PackageCheck } from "lucide-react";
-import type { OrderCustodyState } from "@/lib/firestoreSchema";
+import type { OrderCustodyState, OrderPriorityTier } from "@/lib/firestoreSchema";
 
 interface JobCardOrderItem {
   name: string;
@@ -20,6 +20,12 @@ interface JobCardProps {
   currentUserId: string;
   isMyJob: boolean;
   custodyState?: OrderCustodyState | null;
+  priorityTier?: OrderPriorityTier;
+  isDeliverFirst?: boolean;
+  readyWaitMin?: number;
+  readyWaitSeverity?: "normal" | "warn" | "critical";
+  prepDelayMin?: number;
+  prepDelaySeverity?: "normal" | "warn";
   onAccept?: () => void;
   onConfirmPickup?: () => void;
   onMarkDelivered?: () => void;
@@ -41,6 +47,12 @@ export function JobCard({
   currentUserId,
   isMyJob,
   custodyState,
+  priorityTier,
+  isDeliverFirst,
+  readyWaitMin = 0,
+  readyWaitSeverity = "normal",
+  prepDelayMin = 0,
+  prepDelaySeverity = "normal",
   onAccept,
   onConfirmPickup,
   onMarkDelivered,
@@ -161,7 +173,23 @@ export function JobCard({
 
       {/* Status badge & Transit SLA Timer (Module C2 Refinement) */}
       <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {isDeliverFirst && (
+            <span className="text-xs px-2.5 py-0.5 rounded-full font-extrabold uppercase tracking-wider bg-rose-600 text-white">
+              Deliver First
+            </span>
+          )}
+          {priorityTier && priorityTier !== "NORMAL" && (
+            <span
+              className={`text-xs px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
+                priorityTier === "URGENT"
+                  ? "bg-red-100 text-red-800 border border-red-300"
+                  : "bg-amber-100 text-amber-800 border border-amber-300"
+              }`}
+            >
+              {priorityTier}
+            </span>
+          )}
           <span
             className="text-xs font-semibold px-2.5 py-1 rounded-full"
             style={{
@@ -203,6 +231,24 @@ export function JobCard({
                 : custodyState === "PICKED_UP_IN_TRANSIT"
                 ? "Picked Up"
                 : "At Shop"}
+            </span>
+          )}
+          {!isCompleted && readyWaitMin > 0 && (
+            <span
+              className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
+                readyWaitSeverity === "critical"
+                  ? "bg-red-100 text-red-700"
+                  : readyWaitSeverity === "warn"
+                  ? "bg-amber-100 text-amber-800"
+                  : "bg-gray-100 text-gray-700"
+              }`}
+            >
+              Ready {readyWaitMin}m
+            </span>
+          )}
+          {!isCompleted && prepDelayMin > 0 && prepDelaySeverity === "warn" && (
+            <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-orange-100 text-orange-800">
+              Prep +{prepDelayMin}m
             </span>
           )}
         </div>

@@ -8,7 +8,13 @@ import { Loader2, Package, Search, Filter, Clock, MapPin, IndianRupee, Eye, Exte
 import { Modal } from "@/lib/components/common/Modal";
 import { ManualDispatchModal } from "@/lib/components/dispatch/ManualDispatchModal";
 import { resolveOrderCustodyState } from "@/lib/dispatch/handoff";
+import {
+  DEFAULT_PRIORITY_WEIGHTS,
+  compareDispatchPriority,
+  computeDispatchPriorityScore,
+} from "@/lib/dispatch/priority";
 import { confirmPickupViaApi } from "@/lib/api/dispatchClient";
+import type { OrderPriorityTier } from "@/lib/firestoreSchema";
 
 interface OrderData {
   id: string;
@@ -18,6 +24,10 @@ interface OrderData {
   items: any[];
   deliveryAddress: any;
   riderId: string | null;
+  paidAt?: any;
+  acceptedAt?: any;
+  readyAt?: any;
+  priorityTier?: OrderPriorityTier;
   custodyState?: "ASSIGNED_AT_SHOP" | "PICKED_UP_IN_TRANSIT" | "HANDOFF_PENDING" | null;
   handoff?: {
     status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
@@ -132,15 +142,38 @@ export default function HotelOrdersPage() {
                 </tr>
               </thead>
               <tbody>
-                {orders.map((o) => {
+                {(statusFilter === "ready"
+                  ? [...orders].sort((a, b) =>
+                      compareDispatchPriority(a, b, DEFAULT_PRIORITY_WEIGHTS)
+                    )
+                  : orders
+                ).map((o) => {
                   const date = o.createdAt?._seconds ? new Date(o.createdAt._seconds * 1000) : new Date(o.createdAt);
+                  const score = computeDispatchPriorityScore(o, Date.now(), DEFAULT_PRIORITY_WEIGHTS);
                   return (
                   <tr key={o.id} className="border-b last:border-0 hover:bg-[var(--bg)] transition-colors" style={{ borderColor: "var(--border)" }}>
                     <td className="p-4 font-mono text-sm">#{o.id.slice(-8).toUpperCase()}</td>
                     <td className="p-4">
-                      <span className="px-2.5 py-1 rounded-full text-xs font-bold" style={{ background: "var(--bg)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
-                        {o.status.replace(/_/g, " ")}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2.5 py-1 rounded-full text-xs font-bold" style={{ background: "var(--bg)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+                          {o.status.replace(/_/g, " ")}
+                        </span>
+                        {score.tier !== "NORMAL" && (
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${score.tier === "URGENT" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>
+                            {score.tier}
+                          </span>
+                        )}
+                        {(o.status === "ready" || o.status === "out_for_delivery") && score.metrics.readyWaitMin > 0 && (
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${score.metrics.readyWaitSeverity === "critical" ? "bg-red-100 text-red-700" : score.metrics.readyWaitSeverity === "warn" ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-700"}`}>
+                            Ready {score.metrics.readyWaitMin}m
+                          </span>
+                        )}
+                        {o.status !== "delivered" && o.status !== "cancelled" && score.metrics.prepDelayMin > 0 && score.metrics.prepDelaySeverity === "warn" && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-100 text-orange-800">
+                            Prep +{score.metrics.prepDelayMin}m
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="p-4 text-sm font-medium">{o.items.length} items</td>
                     <td className="p-4 font-semibold text-sm">₹{o.grandTotal}</td>
@@ -286,6 +319,7 @@ export default function HotelOrdersPage() {
             status: dispatchOrder.status,
             riderId: dispatchOrder.riderId ?? null,
             custodyState: dispatchOrder.custodyState ?? null,
+            priorityTier: dispatchOrder.priorityTier ?? "NORMAL",
             handoff: dispatchOrder.handoff ?? null,
           }}
           isSuperAdmin={false}

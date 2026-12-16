@@ -112,6 +112,7 @@ export async function POST(request: NextRequest) {
           orderId,
           wasSeeded: primarySnap.wasSeeded,
           actorUid: admin.uid,
+          currentDeliverFirstOrderId: primarySnap.riderData?.deliverFirstOrderId,
         });
       }
 
@@ -123,6 +124,7 @@ export async function POST(request: NextRequest) {
           orderId,
           wasSeeded: pendingToSnap.wasSeeded,
           actorUid: admin.uid,
+          currentDeliverFirstOrderId: pendingToSnap.riderData?.deliverFirstOrderId,
         });
       }
 

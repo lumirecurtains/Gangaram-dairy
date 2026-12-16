@@ -12,10 +12,11 @@ import {
   initiateHandoffViaApi,
   reassignDispatchViaApi,
   unassignDispatchViaApi,
+  updateOrderPriorityViaApi,
   type SanitizedDispatchRiderDTO,
 } from "@/lib/api/dispatchClient";
 import { resolveOrderCustodyState } from "@/lib/dispatch/handoff";
-import type { OrderCustodyState } from "@/lib/firestoreSchema";
+import type { OrderCustodyState, OrderPriorityTier } from "@/lib/firestoreSchema";
 import { Loader2, Bike, ShieldAlert, CheckCircle2, XCircle, PackageCheck } from "lucide-react";
 
 export interface DispatchableOrderSummary {
@@ -24,6 +25,7 @@ export interface DispatchableOrderSummary {
   status: string;
   riderId?: string | null;
   custodyState?: OrderCustodyState | null;
+  priorityTier?: OrderPriorityTier;
   handoff?: {
     status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
     fromRiderId: string;
@@ -61,6 +63,9 @@ export function ManualDispatchModal({
   const [crossZoneOverride, setCrossZoneOverride] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [issuedHandoffCode, setIssuedHandoffCode] = useState<string | null>(null);
+  const [priorityTier, setPriorityTier] = useState<OrderPriorityTier>(
+    order.priorityTier ?? "NORMAL"
+  );
 
   useEffect(() => {
     let active = true;
@@ -189,6 +194,29 @@ export function ManualDispatchModal({
         reason: reason.trim() || "Cancelled by dispatcher",
       });
       showToast("Pending handoff cancelled", "success");
+      onCompleted();
+      onClose();
+    });
+
+  const handleUpdatePriority = (deliverFirst?: boolean) =>
+    runAction(async () => {
+      if (reason.trim().length < 5) {
+        throw new Error("Audit reason must be at least 5 characters");
+      }
+      await updateOrderPriorityViaApi({
+        orderId: order.id,
+        priorityTier,
+        ...(deliverFirst !== undefined ? { deliverFirst } : {}),
+        reason: reason.trim(),
+      });
+      showToast(
+        deliverFirst === true
+          ? "Priority & Deliver First updated"
+          : deliverFirst === false
+            ? "Deliver First cleared"
+            : "Order priority tier updated",
+        "success"
+      );
       onCompleted();
       onClose();
     });
@@ -397,6 +425,52 @@ export function ManualDispatchModal({
                   </button>
                 </div>
               )}
+
+              <div className="mt-2 pt-3 border-t space-y-2" style={{ borderColor: "var(--border)" }}>
+                <label className="block text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>
+                  Smart Priority &amp; Deliver First (Audit Reason Required)
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={priorityTier}
+                    disabled={submitting}
+                    onChange={(e) => setPriorityTier(e.target.value as OrderPriorityTier)}
+                    className="px-3 py-2 rounded-xl border text-xs font-semibold outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+                  >
+                    <option value="NORMAL">NORMAL</option>
+                    <option value="HIGH">HIGH</option>
+                    <option value="URGENT">URGENT</option>
+                  </select>
+                  <button
+                    onClick={() => handleUpdatePriority(undefined)}
+                    disabled={submitting || reason.trim().length < 5}
+                    className="flex-1 py-2 px-3 rounded-xl font-semibold text-xs border hover:bg-gray-50 disabled:opacity-50"
+                    style={{ borderColor: "var(--border)" }}
+                  >
+                    Save Priority Tier
+                  </button>
+                </div>
+                {order.status === "out_for_delivery" && order.riderId && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() => handleUpdatePriority(true)}
+                      disabled={submitting || reason.trim().length < 5}
+                      className="py-2 rounded-xl bg-rose-600 text-white font-semibold text-xs disabled:opacity-50"
+                    >
+                      Mark Deliver First
+                    </button>
+                    <button
+                      onClick={() => handleUpdatePriority(false)}
+                      disabled={submitting || reason.trim().length < 5}
+                      className="py-2 rounded-xl font-semibold text-xs border hover:bg-gray-50 disabled:opacity-50"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      Clear Deliver First
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </>
         )}

@@ -188,6 +188,7 @@ export async function POST(
         orderId,
         wasSeeded: capacitySnapshot.wasSeeded,
         actorUid: user.uid,
+        currentDeliverFirstOrderId: capacitySnapshot.riderData?.deliverFirstOrderId,
       });
 
       const eventId = writeDispatchEventTx(transaction, db, {

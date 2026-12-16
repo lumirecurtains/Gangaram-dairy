@@ -13,6 +13,11 @@ import {
   updateDispatchGroupViaApi,
 } from "@/lib/api/dispatchClient";
 import { resolveOrderCustodyState } from "@/lib/dispatch/handoff";
+import {
+  DEFAULT_PRIORITY_WEIGHTS,
+  compareDispatchPriority,
+  computeDispatchPriorityScore,
+} from "@/lib/dispatch/priority";
 
 export default function AdminOrdersPage() {
   const [orders, setOrders] = useState<any[]>([]);
@@ -238,24 +243,57 @@ export default function AdminOrdersPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleOrders.map((o) => {
+                  {(statusFilter === "ready"
+                    ? [...visibleOrders].sort((a, b) =>
+                        compareDispatchPriority(a, b, DEFAULT_PRIORITY_WEIGHTS)
+                      )
+                    : visibleOrders
+                  ).map((o) => {
                     const custody = resolveOrderCustodyState(o);
                     const canDispatch = o.status === "ready" || o.status === "out_for_delivery";
+                    const score = computeDispatchPriorityScore(o, Date.now(), DEFAULT_PRIORITY_WEIGHTS);
                     return (
                     <tr key={o.id} className="border-b last:border-0" style={{ borderColor: "var(--border)" }}>
                       <td className="p-4 font-mono text-sm">{o.id.slice(-8)}</td>
                       <td className="p-4 font-mono text-xs">{o.merchantId ?? "—"}</td>
                       <td className="p-4">
-                        <span
-                          className="px-2.5 py-1 rounded-full text-xs font-bold"
-                          style={{
-                            background: "var(--bg)",
-                            color: "var(--text-secondary)",
-                            border: "1px solid var(--border)",
-                          }}
-                        >
-                          {o.status}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="px-2.5 py-1 rounded-full text-xs font-bold"
+                            style={{
+                              background: "var(--bg)",
+                              color: "var(--text-secondary)",
+                              border: "1px solid var(--border)",
+                            }}
+                          >
+                            {o.status}
+                          </span>
+                          {score.tier !== "NORMAL" && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                score.tier === "URGENT"
+                                  ? "bg-red-100 text-red-800"
+                                  : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {score.tier}
+                            </span>
+                          )}
+                          {(o.status === "ready" || o.status === "out_for_delivery") &&
+                            score.metrics.readyWaitMin > 0 && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  score.metrics.readyWaitSeverity === "critical"
+                                    ? "bg-red-100 text-red-700"
+                                    : score.metrics.readyWaitSeverity === "warn"
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-gray-100 text-gray-700"
+                                }`}
+                              >
+                                Ready {score.metrics.readyWaitMin}m
+                              </span>
+                            )}
+                        </div>
                       </td>
                       <td className="p-4 text-xs">
                         {o.riderId ? (
