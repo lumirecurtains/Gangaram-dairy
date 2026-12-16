@@ -293,6 +293,7 @@ export function writeReleasedRiderSlotTx(
     orderId: string;
     wasSeeded: boolean;
     actorUid: string;
+    currentDeliverFirstOrderId?: unknown;
   }
 ): { activeOrderIds: string[]; activeOrderCount: number } | null {
   if (!params.riderExists) {
@@ -307,6 +308,9 @@ export function writeReleasedRiderSlotTx(
     {
       activeOrderIds: nextIds,
       activeOrderCount: nextIds.length,
+      ...(params.currentDeliverFirstOrderId === params.orderId
+        ? { deliverFirstOrderId: null }
+        : {}),
       ...(params.wasSeeded ? { capacitySeededAt: FieldValue.serverTimestamp() } : {}),
       updatedAt: FieldValue.serverTimestamp(),
       updatedBy: params.actorUid,

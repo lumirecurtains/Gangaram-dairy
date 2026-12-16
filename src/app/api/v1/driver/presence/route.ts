@@ -15,6 +15,7 @@ import {
   getMerchantDispatchGroupId,
   hasActiveRiderDeliveries,
   loadGlobalDispatchConfig,
+  loadGlobalPriorityWeights,
   loadRiderEffectiveMaxActiveOrders,
   normalizeAvailabilityStatus,
 } from "@/lib/dispatch/presenceServer";
@@ -123,8 +124,9 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      const [config, riderStateSnap, dispatchGroupId] = await Promise.all([
+      const [config, priorityWeights, riderStateSnap, dispatchGroupId] = await Promise.all([
         loadGlobalDispatchConfig(db),
+        loadGlobalPriorityWeights(db),
         db.collection("riderStates").doc(user.uid).get(),
         getMerchantDispatchGroupId(db, user.merchantId),
       ]);
@@ -159,10 +161,12 @@ export async function GET(request: NextRequest) {
         hasActiveDeliveries: activeDeliveries,
         activeOrderCount,
         effectiveMaxActiveOrders,
+        deliverFirstOrderId:
+          typeof data.deliverFirstOrderId === "string" ? data.deliverFirstOrderId : null,
         config,
       });
 
-      return NextResponse.json({ success: true, presence, config });
+      return NextResponse.json({ success: true, presence, config, priorityWeights });
     }
 
     return NextResponse.json({ error: "Forbidden: insufficient privileges" }, { status: 403 });
@@ -223,8 +227,9 @@ export async function POST(request: NextRequest) {
     const db = getFirestore();
     const riderMerchantId = user.merchantId;
 
-    const [config, dispatchGroupId] = await Promise.all([
+    const [config, priorityWeights, dispatchGroupId] = await Promise.all([
       loadGlobalDispatchConfig(db),
+      loadGlobalPriorityWeights(db),
       getMerchantDispatchGroupId(db, riderMerchantId),
     ]);
 
@@ -287,10 +292,14 @@ export async function POST(request: NextRequest) {
       hasActiveDeliveries: activeDeliveries,
       activeOrderCount,
       effectiveMaxActiveOrders,
+      deliverFirstOrderId:
+        typeof existingData?.deliverFirstOrderId === "string"
+          ? existingData.deliverFirstOrderId
+          : null,
       config,
     });
 
-    return NextResponse.json({ success: true, presence, config });
+    return NextResponse.json({ success: true, presence, config, priorityWeights });
   } catch (err: unknown) {
     const status = getAuthErrorStatus(err);
     const message = err instanceof Error ? err.message : "Internal server error";

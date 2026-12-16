@@ -136,6 +136,7 @@ export async function POST(request: NextRequest) {
         orderId,
         wasSeeded: riderSnap.wasSeeded,
         actorUid: user.uid,
+        currentDeliverFirstOrderId: riderSnap.riderData?.deliverFirstOrderId,
       });
 
       writeDispatchEventTx(tx, db, {

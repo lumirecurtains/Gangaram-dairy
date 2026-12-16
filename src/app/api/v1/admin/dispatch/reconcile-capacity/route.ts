@@ -78,7 +78,15 @@ export async function POST(request: NextRequest) {
           prevSorted.length === expSorted.length &&
           prevSorted.every((v, idx) => v === expSorted[idx]);
 
-        if (sameSet) {
+        const currentDeliverFirst =
+          typeof riderData.deliverFirstOrderId === "string" &&
+          riderData.deliverFirstOrderId.trim().length > 0
+            ? riderData.deliverFirstOrderId.trim()
+            : null;
+        const staleDeliverFirst =
+          currentDeliverFirst !== null && !expectedIds.includes(currentDeliverFirst);
+
+        if (sameSet && !staleDeliverFirst) {
           return { riderUid, previousIds, expectedIds, repaired: false };
         }
 
@@ -87,6 +95,7 @@ export async function POST(request: NextRequest) {
           {
             activeOrderIds: expectedIds,
             activeOrderCount: expectedIds.length,
+            ...(staleDeliverFirst ? { deliverFirstOrderId: null } : {}),
             capacitySeededAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp(),
             updatedBy: admin.uid,

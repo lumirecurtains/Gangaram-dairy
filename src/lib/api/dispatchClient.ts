@@ -315,3 +315,29 @@ export async function reconcileCapacityViaApi(riderUid?: string): Promise<{
     body: riderUid ? { riderUid } : {},
   });
 }
+
+export async function updateOrderPriorityViaApi(params: {
+  orderId: string;
+  priorityTier?: "NORMAL" | "HIGH" | "URGENT";
+  deliverFirst?: boolean;
+  reason: string;
+  idempotencyKey?: string;
+}): Promise<{
+  success: boolean;
+  status: string;
+  orderId: string;
+  priorityTier: "NORMAL" | "HIGH" | "URGENT";
+  riderId?: string | null;
+  deliverFirstOrderId?: string | null;
+}> {
+  return callDispatchApi("/api/v1/dispatch/priority", {
+    method: "POST",
+    idempotencyKey: params.idempotencyKey ?? createIdempotencyKey("priority"),
+    body: {
+      orderId: params.orderId,
+      ...(params.priorityTier !== undefined ? { priorityTier: params.priorityTier } : {}),
+      ...(params.deliverFirst !== undefined ? { deliverFirst: params.deliverFirst } : {}),
+      reason: params.reason,
+    },
+  });
+}

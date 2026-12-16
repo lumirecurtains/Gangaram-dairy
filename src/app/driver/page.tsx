@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import type { User } from "firebase/auth";
+import { doc, onSnapshot } from "firebase/firestore";
+import { getFirebaseFirestore } from "@/lib/firebase";
 import { useRider, useAuth } from "@/lib/contexts";
 import { JobCard } from "@/lib/components/driver/JobCard";
 import { showToast } from "@/lib/components/common/Toast";
@@ -19,8 +21,15 @@ import {
   DispatchApiError,
   type InboundHandoffOrder,
 } from "@/lib/api/driver";
-import type { Order } from "@/lib/firestoreSchema";
+import type { DispatchPriorityWeights, Order } from "@/lib/firestoreSchema";
 import { resolveOrderCustodyState } from "@/lib/dispatch/handoff";
+import {
+  DEFAULT_PRIORITY_WEIGHTS,
+  compareDispatchPriority,
+  compareRiderDeliverySequence,
+  computeDispatchPriorityScore,
+  resolvePriorityWeights,
+} from "@/lib/dispatch/priority";
 import { Loader2, Bike, PackageCheck, AlertCircle, WifiOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -89,6 +98,11 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
   const [pinModalOrderId, setPinModalOrderId] = useState<string | null>(null);
   const [inboundHandoffs, setInboundHandoffs] = useState<InboundHandoffOrder[]>([]);
   const [handoffCodes, setHandoffCodes] = useState<Record<string, string>>({});
+  const [deliverFirstOrderId, setDeliverFirstOrderId] = useState<string | null>(null);
+  const [priorityWeights, setPriorityWeights] = useState<DispatchPriorityWeights>(
+    DEFAULT_PRIORITY_WEIGHTS
+  );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [deliveryPin, setDeliveryPin] = useState("");
   const [submittingPin, setSubmittingPin] = useState(false);
   const [proofImageUri, setProofImageUri] = useState<string | null>(null);
@@ -118,6 +132,66 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
       setInboundHandoffs(orders);
     });
   }, [riderId]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const db = getFirebaseFirestore();
+    return onSnapshot(doc(db, "riderStates", riderId), (snap) => {
+      if (!snap.exists()) {
+        setDeliverFirstOrderId(null);
+        return;
+      }
+      const val = snap.data()?.deliverFirstOrderId;
+      setDeliverFirstOrderId(typeof val === "string" && val.trim() ? val.trim() : null);
+    });
+  }, [riderId]);
+
+  useEffect(() => {
+    let active = true;
+    user
+      .getIdToken()
+      .then((token) =>
+        fetch("/api/v1/driver/presence", {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        if (data.priorityWeights) {
+          setPriorityWeights(resolvePriorityWeights(data.priorityWeights));
+        }
+        if (typeof data.presence?.deliverFirstOrderId === "string") {
+          setDeliverFirstOrderId(data.presence.deliverFirstOrderId);
+        }
+      })
+      .catch(() => {
+        // Fallback safely to DEFAULT_PRIORITY_WEIGHTS
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, presenceRefreshTick]);
+
+  const sortedAvailableJobs = useMemo(
+    () =>
+      [...availableJobs].sort((a, b) =>
+        compareDispatchPriority(a, b, priorityWeights, nowMs)
+      ),
+    [availableJobs, priorityWeights, nowMs]
+  );
+
+  const sortedMyDeliveries = useMemo(
+    () =>
+      [...myDeliveries].sort((a, b) =>
+        compareRiderDeliverySequence(a, b, deliverFirstOrderId, priorityWeights, nowMs)
+      ),
+    [myDeliveries, deliverFirstOrderId, priorityWeights, nowMs]
+  );
 
   const handleAcceptJob = async (orderId: string) => {
     if (!merchantId || !availableJobs.some(job => job.id === orderId && job.merchantId === merchantId)) {
@@ -372,7 +446,9 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                 </p>
               </div>
             ) : (
-              availableJobs.map((order) => (
+              sortedAvailableJobs.map((order) => {
+                const score = computeDispatchPriorityScore(order, nowMs, priorityWeights);
+                return (
                 <JobCard
                   key={order.id}
                   orderId={order.id}
@@ -387,10 +463,16 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                   riderId={order.riderId}
                   currentUserId={riderId}
                   isMyJob={false}
+                  priorityTier={score.tier}
+                  readyWaitMin={score.metrics.readyWaitMin}
+                  readyWaitSeverity={score.metrics.readyWaitSeverity}
+                  prepDelayMin={score.metrics.prepDelayMin}
+                  prepDelaySeverity={score.metrics.prepDelaySeverity}
                   onAccept={() => handleAcceptJob(order.id)}
                   isTransitioning={transitioningId === order.id}
                 />
-              ))
+                );
+              })
             )}
           </>
         )}
@@ -414,7 +496,9 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                 </p>
               </div>
             ) : (
-              myDeliveries.map((order) => (
+              sortedMyDeliveries.map((order) => {
+                const score = computeDispatchPriorityScore(order, nowMs, priorityWeights);
+                return (
                 <JobCard
                   key={order.id}
                   orderId={order.id}
@@ -430,11 +514,20 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                   currentUserId={riderId}
                   isMyJob={true}
                   custodyState={resolveOrderCustodyState(order as unknown as Record<string, unknown>)}
+                  priorityTier={score.tier}
+                  isDeliverFirst={
+                    order.status === "out_for_delivery" && deliverFirstOrderId === order.id
+                  }
+                  readyWaitMin={score.metrics.readyWaitMin}
+                  readyWaitSeverity={score.metrics.readyWaitSeverity}
+                  prepDelayMin={score.metrics.prepDelayMin}
+                  prepDelaySeverity={score.metrics.prepDelaySeverity}
                   onConfirmPickup={() => handleConfirmPickup(order.id)}
                   onMarkDelivered={() => resetPinModal(order.id)}
                   isTransitioning={transitioningId === order.id}
                 />
-              ))
+                );
+              })
             )}
           </>
         )}

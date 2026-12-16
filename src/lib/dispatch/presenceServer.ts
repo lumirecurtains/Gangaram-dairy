@@ -1,5 +1,8 @@
 import type { Firestore } from "firebase-admin/firestore";
-import type { RiderAvailabilityStatus } from "@/lib/firestoreSchema";
+import {
+  resolvePriorityWeights,
+} from "@/lib/dispatch/priority";
+import type { DispatchPriorityWeights, RiderAvailabilityStatus } from "@/lib/firestoreSchema";
 import {
   computeRiderPresenceState,
   isValidMerchantId,
@@ -12,6 +15,14 @@ import {
   type MerchantRiderPresenceDTO,
   type RiderSelfPresenceDTO,
 } from "@/lib/dispatch/presence";
+
+export async function loadGlobalPriorityWeights(
+  db: Firestore
+): Promise<DispatchPriorityWeights> {
+  const snap = await db.collection("dispatchConfig").doc("global").get();
+  const raw = snap.exists ? (snap.data()?.priorityWeights as Record<string, unknown> | undefined) : null;
+  return resolvePriorityWeights(raw);
+}
 
 export async function loadGlobalDispatchConfig(db: Firestore): Promise<DispatchPresenceConfig> {
   const snap = await db.collection("dispatchConfig").doc("global").get();
@@ -93,6 +104,7 @@ export function buildSelfPresenceDTO(params: {
   hasActiveDeliveries: boolean;
   activeOrderCount?: number;
   effectiveMaxActiveOrders?: number;
+  deliverFirstOrderId?: string | null;
   config: DispatchPresenceConfig;
 }): RiderSelfPresenceDTO {
   const presenceState = computeRiderPresenceState({
@@ -120,6 +132,9 @@ export function buildSelfPresenceDTO(params: {
       : {}),
     ...(typeof params.effectiveMaxActiveOrders === "number"
       ? { effectiveMaxActiveOrders: params.effectiveMaxActiveOrders }
+      : {}),
+    ...(params.deliverFirstOrderId !== undefined
+      ? { deliverFirstOrderId: params.deliverFirstOrderId }
       : {}),
     updatedAt: timestampToIso(params.updatedAt),
   };
