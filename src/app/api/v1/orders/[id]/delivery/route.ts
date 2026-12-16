@@ -21,6 +21,7 @@ import {
   resolveActorRoleLabel,
   writeDispatchEventTx,
 } from "@/lib/dispatch/outbox";
+import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
 import type { CreateNotificationParams } from "@/lib/notify/createNotification";
 
 interface RouteParams {
@@ -298,6 +299,15 @@ export async function POST(
 
     if (txOutcome.kind === "updated" && txOutcome.outboxEventId && txOutcome.notification) {
       await flushOutboxNotification(txOutcome.outboxEventId, txOutcome.notification);
+    }
+    if (txOutcome.kind === "updated") {
+      await resolveOrderAlertLocksBestEffort(
+        db,
+        id,
+        user.uid,
+        ["ready_unclaimed"],
+        "Order claimed by rider"
+      );
     }
 
     return NextResponse.json(txOutcome.response);

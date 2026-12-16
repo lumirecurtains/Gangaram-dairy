@@ -17,6 +17,7 @@ import {
   writeIdempotencyCompletedTx,
 } from "@/lib/dispatch/dispatchServer";
 import { resolveActorRoleLabel, writeDispatchEventTx } from "@/lib/dispatch/outbox";
+import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
 
 const OPERATION = "dispatch:handoff-cancel";
 
@@ -178,6 +179,13 @@ export async function POST(request: NextRequest) {
           reason,
         },
       });
+      await resolveOrderAlertLocksBestEffort(
+        db,
+        orderId,
+        user.uid,
+        ["handoff_stuck"],
+        "Pending physical handoff cancelled"
+      );
     }
 
     return NextResponse.json(outcome.response);
