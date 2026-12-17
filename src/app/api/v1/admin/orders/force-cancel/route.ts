@@ -19,6 +19,10 @@ import {
   writeDispatchEventTx,
 } from "@/lib/dispatch/outbox";
 import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
+import {
+  readCouponRollbackSnapshotTx,
+  writeCouponRollbackTx,
+} from "@/lib/promotions/CouponRepository";
 import type { CreateNotificationParams } from "@/lib/notify/createNotification";
 
 export async function POST(request: NextRequest) {
@@ -86,6 +90,7 @@ export async function POST(request: NextRequest) {
       } else if (pendingToRiderUid) {
         pendingToSnap = await readRiderCapacitySnapshotTx(tx, db, pendingToRiderUid, merchantId);
       }
+      const couponRollbackSnap = await readCouponRollbackSnapshotTx(tx, db, orderData);
 
       const nowTs = Timestamp.now();
       const orderUpdate: Record<string, unknown> = {
@@ -103,6 +108,7 @@ export async function POST(request: NextRequest) {
         orderUpdate["handoff.cancelledBy"] = admin.uid;
       }
 
+      writeCouponRollbackTx(tx, couponRollbackSnap, orderUpdate, nowTs);
       tx.update(orderRef, orderUpdate);
 
       if (primarySnap && primaryRiderUid) {

@@ -16,6 +16,10 @@ import {
   writeReleasedRiderSlotTx,
 } from "@/lib/dispatch/capacityTx";
 import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
+import {
+  readCouponRollbackSnapshotTx,
+  writeCouponRollbackTx,
+} from "@/lib/promotions/CouponRepository";
 
 type RefundProviderStatus =
   | "initiating"
@@ -307,14 +311,17 @@ export async function POST(request: NextRequest) {
                 typeof cur.merchantId === "string" ? cur.merchantId : undefined
               )
             : null;
+          const couponRollbackSnap = await readCouponRollbackSnapshotTx(tx, db, cur);
 
-          tx.update(orderRef, {
+          const orderUpdate: Record<string, unknown> = {
             status: "refunded",
             refundedAt: updateTs,
             refundedBy: admin.uid,
             updatedAt: updateTs,
             refundAttempt: updatedAttempt,
-          });
+          };
+          writeCouponRollbackTx(tx, couponRollbackSnap, orderUpdate, updateTs);
+          tx.update(orderRef, orderUpdate);
 
           if (shouldRelease && capacitySnapshot && riderUid) {
             writeReleasedRiderSlotTx(tx, db, {
