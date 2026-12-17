@@ -18,6 +18,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import Link from "next/link";
+import { DispatchAlertBanner } from "@/lib/components/dispatch/DispatchAlertBanner";
 
 interface BranchMetrics {
   isOnline: boolean;
@@ -90,6 +91,7 @@ export default function HotelDashboardPage() {
 
   return (
     <div className="p-6 max-w-6xl mx-auto w-full pb-24">
+      {merchantId && <DispatchAlertBanner merchantId={merchantId} />}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
         <div>

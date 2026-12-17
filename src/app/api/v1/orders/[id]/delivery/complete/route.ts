@@ -19,6 +19,7 @@ import {
   resolveActorRoleLabel,
   writeDispatchEventTx,
 } from "@/lib/dispatch/outbox";
+import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
 import type { CreateNotificationParams } from "@/lib/notify/createNotification";
 import * as crypto from "crypto";
 import { getStorage } from "firebase-admin/storage";
@@ -239,6 +240,13 @@ export async function POST(
     if (result.outboxEventId && result.notification) {
       await flushOutboxNotification(result.outboxEventId, result.notification);
     }
+    await resolveOrderAlertLocksBestEffort(
+      db,
+      orderId,
+      user.uid,
+      ["ready_unclaimed", "rider_offline", "handoff_stuck"],
+      "Order delivered"
+    );
 
     let proofStoragePath: string | null = null;
     if (proofImageUri && result.proofUploadRequired) {

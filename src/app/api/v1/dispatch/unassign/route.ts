@@ -20,6 +20,7 @@ import {
   writeIdempotencyCompletedTx,
 } from "@/lib/dispatch/dispatchServer";
 import { resolveActorRoleLabel, writeDispatchEventTx } from "@/lib/dispatch/outbox";
+import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
 
 const OPERATION = "dispatch:unassign";
 
@@ -180,6 +181,13 @@ export async function POST(request: NextRequest) {
         beforeState: { status: "out_for_delivery", riderId: outcome.previousRiderId },
         afterState: { status: "ready", riderId: null, reason },
       });
+      await resolveOrderAlertLocksBestEffort(
+        db,
+        orderId,
+        user.uid,
+        ["rider_offline", "handoff_stuck"],
+        "Order unassigned from rider back to ready"
+      );
     }
 
     return NextResponse.json(outcome.response);

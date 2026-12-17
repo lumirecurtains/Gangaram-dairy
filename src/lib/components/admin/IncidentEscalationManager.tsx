@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
+import { useAuth } from "@/lib/contexts";
 import {
   AlertOctagon,
   ShieldAlert,
@@ -34,6 +35,7 @@ interface IncidentEscalationManagerProps {
 }
 
 export function IncidentEscalationManager({ merchantId, isSuperAdmin = true }: IncidentEscalationManagerProps) {
+  const { user } = useAuth();
   const [incidents, setIncidents] = useState<IncidentRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -46,15 +48,19 @@ export function IncidentEscalationManager({ merchantId, isSuperAdmin = true }: I
   const [simDescription, setSimDescription] = useState<string>("");
   const [simulating, setSimulating] = useState<boolean>(false);
 
-  const fetchIncidents = async () => {
+  const fetchIncidents = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
     setError(null);
     try {
+      const token = await user.getIdToken();
       const endpoint = merchantId
-        ? `/api/v1/hotel/incidents?merchantId=${merchantId}`
-        : `/api/v1/admin/incidents${statusFilter !== "all" ? `?status=${statusFilter}` : ""}`;
+        ? `/api/v1/hotel/incidents?merchantId=${encodeURIComponent(merchantId)}`
+        : `/api/v1/admin/incidents${statusFilter !== "all" ? `?status=${encodeURIComponent(statusFilter)}` : ""}`;
 
-      const res = await fetch(endpoint);
+      const res = await fetch(endpoint, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       const data = await res.json();
 
       if (!res.ok) throw new Error(data.error || "Failed to fetch operational incidents");
@@ -65,19 +71,24 @@ export function IncidentEscalationManager({ merchantId, isSuperAdmin = true }: I
     } finally {
       setLoading(false);
     }
-  };
+  }, [user, merchantId, statusFilter]);
 
   useEffect(() => {
     fetchIncidents();
-  }, [merchantId, statusFilter]);
+  }, [fetchIncidents]);
 
   const updateIncidentStatus = async (incidentId: string, newStatus: "acknowledged" | "resolved") => {
+    if (!user) return;
     setUpdatingId(incidentId);
     try {
+      const token = await user.getIdToken();
       const endpoint = merchantId ? `/api/v1/hotel/incidents` : `/api/v1/admin/incidents`;
       const res = await fetch(endpoint, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({ incidentId, status: newStatus }),
       });
 
@@ -98,13 +109,17 @@ export function IncidentEscalationManager({ merchantId, isSuperAdmin = true }: I
 
   const handleSimulateIncident = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!simDescription.trim()) return;
+    if (!simDescription.trim() || !user) return;
     setSimulating(true);
 
     try {
+      const token = await user.getIdToken();
       const res = await fetch("/api/v1/admin/incidents", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           failureId: simFailureId,
           merchantId: merchantId || null,

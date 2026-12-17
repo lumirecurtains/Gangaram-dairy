@@ -18,6 +18,7 @@ import {
   flushOutboxNotification,
   writeDispatchEventTx,
 } from "@/lib/dispatch/outbox";
+import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
 import type { CreateNotificationParams } from "@/lib/notify/createNotification";
 
 export async function POST(request: NextRequest) {
@@ -187,6 +188,14 @@ export async function POST(request: NextRequest) {
     if (txResult.outboxEventId && txResult.notification) {
       await flushOutboxNotification(txResult.outboxEventId, txResult.notification);
     }
+
+    await resolveOrderAlertLocksBestEffort(
+      db,
+      orderId,
+      admin.uid,
+      ["ready_unclaimed", "rider_offline", "handoff_stuck"],
+      "Order force-cancelled by admin"
+    );
 
     return NextResponse.json({
       success: true,

@@ -15,6 +15,7 @@ import {
   loadGlobalDispatchConfig,
   loadRiderEffectiveMaxActiveOrders,
 } from "@/lib/dispatch/presenceServer";
+import { resolveRiderOfflineAlertsBestEffort } from "@/lib/dispatch/alerts";
 
 export const dynamic = "force-dynamic";
 
@@ -110,6 +111,18 @@ export async function POST(request: NextRequest) {
         : countActiveRiderDeliveries(db, user.uid),
     ]);
     const activeDeliveries = activeOrderCount > 0;
+
+    if (!txResult.deduplicated && activeDeliveries) {
+      const knownActiveIds = normalizeActiveOrderIds(txResult.data.activeOrderIds);
+      if (knownActiveIds.length > 0) {
+        await resolveRiderOfflineAlertsBestEffort(
+          db,
+          knownActiveIds,
+          user.uid,
+          "Assigned rider heartbeat recovered"
+        );
+      }
+    }
     const effectiveGroupId =
       typeof txResult.data.dispatchGroupId === "string" &&
       txResult.data.dispatchGroupId.trim().length > 0

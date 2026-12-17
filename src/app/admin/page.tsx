@@ -21,6 +21,7 @@ import {
   AlertOctagon
 } from "lucide-react";
 import Link from "next/link";
+import { DispatchAlertBanner } from "@/lib/components/dispatch/DispatchAlertBanner";
 
 interface AdminLink {
   href: string;
@@ -104,6 +105,7 @@ export default function AdminDashboardPage() {
       <Navbar />
 
       <main className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full pb-12">
+        <DispatchAlertBanner isSuperAdmin={true} />
         <div className="mb-8">
           <h1 className="text-2xl md:text-3xl font-bold flex items-center gap-3">
             <Shield className="w-7 h-7" style={{ color: "var(--primary)" }} />

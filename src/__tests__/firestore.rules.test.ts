@@ -690,4 +690,40 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       await assertFails(setDoc(doc(superDb, "dispatchOutbox", "out-1"), { status: "SENT" }));
     });
   });
+
+  describe("Batch 5 Bottleneck Alert Locks Security Rules", () => {
+    it("denies direct client reads and writes on activeAlertLocks for Rider, Hotel Admin, Super Admin, and Unauthenticated users", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "activeAlertLocks", "ready_unclaimed:order-1"), {
+          dedupKey: "ready_unclaimed:order-1",
+          failureId: "READY_ORDER_UNCLAIMED_BOTTLENECK",
+          status: "active",
+          severity: "WARN",
+        });
+      });
+
+      const riderDb = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superDb = testEnv.authenticatedContext("super-1", { super_admin: true }).firestore();
+      const anonDb = testEnv.unauthenticatedContext().firestore();
+
+      const lockId = "ready_unclaimed:order-1";
+
+      for (const db of [riderDb, hotelDb, superDb, anonDb]) {
+        await assertFails(getDoc(doc(db, "activeAlertLocks", lockId)));
+        await assertFails(
+          setDoc(doc(db, "activeAlertLocks", "custom-lock"), {
+            dedupKey: "custom-lock",
+            status: "active",
+          })
+        );
+        await assertFails(updateDoc(doc(db, "activeAlertLocks", lockId), { status: "resolved" }));
+        await assertFails(deleteDoc(doc(db, "activeAlertLocks", lockId)));
+      }
+    });
+  });
 });

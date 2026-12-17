@@ -24,6 +24,7 @@ import {
   resolveActorRoleLabel,
   writeDispatchEventTx,
 } from "@/lib/dispatch/outbox";
+import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
 import type { CreateNotificationParams } from "@/lib/notify/createNotification";
 
 const OPERATION = "dispatch:assign";
@@ -243,6 +244,13 @@ export async function POST(request: NextRequest) {
       if (outcome.outboxEventId && outcome.notification) {
         await flushOutboxNotification(outcome.outboxEventId, outcome.notification);
       }
+      await resolveOrderAlertLocksBestEffort(
+        db,
+        orderId,
+        user.uid,
+        ["ready_unclaimed"],
+        "Order manually assigned to rider"
+      );
     }
 
     return NextResponse.json(outcome.response);

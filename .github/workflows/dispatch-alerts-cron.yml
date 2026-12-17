@@ -1,0 +1,23 @@
+name: Dispatch Bottleneck Alerts Cron
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  trigger-dispatch-alerts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call dispatch-alerts cron endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_BASE_URL: ${{ vars.APP_BASE_URL || secrets.APP_BASE_URL }}
+        run: |
+          if [ -z "$CRON_SECRET" ] || [ -z "$APP_BASE_URL" ]; then
+            echo "Missing CRON_SECRET or APP_BASE_URL"
+            exit 1
+          fi
+          curl -fsS -X POST "${APP_BASE_URL%/}/api/v1/cron/dispatch-alerts" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json"

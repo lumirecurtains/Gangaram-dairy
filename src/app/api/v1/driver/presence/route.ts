@@ -19,6 +19,7 @@ import {
   loadRiderEffectiveMaxActiveOrders,
   normalizeAvailabilityStatus,
 } from "@/lib/dispatch/presenceServer";
+import { resolveRiderOfflineAlertsBestEffort } from "@/lib/dispatch/alerts";
 
 export const dynamic = "force-dynamic";
 
@@ -275,6 +276,18 @@ export async function POST(request: NextRequest) {
         : countActiveRiderDeliveries(db, user.uid),
     ]);
     const activeDeliveries = activeOrderCount > 0;
+
+    if (nextStatus === "ONLINE" && activeDeliveries) {
+      const knownActiveIds = normalizeActiveOrderIds(existingData?.activeOrderIds);
+      if (knownActiveIds.length > 0) {
+        await resolveRiderOfflineAlertsBestEffort(
+          db,
+          knownActiveIds,
+          user.uid,
+          "Assigned rider returned ONLINE"
+        );
+      }
+    }
 
     const lastHeartbeatAtMs =
       nextStatus === "ONLINE" ? nowMs : timestampToMillis(existingData?.lastHeartbeatAt);

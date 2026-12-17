@@ -15,6 +15,7 @@ import {
   readRiderCapacitySnapshotTx,
   writeReleasedRiderSlotTx,
 } from "@/lib/dispatch/capacityTx";
+import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
 
 type RefundProviderStatus =
   | "initiating"
@@ -789,6 +790,14 @@ export async function POST(request: NextRequest) {
       beforeState,
       afterState: { status: "refunded", refundId, providerStatus: "processed" },
     });
+
+    await resolveOrderAlertLocksBestEffort(
+      db,
+      orderId,
+      admin.uid,
+      ["ready_unclaimed", "rider_offline", "handoff_stuck"],
+      "Order refunded"
+    );
 
     // Module 18: Refund initiated notification (only after confirmed Firestore finalization)
     if (userId) {

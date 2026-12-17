@@ -61,6 +61,41 @@ const FAILURE_REGISTRY: Record<string, FailureClassDefinition> = {
     scope: 'PLATFORM',
     responsibleRole: 'PLATFORM_OWNER',
     description: 'Loss of database connectivity affecting multiple branches'
+  },
+  READY_ORDER_UNCLAIMED_BOTTLENECK: {
+    id: 'READY_ORDER_UNCLAIMED_BOTTLENECK',
+    name: 'Ready Order Unclaimed Bottleneck',
+    scope: 'BRANCH',
+    responsibleRole: 'HOTEL_ADMIN',
+    description: 'Prepared order has exceeded ready-wait threshold without rider assignment'
+  },
+  RIDER_OFFLINE_WITH_ACTIVE_ORDER: {
+    id: 'RIDER_OFFLINE_WITH_ACTIVE_ORDER',
+    name: 'Rider Offline With Active Delivery',
+    scope: 'BRANCH',
+    responsibleRole: 'HOTEL_ADMIN',
+    description: 'Assigned rider went offline or became unreachable while holding an active order'
+  },
+  HANDOFF_STUCK_PENDING: {
+    id: 'HANDOFF_STUCK_PENDING',
+    name: 'Physical Handoff Stuck Pending',
+    scope: 'BRANCH',
+    responsibleRole: 'HOTEL_ADMIN',
+    description: 'Two-step physical handoff remained pending past expected completion window'
+  },
+  DISPATCH_BACKLOG_TRUNCATED: {
+    id: 'DISPATCH_BACKLOG_TRUNCATED',
+    name: 'Dispatch Backlog Evaluation Truncated',
+    scope: 'PLATFORM',
+    responsibleRole: 'PLATFORM_OWNER',
+    description: 'Active dispatch backlog exceeded evaluation batch limit (limit 50)'
+  },
+  OUTBOX_DELIVERY_DEGRADED: {
+    id: 'OUTBOX_DELIVERY_DEGRADED',
+    name: 'Dispatch Outbox Delivery Degraded',
+    scope: 'PLATFORM',
+    responsibleRole: 'PLATFORM_OWNER',
+    description: 'Dispatch notification outbox retries exhausted and moved to dead-letter'
   }
 };
 
