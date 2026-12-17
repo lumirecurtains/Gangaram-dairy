@@ -15,6 +15,10 @@ import {
 } from "@/lib/dispatch/capacityTx";
 import { writeDispatchEventTx } from "@/lib/dispatch/outbox";
 import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
+import {
+  readCouponRollbackSnapshotTx,
+  writeCouponRollbackTx,
+} from "@/lib/promotions/CouponRepository";
 
 export async function POST(request: NextRequest) {
   try {
@@ -87,6 +91,10 @@ export async function POST(request: NextRequest) {
       } else if (pendingToRiderUid) {
         pendingToSnap = await readRiderCapacitySnapshotTx(tx, db, pendingToRiderUid, merchantId);
       }
+      const couponRollbackSnap =
+        newStatus === "cancelled" || newStatus === "refunded"
+          ? await readCouponRollbackSnapshotTx(tx, db, orderData)
+          : null;
 
       const nowTs = Timestamp.now();
       const updatePayload: Record<string, unknown> = {
@@ -103,6 +111,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      writeCouponRollbackTx(tx, couponRollbackSnap, updatePayload, nowTs);
       tx.update(orderRef, updatePayload);
 
       if (primarySnap && primaryRiderUid) {

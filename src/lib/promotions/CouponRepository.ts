@@ -3,7 +3,7 @@
 // Module 14 — Abstracts Firestore reads for coupons
 // ============================================================
 
-import { getFirestore, Timestamp, FieldValue } from "firebase-admin/firestore";
+import { getFirestore, Timestamp, FieldValue, type Firestore, type Transaction, type DocumentReference } from "firebase-admin/firestore";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 
 export interface CouponDocument {
@@ -104,4 +104,99 @@ export async function deleteCoupon(couponCode: string): Promise<void> {
   getAdminApp();
   const db = getFirestore();
   await db.collection("coupons").doc(couponCode).delete();
+}
+
+export interface CouponRollbackSnapshot {
+  couponCode: string;
+  userId: string;
+  couponRef: DocumentReference;
+  redemptionRef: DocumentReference;
+  couponExists: boolean;
+  redemptionExists: boolean;
+  currentUsesCount: number;
+  currentRedeemedCount: number;
+}
+
+/**
+ * Phase 1 (Read-Before-Write): Reads coupon and user redemption docs inside an open
+ * Firestore transaction ONLY if this order actually completed a coupon redemption
+ * (`fulfillmentEffects.coupon === "completed"`). Returns null for unpaid, failed,
+ * non-coupon, or already rolled-back orders.
+ */
+export async function readCouponRollbackSnapshotTx(
+  tx: Transaction,
+  db: Firestore,
+  orderData: Record<string, unknown>
+): Promise<CouponRollbackSnapshot | null> {
+  const couponCode =
+    typeof orderData.couponCode === "string" && orderData.couponCode.trim().length > 0
+      ? orderData.couponCode.trim().toUpperCase()
+      : null;
+  const userId =
+    typeof orderData.userId === "string" && orderData.userId.trim().length > 0
+      ? orderData.userId.trim()
+      : null;
+  const effects =
+    orderData.fulfillmentEffects && typeof orderData.fulfillmentEffects === "object"
+      ? (orderData.fulfillmentEffects as Record<string, unknown>)
+      : null;
+
+  if (!couponCode || !userId || effects?.coupon !== "completed") {
+    return null;
+  }
+
+  const couponRef = db.collection("coupons").doc(couponCode);
+  const redemptionRef = db.collection("couponRedemptions").doc(`${userId}_${couponCode}`);
+  const [couponSnap, redemptionSnap] = await Promise.all([
+    tx.get(couponRef),
+    tx.get(redemptionRef),
+  ]);
+
+  const rawUses = Number(couponSnap.exists ? couponSnap.data()?.usesCount ?? 0 : 0);
+  const rawRedeemed = Number(redemptionSnap.exists ? redemptionSnap.data()?.redeemedCount ?? 0 : 0);
+
+  return {
+    couponCode,
+    userId,
+    couponRef,
+    redemptionRef,
+    couponExists: couponSnap.exists,
+    redemptionExists: redemptionSnap.exists,
+    currentUsesCount: Number.isFinite(rawUses) && rawUses > 0 ? Math.floor(rawUses) : 0,
+    currentRedeemedCount:
+      Number.isFinite(rawRedeemed) && rawRedeemed > 0 ? Math.floor(rawRedeemed) : 0,
+  };
+}
+
+/**
+ * Phase 3 (Atomic Write): Safely decrements coupon usage counters (clamped at 0)
+ * and marks `fulfillmentEffects.coupon = "rolled_back"` on the order update payload
+ * inside the same Firestore transaction, guaranteeing idempotency across retries,
+ * concurrent requests, and cancel-then-refund sequences.
+ */
+export function writeCouponRollbackTx(
+  tx: Transaction,
+  snapshot: CouponRollbackSnapshot | null,
+  orderUpdate: Record<string, unknown>,
+  nowTs: FirebaseFirestore.Timestamp = Timestamp.now()
+): boolean {
+  if (!snapshot) return false;
+
+  if (snapshot.couponExists) {
+    tx.update(snapshot.couponRef, {
+      usesCount: Math.max(0, snapshot.currentUsesCount - 1),
+      updatedAt: nowTs,
+    });
+  }
+
+  if (snapshot.redemptionExists) {
+    tx.update(snapshot.redemptionRef, {
+      redeemedCount: Math.max(0, snapshot.currentRedeemedCount - 1),
+      updatedAt: nowTs,
+    });
+  }
+
+  orderUpdate["fulfillmentEffects.coupon"] = "rolled_back";
+  orderUpdate.couponRolledBackAt = nowTs;
+  return true;
 }

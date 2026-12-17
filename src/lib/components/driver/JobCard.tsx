@@ -1,4 +1,4 @@
-import { IndianRupee, MapPin, Clock, Bike, ChevronRight, Loader2, Phone, MessageSquare, AlertTriangle, PackageCheck } from "lucide-react";
+import { IndianRupee, MapPin, Clock, Bike, ChevronRight, Loader2, Phone, MessageSquare, AlertTriangle, PackageCheck, ChefHat } from "lucide-react";
 import type { OrderCustodyState, OrderPriorityTier } from "@/lib/firestoreSchema";
 
 interface JobCardOrderItem {
@@ -15,8 +15,12 @@ interface JobCardProps {
   deliveryFee: number;
   createdAt: { toDate?: () => Date; toMillis?: () => number };
   updatedAt?: { toDate?: () => Date; toMillis?: () => number };
-  customerPhone?: string;
+  customerPhone?: string | null;
+  contactLoaded?: boolean;
+  isContactLoading?: boolean;
+  onLoadCustomerContact?: () => void;
   riderId: string | null;
+  assignedChefName?: string | null;
   currentUserId: string;
   isMyJob: boolean;
   custodyState?: OrderCustodyState | null;
@@ -43,7 +47,11 @@ export function JobCard({
   createdAt,
   updatedAt,
   customerPhone,
+  contactLoaded = false,
+  isContactLoading = false,
+  onLoadCustomerContact,
   riderId,
+  assignedChefName = null,
   currentUserId,
   isMyJob,
   custodyState,
@@ -126,6 +134,21 @@ export function JobCard({
         )}
       </div>
 
+      {/* Responsible Chef Visibility (KIT-012 — Zero Customer PII) */}
+      {assignedChefName && (
+        <div
+          className="flex items-center gap-1.5 text-xs font-medium mb-3 px-2.5 py-1.5 rounded-lg border"
+          style={{
+            background: "var(--bg)",
+            borderColor: "var(--border)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          <ChefHat className="w-3.5 h-3.5 flex-shrink-0" style={{ color: "var(--primary)" }} />
+          <span>Prepared by: {assignedChefName}</span>
+        </div>
+      )}
+
       {/* Delivery address */}
       {deliveryAddress && (
         <div className="flex items-start gap-1.5 text-sm mb-3" style={{ color: "var(--text-secondary)" }}>
@@ -142,21 +165,54 @@ export function JobCard({
         </div>
       )}
 
-      {/* Quick Customer Contact Actions (Module C2 Refinement) */}
+      {/* Quick Customer Contact Actions — Strictly Assigned Deliveries Only, Zero Dummy Fallback */}
       {isMyDelivery && (
-        <div className="flex items-center gap-2 mb-3">
-          <a
-            href={`tel:${customerPhone || "9876543210"}`}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 transition-all"
-          >
-            <Phone className="w-3.5 h-3.5" /> Call Customer
-          </a>
-          <a
-            href={`sms:${customerPhone || "9876543210"}`}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold text-sky-400 bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500/20 transition-all"
-          >
-            <MessageSquare className="w-3.5 h-3.5" /> SMS Customer
-          </a>
+        <div className="mb-3">
+          {customerPhone ? (
+            <div className="flex items-center gap-2">
+              <a
+                href={`tel:${customerPhone}`}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 transition-all"
+              >
+                <Phone className="w-3.5 h-3.5" /> Call Customer
+              </a>
+              <a
+                href={`sms:${customerPhone}`}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold text-sky-400 bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500/20 transition-all"
+              >
+                <MessageSquare className="w-3.5 h-3.5" /> SMS Customer
+              </a>
+            </div>
+          ) : contactLoaded ? (
+            <div
+              className="px-3 py-2 rounded-lg text-xs font-medium text-center border"
+              style={{
+                background: "var(--bg)",
+                borderColor: "var(--border)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              Customer phone unavailable
+            </div>
+          ) : onLoadCustomerContact ? (
+            <button
+              type="button"
+              onClick={onLoadCustomerContact}
+              disabled={isContactLoading}
+              className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold border transition-all disabled:opacity-60"
+              style={{
+                background: "var(--bg)",
+                borderColor: "var(--border)",
+                color: "var(--text)",
+              }}
+            >
+              {isContactLoading ? (
+                <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading customer contact...</>
+              ) : (
+                <><Phone className="w-3.5 h-3.5" /> Contact Customer</>
+              )}
+            </button>
+          ) : null}
         </div>
       )}
 

@@ -1,24 +1,35 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
+    function hasValidMerchantScope(targetMerchantId) {
+      return request.auth != null
+        && request.auth.token.merchantId is string
+        && request.auth.token.merchantId.trim().size() > 0
+        && request.auth.token.merchantId == request.auth.token.merchantId.trim()
+        && targetMerchantId is string
+        && targetMerchantId.trim().size() > 0
+        && targetMerchantId == targetMerchantId.trim()
+        && request.auth.token.merchantId == targetMerchantId;
+    }
+
     match /storefronts/{storefrontId} {
       allow read: if resource.data.onboardingStatus == "LIVE" || (request.auth != null && resource.data.ownerUid == request.auth.uid);
       allow write: if request.auth.token.super_admin == true;
     }
 
     match /merchants/{merchantId} {
-      allow read: if request.auth.token.super_admin == true
-                  || (request.auth.token.merchant_staff == true && request.auth.token.merchantId == merchantId)
+      allow read: if (request.auth != null && request.auth.token.super_admin == true)
+                  || ((request.auth != null && (request.auth.token.merchant_staff == true || request.auth.token.hotel_admin == true)) && hasValidMerchantScope(merchantId))
                   || (request.auth != null && resource.data.ownerUid == request.auth.uid);
-      allow write: if request.auth.token.super_admin == true;
+      allow write: if request.auth != null && request.auth.token.super_admin == true;
     }
 
     match /merchants/{merchantId}/menus/{menuItemId} {
       allow read: if get(/databases/$(database)/documents/storefronts/$(merchantId)).data.onboardingStatus == "LIVE";
       allow update: if request.auth != null
                     && (request.auth.token.merchant_staff == true || request.auth.token.hotel_admin == true)
-                    && request.auth.token.merchantId == merchantId
+                    && hasValidMerchantScope(merchantId)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isAvailable'])
                     && request.resource.data.isAvailable is bool;
       allow write: if request.auth != null && request.auth.token.super_admin == true;
@@ -42,22 +53,22 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow create: if false; // Module 9: Creation strictly locked to server APIs
       allow read: if (request.auth != null && request.auth.uid == resource.data.userId)
-                  || (request.auth != null && (request.auth.token.merchant_staff == true || request.auth.token.hotel_admin == true) && request.auth.token.merchantId == resource.data.merchantId)
+                  || (request.auth != null && (request.auth.token.merchant_staff == true || request.auth.token.hotel_admin == true) && hasValidMerchantScope(resource.data.merchantId))
                   || (request.auth != null && request.auth.token.rider == true && resource.data.riderId == request.auth.uid)
                   || (request.auth != null && request.auth.token.rider == true && resource.data.status == 'out_for_delivery' && resource.data.handoff != null && resource.data.handoff.status == 'PENDING' && resource.data.handoff.toRiderId == request.auth.uid)
-                  || (request.auth != null && request.auth.token.rider == true && resource.data.status == 'ready' && resource.data.riderId == null && request.auth.token.merchantId is string && resource.data.merchantId == request.auth.token.merchantId)
+                  || (request.auth != null && request.auth.token.rider == true && resource.data.status == 'ready' && resource.data.riderId == null && hasValidMerchantScope(resource.data.merchantId))
                   || (request.auth != null && request.auth.token.super_admin == true);
-      allow update: if request.auth != null
-                    && request.auth.token.merchant_staff == true
-                    && request.auth.token.merchantId == resource.data.merchantId
-                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'updatedBy', 'acceptedAt', 'readyAt'])
-                    && (request.resource.data.status == 'preparing' || request.resource.data.status == 'ready');
+      allow update: if false; // Kitchen Phase 1 Batch 3: All order status, chef, dispatch & custody writes strictly server-side
       allow delete: if false;
     }
 
     match /orders/{orderId}/private/secrets {
       allow read: if request.auth != null && request.auth.uid == get(/databases/$(database)/documents/orders/$(orderId)).data.userId;
       allow write: if false;
+    }
+
+    match /orders/{orderId}/private/customerContact {
+      allow read, write: if false; // Strictly projected via GET /api/v1/orders/[id]/customer-contact
     }
 
 
@@ -120,8 +131,7 @@ service cloud.firestore {
       allow read: if request.auth != null
                   && (request.auth.token.super_admin == true
                       || ((request.auth.token.hotel_admin == true || request.auth.token.merchant_staff == true)
-                          && request.auth.token.merchantId is string
-                          && resource.data.merchantId == request.auth.token.merchantId));
+                          && hasValidMerchantScope(resource.data.merchantId)));
       allow write: if false;
     }
 

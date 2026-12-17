@@ -7,27 +7,24 @@ import {
   query,
   where,
   onSnapshot,
-  doc,
-  updateDoc,
   Timestamp,
   orderBy,
-  type DocumentData,
 } from "firebase/firestore";
-import { useAuth } from "@/lib/contexts";
+import { useMerchant } from "@/lib/contexts/MerchantContext";
 import { showToast } from "@/lib/components/common/Toast";
 import {
   Bell,
   IndianRupee,
-  Clock,
   MapPin,
   CheckCheck,
   Volume2,
   VolumeX,
-  X,
-  Loader2,
 } from "lucide-react";
 
-import { chimeManager } from "@/lib/audio/chimeManager";
+import {
+  chimeManager,
+  createIncomingOrderAlertTracker,
+} from "@/lib/audio/chimeManager";
 
 interface OrderDoc {
   id: string;
@@ -41,16 +38,20 @@ interface OrderDoc {
   userId: string;
 }
 
+/**
+ * Optional incoming-order alert modal (KIT-014 / KIT-015 fix).
+ * Eliminates the previously broken Client SDK `acknowledgedAt` write (denied by firestore.rules),
+ * uses order-ID deduplication so unrelated snapshots never re-trigger chimes, and respects autoplay.
+ */
 export function IncomingOrderAlert() {
-  const { user, claims } = useAuth();
-  const merchantId = (claims as any)?.merchantId;
+  const { merchantId } = useMerchant();
   const [paidOrders, setPaidOrders] = useState<OrderDoc[]>([]);
-  const [acknowledging, setAcknowledging] = useState<string | null>(null);
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const alertIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const trackerRef = useRef(createIncomingOrderAlertTracker());
 
-  // Listen for new paid orders for this merchant
   useEffect(() => {
+    trackerRef.current.reset();
     if (!merchantId) return;
 
     const db = getFirebaseFirestore();
@@ -62,62 +63,60 @@ export function IncomingOrderAlert() {
       orderBy("createdAt", "desc")
     );
 
-    const unsub = onSnapshot(q, (snap) => {
-      const orders = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<OrderDoc, "id">),
-      })) as OrderDoc[];
-      setPaidOrders(orders);
-    });
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const orders = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<OrderDoc, "id">),
+        })) as OrderDoc[];
+        setPaidOrders(orders);
+
+        const newlyArrived = trackerRef.current.collectNewPaidOrderIds(orders);
+        if (newlyArrived.length > 0 && soundEnabled && !chimeManager.getIsMuted()) {
+          chimeManager.playIncomingOrderChime(3);
+        }
+      },
+      (err) => {
+        console.error("IncomingOrderAlert subscription error:", err);
+      }
+    );
 
     return unsub;
-  }, [merchantId]);
+  }, [merchantId, soundEnabled]);
 
-  // Looping alert sound
-  useEffect(() => {
-    if (paidOrders.length > 0 && soundEnabled) {
-      chimeManager.unlockAudio();
-      chimeManager.playIncomingOrderChime(3);
+  const visibleOrders = paidOrders.filter((order) => !dismissedIds.has(order.id));
 
-      alertIntervalRef.current = setInterval(() => {
-        chimeManager.playIncomingOrderChime(3);
-      }, 4000);
+  const toggleSound = useCallback(async () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    chimeManager.setMuted(!next);
+    if (next) {
+      await chimeManager.unlockAudioAsync();
     }
+  }, [soundEnabled]);
 
-    return () => {
-      if (alertIntervalRef.current) {
-        clearInterval(alertIntervalRef.current);
-        alertIntervalRef.current = null;
+  const acknowledgeOrder = useCallback((orderId: string) => {
+    setDismissedIds((prev) => {
+      const next = new Set(prev);
+      next.add(orderId);
+      return next;
+    });
+    showToast("Order alert dismissed", "success");
+  }, []);
+
+  const acknowledgeAll = useCallback(() => {
+    setDismissedIds((prev) => {
+      const next = new Set(prev);
+      for (const order of visibleOrders) {
+        next.add(order.id);
       }
-    };
-  }, [paidOrders.length, soundEnabled]);
+      return next;
+    });
+    showToast("All order alerts dismissed", "success");
+  }, [visibleOrders]);
 
-  const acknowledgeOrder = useCallback(
-    async (orderId: string) => {
-      setAcknowledging(orderId);
-      try {
-        const db = getFirebaseFirestore();
-        await updateDoc(doc(db, "orders", orderId), {
-          acknowledgedAt: Timestamp.now(),
-        });
-        setPaidOrders((prev) => prev.filter((o) => o.id !== orderId));
-        showToast("Order acknowledged", "success");
-      } catch (err: any) {
-        showToast("Failed to acknowledge", "error");
-      } finally {
-        setAcknowledging(null);
-      }
-    },
-    []
-  );
-
-  const acknowledgeAll = useCallback(async () => {
-    for (const order of paidOrders) {
-      await acknowledgeOrder(order.id);
-    }
-  }, [paidOrders, acknowledgeOrder]);
-
-  if (paidOrders.length === 0) return null;
+  if (visibleOrders.length === 0) return null;
 
   return (
     <div
@@ -139,10 +138,10 @@ export function IncomingOrderAlert() {
             </div>
             <div>
               <h2 className="text-xl font-bold" style={{ color: "var(--primary)" }}>
-                New Order{paidOrders.length > 1 ? "s" : ""}!
+                New Order{visibleOrders.length > 1 ? "s" : ""}!
               </h2>
               <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-                {paidOrders.length} order{paidOrders.length > 1 ? "s" : ""} waiting
+                {visibleOrders.length} order{visibleOrders.length > 1 ? "s" : ""} waiting
               </p>
             </div>
           </div>
@@ -150,7 +149,8 @@ export function IncomingOrderAlert() {
           <div className="flex items-center gap-2">
             {/* Sound toggle */}
             <button
-              onClick={() => setSoundEnabled((p) => !p)}
+              type="button"
+              onClick={() => void toggleSound()}
               className="p-2.5 rounded-xl transition-all hover:scale-105"
               style={{ background: "var(--bg)", color: "var(--text-secondary)" }}
               aria-label={soundEnabled ? "Mute sound" : "Enable sound"}
@@ -161,15 +161,16 @@ export function IncomingOrderAlert() {
                 <VolumeX className="w-5 h-5" />
               )}
             </button>
-            {/* Acknowledge all */}
-            {paidOrders.length > 1 && (
+            {/* Dismiss all */}
+            {visibleOrders.length > 1 && (
               <button
+                type="button"
                 onClick={acknowledgeAll}
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-white font-semibold text-sm transition-all hover:scale-105"
                 style={{ background: "var(--primary)" }}
               >
                 <CheckCheck className="w-4 h-4" />
-                Accept All ({paidOrders.length})
+                Dismiss All ({visibleOrders.length})
               </button>
             )}
           </div>
@@ -177,7 +178,7 @@ export function IncomingOrderAlert() {
 
         {/* Order Cards */}
         <div className="space-y-4">
-          {paidOrders.map((order) => (
+          {visibleOrders.map((order) => (
             <div
               key={order.id}
               className="rounded-xl p-4"
@@ -234,22 +235,14 @@ export function IncomingOrderAlert() {
                 </div>
               )}
 
-              {/* Acknowledge button */}
+              {/* Dismiss button */}
               <button
+                type="button"
                 onClick={() => acknowledgeOrder(order.id)}
-                disabled={acknowledging === order.id}
-                className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-white font-bold text-base transition-all hover:scale-[1.02] active:scale-95 disabled:opacity-60"
+                className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-white font-bold text-base transition-all hover:scale-[1.02] active:scale-95"
                 style={{ background: "var(--primary)" }}
               >
-                {acknowledging === order.id ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" /> Acknowledging...
-                  </>
-                ) : (
-                  <>
-                    <CheckCheck className="w-5 h-5" /> Acknowledge &amp; Start
-                  </>
-                )}
+                <CheckCheck className="w-5 h-5" /> Acknowledge Alert
               </button>
             </div>
           ))}

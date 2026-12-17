@@ -14,6 +14,10 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 import { PaymentSummary } from "@/lib/components/order/PaymentSummary";
 import Link from "next/link";
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
+import {
+  MAX_ITEM_COOKING_NOTES_LENGTH,
+  MAX_ORDER_NOTES_LENGTH,
+} from "@/lib/kitchen/chefOwnership";
 
 interface AddressFields {
   flat: string;
@@ -87,6 +91,8 @@ export default function CheckoutPage() {
   const [discountPercent, setDiscountPercent] = useState(0);
   const [couponError, setCouponError] = useState("");
   const [validatingCoupon, setValidatingCoupon] = useState(false);
+  const [orderNotes, setOrderNotes] = useState("");
+  const [itemNotes, setItemNotes] = useState<Record<string, string>>({});
 
 
 
@@ -150,9 +156,20 @@ export default function CheckoutPage() {
 
     setLoading(true);
     try {
+      const normalizedOrderNotes = orderNotes.trim() || null;
       const payload = {
-        items: items.map(item => ({ itemId: item.itemId, qty: item.qty })),
-        merchantId, deliveryAddress: address, couponCode: discountPercent > 0 ? couponCode.trim().toUpperCase() : null,
+        items: items.map(item => {
+          const note = (itemNotes[item.itemId] ?? "").trim();
+          return {
+            itemId: item.itemId,
+            qty: item.qty,
+            ...(note ? { cookingNotes: note } : {}),
+          };
+        }),
+        merchantId,
+        deliveryAddress: address,
+        couponCode: discountPercent > 0 ? couponCode.trim().toUpperCase() : null,
+        orderNotes: normalizedOrderNotes,
       };
       const fingerprint = JSON.stringify(payload);
       if (!orderAttempt.current || orderAttempt.current.fingerprint !== fingerprint) {
@@ -177,6 +194,7 @@ export default function CheckoutPage() {
           merchantId,
           deliveryAddress: address,
           couponCode: payload.couponCode ?? undefined,
+          orderNotes: payload.orderNotes ?? undefined,
         }),
       });
       clearTimeout(timeoutId);
@@ -264,13 +282,43 @@ export default function CheckoutPage() {
         <div className="rounded-xl p-5 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
           <h2 className="font-bold mb-3">Order Summary</h2>
           {items.map((item) => (
-            <div key={item.itemId} className="flex justify-between text-sm py-1">
-              <span style={{ color: "var(--text-secondary)" }}>{item.name} x{item.qty}</span>
-              <span className="font-medium tabular-nums">
-                <IndianRupee className="w-3 h-3 inline" />{item.ourPrice * item.qty}
-              </span>
+            <div key={item.itemId} className="py-1.5 border-b last:border-b-0" style={{ borderColor: "var(--border)" }}>
+              <div className="flex justify-between text-sm">
+                <span style={{ color: "var(--text-secondary)" }}>{item.name} x{item.qty}</span>
+                <span className="font-medium tabular-nums">
+                  <IndianRupee className="w-3 h-3 inline" />{item.ourPrice * item.qty}
+                </span>
+              </div>
+              <input
+                type="text"
+                maxLength={MAX_ITEM_COOKING_NOTES_LENGTH}
+                value={itemNotes[item.itemId] ?? ""}
+                onChange={(e) =>
+                  setItemNotes((prev) => ({ ...prev, [item.itemId]: e.target.value }))
+                }
+                placeholder={`Cooking note for ${item.name} (optional, max ${MAX_ITEM_COOKING_NOTES_LENGTH} chars)`}
+                className="mt-1.5 w-full px-3 py-1.5 rounded-lg border text-xs outline-none focus:border-[var(--primary)]"
+                style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+              />
             </div>
           ))}
+
+          {/* Overall Cooking Instructions */}
+          <div className="mt-3 pt-3 border-t" style={{ borderColor: "var(--border)" }}>
+            <label htmlFor="order-cooking-notes" className="block text-xs font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>
+              Kitchen Cooking Notes (Optional)
+            </label>
+            <textarea
+              id="order-cooking-notes"
+              rows={2}
+              maxLength={MAX_ORDER_NOTES_LENGTH}
+              value={orderNotes}
+              onChange={(e) => setOrderNotes(e.target.value)}
+              placeholder="e.g., Less spicy, no onion/garlic, pack chutney separately"
+              className="w-full px-3 py-2 rounded-lg border text-xs outline-none focus:border-[var(--primary)] resize-none"
+              style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+            />
+          </div>
         </div>
 
         {/* Payment Summary */}

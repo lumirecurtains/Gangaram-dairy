@@ -71,6 +71,12 @@ export async function GET(request: NextRequest) {
         discountPercent: data.discountPercent || 0,
         couponCode: data.couponCode || null,
         items: data.items,
+        customerName: typeof data.customerName === "string" ? data.customerName : null,
+        hasCustomerPhone: Boolean(data.hasCustomerPhone),
+        orderNotes: typeof data.orderNotes === "string" ? data.orderNotes : null,
+        assignedChefId: typeof data.assignedChefId === "string" ? data.assignedChefId : null,
+        assignedChefName: typeof data.assignedChefName === "string" ? data.assignedChefName : null,
+        assignedChefAt: data.assignedChefAt || null,
         deliveryAddress: {
           flat: data.deliveryAddress?.flat || "",
           street: data.deliveryAddress?.street || "",

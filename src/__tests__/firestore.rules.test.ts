@@ -251,7 +251,7 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
     );
   });
 
-  it("8. preserves existing merchant_staff order status transitions and cross-merchant denial", async () => {
+  it("8. denies direct client merchant_staff order status updates after Kitchen Batch 3 server cutover (own and cross-merchant)", async () => {
     await seedOrder("order-paid-m1", {
       userId: "customer-1",
       merchantId: "demo-merchant-1",
@@ -269,7 +269,12 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
       .firestore();
 
-    await assertSucceeds(
+    // Positive read still works for own merchant, cross-merchant read denied
+    await assertSucceeds(getDoc(doc(staffDb, "orders", "order-paid-m1")));
+    await assertFails(getDoc(doc(staffDb, "orders", "order-paid-m2")));
+
+    // Direct client order updates denied for both own-merchant and cross-merchant (must use POST /api/v1/orders/[id]/status)
+    await assertFails(
       updateDoc(doc(staffDb, "orders", "order-paid-m1"), {
         status: "preparing",
         updatedAt: new Date().toISOString(),
@@ -278,7 +283,7 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       })
     );
 
-    await assertSucceeds(
+    await assertFails(
       updateDoc(doc(staffDb, "orders", "order-paid-m1"), {
         status: "ready",
         updatedAt: new Date().toISOString(),
@@ -724,6 +729,252 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
         await assertFails(updateDoc(doc(db, "activeAlertLocks", lockId), { status: "resolved" }));
         await assertFails(deleteDoc(doc(db, "activeAlertLocks", lockId)));
       }
+    });
+  });
+
+  describe("Kitchen Phase 1 Batch 3 — Final Firestore Security Lockdown", () => {
+    beforeEach(async () => {
+      await seedOrder("order-m1-active", {
+        userId: "customer-1",
+        merchantId: "demo-merchant-1",
+        status: "preparing",
+        riderId: null,
+        assignedChefId: "staff-1",
+        assignedChefName: "Chef Ravi",
+      });
+      await seedOrder("order-m1-pickup", {
+        userId: "customer-1",
+        merchantId: "demo-merchant-1",
+        status: "out_for_delivery",
+        riderId: "rider-1",
+        custodyState: "ASSIGNED_AT_SHOP",
+      });
+      await seedOrder("order-m2-active", {
+        userId: "customer-2",
+        merchantId: "other-merchant-2",
+        status: "paid",
+        riderId: null,
+      });
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "orders", "order-m1-active", "private", "secrets"), {
+          deliveryPin: "4821",
+        });
+        await setDoc(
+          doc(ctx.firestore(), "orders", "order-m1-active", "private", "customerContact"),
+          {
+            customerName: "Rohan",
+            customerPhone: "+919800112233",
+          }
+        );
+        await setDoc(doc(ctx.firestore(), "riderStates", "rider-1"), {
+          riderUid: "rider-1",
+          primaryMerchantId: "demo-merchant-1",
+          availabilityStatus: "ONLINE",
+          activeOrderIds: ["order-m1-pickup"],
+          activeOrderCount: 1,
+          maxActiveOrders: 3,
+        });
+        await setDoc(doc(ctx.firestore(), "roleAssignments", "staff-1"), {
+          merchant_staff: true,
+          merchantId: "demo-merchant-1",
+        });
+      });
+    });
+
+    it("1. denies unauthenticated access to orders, private contact, secrets, and riderStates", async () => {
+      const anonDb = testEnv.unauthenticatedContext().firestore();
+      await assertFails(getDoc(doc(anonDb, "orders", "order-m1-active")));
+      await assertFails(
+        updateDoc(doc(anonDb, "orders", "order-m1-active"), { status: "ready" })
+      );
+      await assertFails(
+        getDoc(doc(anonDb, "orders", "order-m1-active", "private", "customerContact"))
+      );
+      await assertFails(getDoc(doc(anonDb, "orders", "order-m1-active", "private", "secrets")));
+      await assertFails(getDoc(doc(anonDb, "riderStates", "rider-1")));
+    });
+
+    it("2. allows authorized same-merchant Kitchen/Hotel Admin/Super Admin reads while denying cross-merchant & whitespace-padded reads", async () => {
+      const staffM1 = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelM1 = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superAdmin = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+      const staffM2 = testEnv
+        .authenticatedContext("staff-2", { merchant_staff: true, merchantId: "other-merchant-2" })
+        .firestore();
+      const hotelM2 = testEnv
+        .authenticatedContext("hotel-2", { hotel_admin: true, merchantId: "other-merchant-2" })
+        .firestore();
+      const paddedStaff = testEnv
+        .authenticatedContext("staff-pad", { merchant_staff: true, merchantId: " demo-merchant-1 " })
+        .firestore();
+
+      // Positive reads: own merchant paid/preparing + out_for_delivery (Awaiting Pickup)
+      await assertSucceeds(getDoc(doc(staffM1, "orders", "order-m1-active")));
+      await assertSucceeds(getDoc(doc(staffM1, "orders", "order-m1-pickup")));
+      await assertSucceeds(getDoc(doc(hotelM1, "orders", "order-m1-active")));
+      await assertSucceeds(getDoc(doc(hotelM1, "orders", "order-m1-pickup")));
+      await assertSucceeds(getDoc(doc(superAdmin, "orders", "order-m1-active")));
+      await assertSucceeds(getDoc(doc(superAdmin, "orders", "order-m2-active")));
+
+      // Negative reads: cross-merchant and whitespace-padded merchantId denied
+      await assertFails(getDoc(doc(staffM1, "orders", "order-m2-active")));
+      await assertFails(getDoc(doc(hotelM1, "orders", "order-m2-active")));
+      await assertFails(getDoc(doc(staffM2, "orders", "order-m1-active")));
+      await assertFails(getDoc(doc(hotelM2, "orders", "order-m1-active")));
+      await assertFails(getDoc(doc(paddedStaff, "orders", "order-m1-active")));
+    });
+
+    it("3. denies direct client mutations to order status, chef ownership, and custodyState across all roles", async () => {
+      const staffM1 = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelM1 = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const rider1 = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superAdmin = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+      const customer1 = testEnv.authenticatedContext("customer-1", {}).firestore();
+
+      for (const db of [staffM1, hotelM1, rider1, superAdmin, customer1]) {
+        // Direct status mutation denied
+        await assertFails(
+          updateDoc(doc(db, "orders", "order-m1-active"), { status: "ready" })
+        );
+        // Direct chef ownership mutation denied
+        await assertFails(
+          updateDoc(doc(db, "orders", "order-m1-active"), {
+            assignedChefId: "hijacker",
+            assignedChefName: "Hijacker",
+          })
+        );
+        // Direct custodyState mutation denied
+        await assertFails(
+          updateDoc(doc(db, "orders", "order-m1-pickup"), {
+            custodyState: "PICKED_UP_IN_TRANSIT",
+          })
+        );
+        // Direct order delete denied
+        await assertFails(deleteDoc(doc(db, "orders", "order-m1-active")));
+      }
+    });
+
+    it("4. denies all direct client reads and writes on orders/{id}/private/customerContact while preserving customer own secrets read", async () => {
+      const customer1 = testEnv.authenticatedContext("customer-1", {}).firestore();
+      const staffM1 = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelM1 = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const assignedRider = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const otherRider = testEnv
+        .authenticatedContext("rider-2", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superAdmin = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+
+      // Legitimate customer read of own order & own PIN secrets remains intact
+      await assertSucceeds(getDoc(doc(customer1, "orders", "order-m1-active")));
+      await assertSucceeds(
+        getDoc(doc(customer1, "orders", "order-m1-active", "private", "secrets"))
+      );
+
+      // Rider cannot read customer's private/secrets or another rider's order
+      await assertFails(
+        getDoc(doc(assignedRider, "orders", "order-m1-active", "private", "secrets"))
+      );
+      await assertFails(getDoc(doc(otherRider, "orders", "order-m1-pickup")));
+
+      // Private customerContact doc is strictly Admin-SDK projected via GET /api/v1/orders/[id]/customer-contact
+      for (const db of [customer1, staffM1, hotelM1, assignedRider, otherRider, superAdmin]) {
+        await assertFails(
+          getDoc(doc(db, "orders", "order-m1-active", "private", "customerContact"))
+        );
+        await assertFails(
+          setDoc(doc(db, "orders", "order-m1-active", "private", "customerContact"), {
+            customerPhone: "+911111111111",
+          })
+        );
+      }
+    });
+
+    it("5. protects riderStates activeOrderIds[] & maxActiveOrders and roleAssignments against client tampering", async () => {
+      const rider1 = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelM1 = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const staffM1 = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superAdmin = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+
+      // Positive read: assigned rider reads own riderStates & assigned order
+      await assertSucceeds(getDoc(doc(rider1, "riderStates", "rider-1")));
+      await assertSucceeds(getDoc(doc(rider1, "orders", "order-m1-pickup")));
+
+      // Negative writes: activeOrderIds[] and maxActiveOrders cannot be manipulated via client writes
+      for (const db of [rider1, hotelM1, staffM1, superAdmin]) {
+        await assertFails(
+          updateDoc(doc(db, "riderStates", "rider-1"), {
+            activeOrderIds: [],
+            activeOrderCount: 0,
+          })
+        );
+        await assertFails(
+          updateDoc(doc(db, "riderStates", "rider-1"), {
+            maxActiveOrders: 99,
+          })
+        );
+        await assertFails(
+          updateDoc(doc(db, "roleAssignments", "staff-1"), {
+            merchantId: "other-merchant-2",
+          })
+        );
+      }
+    });
+
+    it("6. preserves hotel_admin & merchant_staff menus.isAvailable boolean-only toggle while rejecting whitespace-padded merchantId", async () => {
+      await seedMenuItem("demo-merchant-1", "paneer-1", {
+        name: "Paneer Tikka",
+        ourPrice: 220,
+        isAvailable: true,
+        category: "Starters",
+      });
+
+      const hotelM1 = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const paddedHotel = testEnv
+        .authenticatedContext("hotel-pad", { hotel_admin: true, merchantId: " demo-merchant-1 " })
+        .firestore();
+
+      await assertSucceeds(
+        updateDoc(doc(hotelM1, "merchants", "demo-merchant-1", "menus", "paneer-1"), {
+          isAvailable: false,
+        })
+      );
+      await assertFails(
+        updateDoc(doc(paddedHotel, "merchants", "demo-merchant-1", "menus", "paneer-1"), {
+          isAvailable: true,
+        })
+      );
     });
   });
 });

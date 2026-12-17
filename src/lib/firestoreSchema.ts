@@ -218,6 +218,7 @@ export interface OrderItem {
   aggregatorPrice: number | null;
   baseCost: number;
   hotelProfit: number;
+  cookingNotes?: string | null;
 }
 
 // --- Delivery Address (embedded in Order) ---
@@ -269,6 +270,12 @@ export interface Order {
   assignmentVersion?: number;
   deliveredAt?: FirebaseTimestamp;
   updatedBy?: string;
+  customerName?: string | null;
+  hasCustomerPhone?: boolean;
+  orderNotes?: string | null;
+  assignedChefId?: string | null;
+  assignedChefName?: string | null;
+  assignedChefAt?: FirebaseTimestamp | null;
   hasBeenReviewed?: boolean;
   // FIX-002: Delivery proof persistence
   deliveryProofUrl?: string | null;
