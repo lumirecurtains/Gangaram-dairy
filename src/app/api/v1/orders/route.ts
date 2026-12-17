@@ -13,6 +13,13 @@ import * as crypto from "crypto";
 import { checkMargin } from "@/lib/promotions/MarginGuard";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { createNotification } from "@/lib/notify/createNotification";
+import {
+  MAX_ITEM_COOKING_NOTES_LENGTH,
+  MAX_ORDER_NOTES_LENGTH,
+  sanitizeCookingNote,
+  sanitizeCustomerName,
+  sanitizeCustomerPhone,
+} from "@/lib/kitchen/chefOwnership";
 
 export async function POST(request: NextRequest) {
   try {
@@ -28,7 +35,7 @@ export async function POST(request: NextRequest) {
     try { body = await request.json(); } catch {
       return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
     }
-    const { items, merchantId, deliveryAddress, couponCode } = body ?? {};
+    const { items, merchantId, deliveryAddress, couponCode, orderNotes } = body ?? {};
     if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
       return NextResponse.json({ error: "Cart is empty or invalid" }, { status: 400 });
     }
@@ -41,14 +48,36 @@ export async function POST(request: NextRequest) {
     if (couponCode !== undefined && (typeof couponCode !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(couponCode))) {
       return NextResponse.json({ error: "Invalid coupon code" }, { status: 400 });
     }
+    const orderNotesCheck = sanitizeCookingNote(orderNotes, MAX_ORDER_NOTES_LENGTH, "orderNotes");
+    if (!orderNotesCheck.ok) {
+      return NextResponse.json({ error: orderNotesCheck.error }, { status: 400 });
+    }
+    const sanitizedOrderNotes = orderNotesCheck.value;
+
     const seen = new Set<string>();
+    const validatedItemNotes: Array<string | null> = [];
     for (const item of items) {
       if (!item || typeof item.itemId !== "string" || !/^[^/]{1,150}$/.test(item.itemId) || seen.has(item.itemId) || !Number.isInteger(item.qty) || item.qty < 1 || item.qty > 99) {
         return NextResponse.json({ error: "Invalid or duplicate item or quantity" }, { status: 400 });
       }
+      const itemNoteCheck = sanitizeCookingNote(
+        item.cookingNotes,
+        MAX_ITEM_COOKING_NOTES_LENGTH,
+        "items[].cookingNotes"
+      );
+      if (!itemNoteCheck.ok) {
+        return NextResponse.json({ error: itemNoteCheck.error }, { status: 400 });
+      }
       seen.add(item.itemId);
+      validatedItemNotes.push(itemNoteCheck.value);
     }
-    const canonical = JSON.stringify({ merchantId, items: items.map(i => ({ itemId: i.itemId, qty: i.qty })), deliveryAddress: Object.fromEntries(Object.entries(deliveryAddress).sort(([a], [b]) => a.localeCompare(b))), couponCode: couponCode?.trim().toUpperCase() ?? null });
+    const canonical = JSON.stringify({
+      merchantId,
+      items: items.map((i, idx) => ({ itemId: i.itemId, qty: i.qty, cookingNotes: validatedItemNotes[idx] })),
+      deliveryAddress: Object.fromEntries(Object.entries(deliveryAddress).sort(([a], [b]) => a.localeCompare(b))),
+      couponCode: couponCode?.trim().toUpperCase() ?? null,
+      orderNotes: sanitizedOrderNotes,
+    });
     const fingerprint = crypto.createHash("sha256").update(canonical).digest("hex");
     const idemRef = db.collection("idempotencyKeys").doc(`${user.uid}_${idempotencyKey}`);
     const existingKey = await idemRef.get();
@@ -69,6 +98,8 @@ export async function POST(request: NextRequest) {
     const now = Timestamp.now();
     const orderRef = db.collection("orders").doc();
     const privateRef = orderRef.collection("private").doc("secrets");
+    const contactRef = orderRef.collection("private").doc("customerContact");
+    const userRef = db.collection("users").doc(user.uid);
     const merchantRef = db.collection("merchants").doc(merchantId);
     const storefrontRef = db.collection("storefronts").doc(merchantId);
     const menuRefs = items.map((i: { itemId: string }) => db.doc(`merchants/${merchantId}/menus/${i.itemId}`));
@@ -77,6 +108,7 @@ export async function POST(request: NextRequest) {
     let committed: any;
     await db.runTransaction(async tx => {
       const keySnap = await tx.get(idemRef);
+      const userDoc = await tx.get(userRef);
       const merchantDoc = await tx.get(merchantRef);
       const storefrontDoc = await tx.get(storefrontRef);
       const menuDocs = await Promise.all(menuRefs.map(ref => tx.get(ref)));
@@ -95,7 +127,18 @@ export async function POST(request: NextRequest) {
         if (!d.exists || d.data()?.isAvailable !== true) throw new Error(`Item ${items[idx].itemId} is currently unavailable`);
         const m = d.data()!;
         if (typeof m.ourPrice !== "number" || !Number.isFinite(m.ourPrice) || m.ourPrice < 0) throw new Error("Invalid menu price");
-        return { itemId: items[idx].itemId, name: String(m.name), qty: items[idx].qty, ourPrice: m.ourPrice, aggregatorPrice: m.aggregatorPrice ?? null, baseCost: Number(m.baseCost ?? 0), hotelProfit: Number(m.hotelProfit ?? (m.ourPrice - Number(m.baseCost ?? 0))), category: m.category };
+        const cookingNotes = validatedItemNotes[idx];
+        return {
+          itemId: items[idx].itemId,
+          name: String(m.name),
+          qty: items[idx].qty,
+          ourPrice: m.ourPrice,
+          aggregatorPrice: m.aggregatorPrice ?? null,
+          baseCost: Number(m.baseCost ?? 0),
+          hotelProfit: Number(m.hotelProfit ?? (m.ourPrice - Number(m.baseCost ?? 0))),
+          ...(cookingNotes ? { cookingNotes } : {}),
+          category: m.category,
+        };
       });
       const subTotal = freshItems.reduce((sum, i) => sum + i.ourPrice * i.qty, 0);
       let discount = 0;
@@ -115,10 +158,44 @@ export async function POST(request: NextRequest) {
       const netSubTotal = subTotal - discountAmount;
       const deliveryFee = 30;
       const hotelShare = Math.round(netSubTotal * 0.7);
+      const verifiedUserData = userDoc.exists ? (userDoc.data() as Record<string, unknown>) : null;
+      const customerName = sanitizeCustomerName(verifiedUserData?.name);
+      const customerPhone =
+        sanitizeCustomerPhone(user.phoneNumber) ??
+        sanitizeCustomerPhone(verifiedUserData?.phone);
+
       const result = { orderId: orderRef.id, subTotal, deliveryFee, hotelShare, riderShare: deliveryFee, grandTotal: netSubTotal + deliveryFee, razorpayOrderId: null, deliveryPin };
-      const order = { userId: user.uid, merchantId, riderId: null, items: freshItems.map(({ category: _c, ...item }) => item), status: "pending_payment", deliveryAddress, subTotal, deliveryFee, hotelShare, riderShare: deliveryFee, grandTotal: netSubTotal + deliveryFee, razorpayOrderId: null, paymentId: null, couponCode: couponCode?.trim().toUpperCase() || null, discountPercent: discount, deliveryPinHash, failedPinAttempts: 0, createdAt: now, updatedAt: now };
+      const order = {
+        userId: user.uid,
+        merchantId,
+        riderId: null,
+        items: freshItems.map(({ category: _c, ...item }) => item),
+        status: "pending_payment",
+        deliveryAddress,
+        customerName,
+        hasCustomerPhone: Boolean(customerPhone),
+        orderNotes: sanitizedOrderNotes,
+        subTotal,
+        deliveryFee,
+        hotelShare,
+        riderShare: deliveryFee,
+        grandTotal: netSubTotal + deliveryFee,
+        razorpayOrderId: null,
+        paymentId: null,
+        couponCode: couponCode?.trim().toUpperCase() || null,
+        discountPercent: discount,
+        deliveryPinHash,
+        failedPinAttempts: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
       tx.create(orderRef, order);
       tx.create(privateRef, { deliveryPin });
+      tx.create(contactRef, {
+        customerName,
+        customerPhone,
+        snapshotAt: now,
+      });
       tx.set(idemRef, { key: idempotencyKey, uid: user.uid, operation: "orders:create", fingerprint, status: "completed", result, createdAt: now, updatedAt: now, ttl: Timestamp.fromMillis(now.toMillis() + 86400000) });
       committed = result;
     });

@@ -15,7 +15,10 @@ interface JobCardProps {
   deliveryFee: number;
   createdAt: { toDate?: () => Date; toMillis?: () => number };
   updatedAt?: { toDate?: () => Date; toMillis?: () => number };
-  customerPhone?: string;
+  customerPhone?: string | null;
+  contactLoaded?: boolean;
+  isContactLoading?: boolean;
+  onLoadCustomerContact?: () => void;
   riderId: string | null;
   currentUserId: string;
   isMyJob: boolean;
@@ -43,6 +46,9 @@ export function JobCard({
   createdAt,
   updatedAt,
   customerPhone,
+  contactLoaded = false,
+  isContactLoading = false,
+  onLoadCustomerContact,
   riderId,
   currentUserId,
   isMyJob,
@@ -142,21 +148,54 @@ export function JobCard({
         </div>
       )}
 
-      {/* Quick Customer Contact Actions (Module C2 Refinement) */}
+      {/* Quick Customer Contact Actions — Strictly Assigned Deliveries Only, Zero Dummy Fallback */}
       {isMyDelivery && (
-        <div className="flex items-center gap-2 mb-3">
-          <a
-            href={`tel:${customerPhone || "9876543210"}`}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 transition-all"
-          >
-            <Phone className="w-3.5 h-3.5" /> Call Customer
-          </a>
-          <a
-            href={`sms:${customerPhone || "9876543210"}`}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold text-sky-400 bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500/20 transition-all"
-          >
-            <MessageSquare className="w-3.5 h-3.5" /> SMS Customer
-          </a>
+        <div className="mb-3">
+          {customerPhone ? (
+            <div className="flex items-center gap-2">
+              <a
+                href={`tel:${customerPhone}`}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 transition-all"
+              >
+                <Phone className="w-3.5 h-3.5" /> Call Customer
+              </a>
+              <a
+                href={`sms:${customerPhone}`}
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold text-sky-400 bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500/20 transition-all"
+              >
+                <MessageSquare className="w-3.5 h-3.5" /> SMS Customer
+              </a>
+            </div>
+          ) : contactLoaded ? (
+            <div
+              className="px-3 py-2 rounded-lg text-xs font-medium text-center border"
+              style={{
+                background: "var(--bg)",
+                borderColor: "var(--border)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              Customer phone unavailable
+            </div>
+          ) : onLoadCustomerContact ? (
+            <button
+              type="button"
+              onClick={onLoadCustomerContact}
+              disabled={isContactLoading}
+              className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold border transition-all disabled:opacity-60"
+              style={{
+                background: "var(--bg)",
+                borderColor: "var(--border)",
+                color: "var(--text)",
+              }}
+            >
+              {isContactLoading ? (
+                <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading customer contact...</>
+              ) : (
+                <><Phone className="w-3.5 h-3.5" /> Contact Customer</>
+              )}
+            </button>
+          ) : null}
         </div>
       )}
 

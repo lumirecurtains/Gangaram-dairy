@@ -21,6 +21,7 @@ import {
   DispatchApiError,
   type InboundHandoffOrder,
 } from "@/lib/api/driver";
+import { fetchOrderCustomerContact, type OrderCustomerContact } from "@/lib/api/kitchen";
 import type { DispatchPriorityWeights, Order } from "@/lib/firestoreSchema";
 import { resolveOrderCustodyState } from "@/lib/dispatch/handoff";
 import {
@@ -109,6 +110,22 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
   const completionKey = useRef<string | null>(null);
   const claimKeys = useRef<Record<string, string>>({});
   const [presenceRefreshTick, setPresenceRefreshTick] = useState(0);
+  const [contactMap, setContactMap] = useState<Record<string, OrderCustomerContact>>({});
+  const [contactLoadingId, setContactLoadingId] = useState<string | null>(null);
+
+  const handleLoadCustomerContact = async (orderId: string) => {
+    if (contactMap[orderId] || contactLoadingId === orderId) return;
+    setContactLoadingId(orderId);
+    try {
+      const token = await user.getIdToken();
+      const contact = await fetchOrderCustomerContact({ orderId, idToken: token });
+      setContactMap((prev) => ({ ...prev, [orderId]: contact }));
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Unable to load customer contact", "error");
+    } finally {
+      setContactLoadingId(null);
+    }
+  };
 
   useEffect(() => {
     setQueue(null);
@@ -459,7 +476,6 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                   deliveryFee={order.deliveryFee}
                   createdAt={order.createdAt as any}
                   updatedAt={(order as any).updatedAt}
-                  customerPhone={(order as any).userPhone || (order.deliveryAddress as any)?.phone}
                   riderId={order.riderId}
                   currentUserId={riderId}
                   isMyJob={false}
@@ -509,7 +525,10 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                   deliveryFee={order.deliveryFee}
                   createdAt={order.createdAt as any}
                   updatedAt={(order as any).updatedAt}
-                  customerPhone={(order as any).userPhone || (order.deliveryAddress as any)?.phone}
+                  customerPhone={contactMap[order.id]?.customerPhone ?? null}
+                  contactLoaded={Boolean(contactMap[order.id])}
+                  isContactLoading={contactLoadingId === order.id}
+                  onLoadCustomerContact={() => handleLoadCustomerContact(order.id)}
                   riderId={order.riderId}
                   currentUserId={riderId}
                   isMyJob={true}

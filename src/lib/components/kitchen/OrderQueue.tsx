@@ -1,12 +1,20 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { Order, OrderStatus } from "../../firestoreSchema";
-import { subscribeToActiveOrders, transitionOrderStatus } from "../../api/kitchen";
+import {
+  subscribeToActiveOrders,
+  transitionOrderStatus,
+  updateChefOwnership,
+  fetchOrderCustomerContact,
+  KitchenApiError,
+  type OrderCustomerContact,
+} from "../../api/kitchen";
 import { useMerchant } from "../../contexts/MerchantContext";
 import { useAuth } from "../../contexts/AuthContext";
 import { showToast } from "../common/Toast";
 import { Skeleton } from "../common/Skeleton";
 import { KitchenOrderCard } from "./KitchenOrderCard";
 import { chimeManager } from "@/lib/audio/chimeManager";
+import { computeChefWorkloads } from "@/lib/kitchen/chefOwnership";
 import {
   AlertCircle,
   CookingPot,
@@ -16,6 +24,7 @@ import {
   VolumeX,
   Filter,
   AlertTriangle,
+  ChefHat,
 } from "lucide-react";
 
 const COLUMNS: { key: OrderStatus; label: string; icon: React.ReactNode }[] = [
@@ -30,12 +39,22 @@ interface OrderQueueProps {
 
 export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
   const { merchantId } = useMerchant();
-  const { user } = useAuth();
+  const { user, claims } = useAuth();
+  const isManager = Boolean(claims?.hotel_admin || claims?.super_admin);
 
   const [orders, setOrders] = useState<(Order & { id: string })[]>([]);
   const [loading, setLoading] = useState(true);
+  const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
   const [transitioningId, setTransitioningId] = useState<string | null>(null);
+  const [chefBusyId, setChefBusyId] = useState<string | null>(null);
+  const [contactMap, setContactMap] = useState<Record<string, OrderCustomerContact>>({});
+  const [contactLoadingId, setContactLoadingId] = useState<string | null>(null);
+
+  // Guard against rapid duplicate clicks before state re-renders
+  const inFlightStatusRef = useRef<Set<string>>(new Set());
+  const inFlightChefRef = useRef<Set<string>>(new Set());
+  const statusIdemKeysRef = useRef<Record<string, string>>({});
 
   // Module C1 Refinements State
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -61,51 +80,156 @@ export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
       return;
     }
 
-    const unsub = subscribeToActiveOrders(merchantId, (fetchedOrders, offlineState) => {
-      setOrders(fetchedOrders);
-      setIsOffline(offlineState);
-      setLoading(false);
+    setSubscriptionError(null);
+    const unsub = subscribeToActiveOrders(
+      merchantId,
+      (fetchedOrders, offlineState) => {
+        setOrders(fetchedOrders);
+        setIsOffline(offlineState);
+        setSubscriptionError(null);
+        setLoading(false);
 
-      // Sound alert if new "paid" orders length increases
-      const newPaidCount = fetchedOrders.filter((o) => o.status === "paid").length;
-      if (newPaidCount > prevNewOrderCountRef.current) {
-        chimeManager.playIncomingOrderChime(3);
+        // Sound alert if new "paid" orders length increases
+        const newPaidCount = fetchedOrders.filter((o) => o.status === "paid").length;
+        if (newPaidCount > prevNewOrderCountRef.current) {
+          chimeManager.playIncomingOrderChime(3);
+        }
+        prevNewOrderCountRef.current = newPaidCount;
+      },
+      (err) => {
+        setSubscriptionError(err.message || "Unable to load kitchen orders.");
+        setLoading(false);
       }
-      prevNewOrderCountRef.current = newPaidCount;
-    });
+    );
 
     return () => unsub();
   }, [merchantId]);
 
   const handleTransition = useCallback(
     async (orderId: string, currentStatus: OrderStatus, newStatus: OrderStatus) => {
-      if (!user?.uid) {
+      if (!user) {
         showToast("You must be logged in.", "error");
         return;
       }
+      if (inFlightStatusRef.current.has(orderId)) {
+        return;
+      }
+
+      inFlightStatusRef.current.add(orderId);
       setTransitioningId(orderId);
+      const keySlot = `${orderId}:${newStatus}`;
+      statusIdemKeysRef.current[keySlot] ??= crypto.randomUUID();
+
       try {
-        await transitionOrderStatus(orderId, currentStatus, newStatus, user.uid);
-        showToast(`Order marked as ${newStatus}`, "success");
-      } catch (err: any) {
-        showToast(err.message || "Failed to update order", "error");
+        const idToken = await user.getIdToken();
+        const result = await transitionOrderStatus({
+          orderId,
+          expectedCurrentStatus: currentStatus,
+          newStatus,
+          idToken,
+          idempotencyKey: statusIdemKeysRef.current[keySlot],
+        });
+        delete statusIdemKeysRef.current[keySlot];
+        showToast(
+          result.status === "noop"
+            ? `Order is already ${result.currentStatus}`
+            : `Order marked as ${result.currentStatus}`,
+          "success"
+        );
+      } catch (err: unknown) {
+        if (err instanceof KitchenApiError && err.httpStatus < 500 && err.httpStatus !== 408) {
+          delete statusIdemKeysRef.current[keySlot];
+        }
+        const message =
+          err instanceof KitchenApiError && (err.httpStatus === 401 || err.httpStatus === 403)
+            ? "Unauthorized: you do not have permission to update this order."
+            : err instanceof Error
+              ? err.message
+              : "Failed to update order";
+        showToast(message, "error");
       } finally {
+        inFlightStatusRef.current.delete(orderId);
         setTransitioningId(null);
       }
     },
-    [user?.uid]
+    [user]
   );
+
+  const handleChefAction = useCallback(
+    async (orderId: string, action: "CLAIM" | "RELEASE" | "TAKEOVER") => {
+      if (!user) {
+        showToast("You must be logged in.", "error");
+        return;
+      }
+      if (inFlightChefRef.current.has(orderId)) {
+        return;
+      }
+
+      inFlightChefRef.current.add(orderId);
+      setChefBusyId(orderId);
+      try {
+        const idToken = await user.getIdToken();
+        const result = await updateChefOwnership({
+          orderId,
+          action,
+          idToken,
+        });
+        const label =
+          action === "CLAIM"
+            ? "Order claimed"
+            : action === "RELEASE"
+              ? "Claim released"
+              : "Order taken over";
+        showToast(result.status === "noop" ? "Ownership already up to date" : label, "success");
+      } catch (err: unknown) {
+        const message =
+          err instanceof KitchenApiError && (err.httpStatus === 401 || err.httpStatus === 403)
+            ? err.message || "Unauthorized chef ownership action"
+            : err instanceof Error
+              ? err.message
+              : "Failed to update chef ownership";
+        showToast(message, "error");
+      } finally {
+        inFlightChefRef.current.delete(orderId);
+        setChefBusyId(null);
+      }
+    },
+    [user]
+  );
+
+  const handleRevealContact = useCallback(
+    async (orderId: string) => {
+      if (!user || contactMap[orderId] || contactLoadingId === orderId) return;
+      setContactLoadingId(orderId);
+      try {
+        const idToken = await user.getIdToken();
+        const contact = await fetchOrderCustomerContact({ orderId, idToken });
+        setContactMap((prev) => ({ ...prev, [orderId]: contact }));
+      } catch (err: unknown) {
+        showToast(
+          err instanceof Error ? err.message : "Unable to load customer contact",
+          "error"
+        );
+      } finally {
+        setContactLoadingId(null);
+      }
+    },
+    [user, contactMap, contactLoadingId]
+  );
+
+  // Derived chef workloads from active kitchen orders (₹0 extra reads/writes)
+  const chefWorkloads = useMemo(() => computeChefWorkloads(orders), [orders]);
 
   // Filter orders based on Quick Status Pills
   const filteredOrders = orders.filter((order) => {
     if (statusFilter === "all") return true;
     if (statusFilter === "delayed") {
       if (order.status !== "preparing") return false;
-      const startTimeMs = (order.acceptedAt as any)?.toMillis
-        ? (order.acceptedAt as any).toMillis()
-        : (order.createdAt as any)?.toMillis
-        ? (order.createdAt as any).toMillis()
-        : Date.now();
+      const startTimeMs = (order.acceptedAt as { toMillis?: () => number })?.toMillis
+        ? (order.acceptedAt as { toMillis: () => number }).toMillis()
+        : (order.createdAt as { toMillis?: () => number })?.toMillis
+          ? (order.createdAt as { toMillis: () => number }).toMillis()
+          : Date.now();
       return Math.floor((Date.now() - startTimeMs) / (1000 * 60)) >= 15;
     }
     return order.status === statusFilter;
@@ -124,6 +248,18 @@ export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
             <Skeleton className="w-full h-32 rounded-lg" />
           </div>
         ))}
+      </div>
+    );
+  }
+
+  if (subscriptionError) {
+    return (
+      <div className="rounded-xl p-6 border border-red-200 bg-red-50 text-red-700 text-sm font-medium">
+        <div className="flex items-center gap-2 font-bold mb-1">
+          <AlertCircle className="w-5 h-5" />
+          <span>Failed to load kitchen queue</span>
+        </div>
+        <p>{subscriptionError}</p>
       </div>
     );
   }
@@ -154,6 +290,34 @@ export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
         </div>
       )}
 
+      {/* Derived Chef Workload Summary (Zero recurring Firestore writes) */}
+      {chefWorkloads.length > 0 && (
+        <div
+          className="flex items-center gap-2 flex-wrap px-3 py-2 rounded-xl border text-xs"
+          style={{
+            background: isHighContrast ? "#000000" : "var(--surface)",
+            borderColor: isHighContrast ? "#facc15" : "var(--border)",
+          }}
+        >
+          <span className="font-bold flex items-center gap-1" style={{ color: isHighContrast ? "#facc15" : "var(--text-secondary)" }}>
+            <ChefHat className="w-3.5 h-3.5" /> Active Chef Workload:
+          </span>
+          {chefWorkloads.map((entry) => (
+            <span
+              key={entry.chefId}
+              className="px-2.5 py-0.5 rounded-full font-semibold"
+              style={{
+                background: isHighContrast ? "#facc15" : "var(--bg)",
+                color: isHighContrast ? "#000000" : "var(--text)",
+                border: "1px solid var(--border)",
+              }}
+            >
+              {entry.chefName}: {entry.activeCount}
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* Quick Status Filter Pills (C1 Refinement) */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
         <span className="text-xs font-bold text-text-secondary flex items-center gap-1">
@@ -170,11 +334,11 @@ export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
             label: `Delayed (${
               orders.filter((o) => {
                 if (o.status !== "preparing") return false;
-                const startMs = (o.acceptedAt as any)?.toMillis
-                  ? (o.acceptedAt as any).toMillis()
-                  : (o.createdAt as any)?.toMillis
-                  ? (o.createdAt as any).toMillis()
-                  : Date.now();
+                const startMs = (o.acceptedAt as { toMillis?: () => number })?.toMillis
+                  ? (o.acceptedAt as { toMillis: () => number }).toMillis()
+                  : (o.createdAt as { toMillis?: () => number })?.toMillis
+                    ? (o.createdAt as { toMillis: () => number }).toMillis()
+                    : Date.now();
                 return Math.floor((Date.now() - startMs) / (1000 * 60)) >= 15;
               }).length
             })`,
@@ -249,9 +413,16 @@ export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
                     key={order.id}
                     order={order}
                     statusColumn={col.key}
+                    currentUserId={user?.uid ?? null}
+                    isManager={isManager}
                     isTransitioning={transitioningId === order.id}
+                    isChefBusy={chefBusyId === order.id}
                     isHighContrast={isHighContrast}
+                    revealedContact={contactMap[order.id] ?? null}
+                    isContactLoading={contactLoadingId === order.id}
                     onTransition={handleTransition}
+                    onChefAction={handleChefAction}
+                    onRevealContact={handleRevealContact}
                   />
                 ))}
               </div>
@@ -262,4 +433,3 @@ export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
     </div>
   );
 }
-

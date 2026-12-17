@@ -1,33 +1,51 @@
 // ============================================================
 // GET & POST /api/v1/hotel/staff
-// Module 4B — Hotel Admin Staff Management Foundation
-// Allows Hotel Admin to assign/revoke Kitchen Staff claims 
-// securely scoped to their own merchantId.
+// Module 4B / Kitchen Phase 1 Batch 1 (KIT-021 Security Fix)
+// Allows Hotel Admin (own merchant) or Super Admin to assign/revoke
+// Kitchen Staff claims with strict cross-merchant isolation,
+// target identity verification, token revocation, and audit logging.
 // ============================================================
 
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
-import { verifyAuth } from "@/lib/api/verifyAuth";
+import { getAuthErrorStatus, verifyAuth } from "@/lib/api/verifyAuth";
+import { isValidMerchantId } from "@/lib/dispatch/presence";
+import { writeAuditLog } from "@/lib/admin/auditLogger";
+
+function isValidUid(raw: unknown): raw is string {
+  return (
+    typeof raw === "string" &&
+    raw.trim().length > 0 &&
+    raw.trim() === raw &&
+    raw.length <= 128 &&
+    !raw.includes("/") &&
+    !raw.includes("..") &&
+    raw !== "."
+  );
+}
+
+function normalizeMerchantClaim(raw: unknown): string | null {
+  return isValidMerchantId(raw) ? raw : null;
+}
 
 export async function GET(request: NextRequest) {
   try {
     const user = await verifyAuth(request);
-    
-    // Authorization
+
     if (!user.isSuperAdmin && !user.isHotelAdmin) {
       return NextResponse.json({ error: "Forbidden: Access denied" }, { status: 403 });
     }
 
     const { searchParams } = new URL(request.url);
-    const targetMerchantId = searchParams.get("merchantId") || user.merchantId;
+    const targetMerchantId = searchParams.get("merchantId") ?? user.merchantId;
 
-    if (!targetMerchantId) {
-      return NextResponse.json({ error: "merchantId is required" }, { status: 400 });
+    if (!isValidMerchantId(targetMerchantId)) {
+      return NextResponse.json({ error: "Valid merchantId is required" }, { status: 400 });
     }
 
-    if (!user.isSuperAdmin && user.merchantId !== targetMerchantId) {
+    if (!user.isSuperAdmin && (!isValidMerchantId(user.merchantId) || user.merchantId !== targetMerchantId)) {
       return NextResponse.json({ error: "Forbidden: Cross-branch access denied" }, { status: 403 });
     }
 
@@ -36,15 +54,15 @@ export async function GET(request: NextRequest) {
     const auth = getAuth();
 
     // 1. Fetch kitchen staff
-    const staffSnap = await db.collection("roleAssignments")
+    const staffSnap = await db
+      .collection("roleAssignments")
       .where("merchantId", "==", targetMerchantId)
       .where("merchant_staff", "==", true)
       .get();
 
     // 2. Fetch assigned riders (visibility only)
-    // Riders aren't permanently bound to a merchantId, but if the architecture eventually
-    // supports dedicated fleet riders via roleAssignments.merchantId, we fetch them here.
-    const riderSnap = await db.collection("roleAssignments")
+    const riderSnap = await db
+      .collection("roleAssignments")
       .where("merchantId", "==", targetMerchantId)
       .where("rider", "==", true)
       .get();
@@ -55,7 +73,7 @@ export async function GET(request: NextRequest) {
       try {
         const userRecord = await auth.getUser(doc.id);
         phone = userRecord.phoneNumber || "Unknown";
-      } catch (e) {
+      } catch {
         // User might have been deleted from Auth but orphaned in Firestore
       }
       return {
@@ -67,39 +85,50 @@ export async function GET(request: NextRequest) {
     });
 
     const staff = await Promise.all(staffPromises);
-
-    // Deduplicate in case a user somehow holds both roles mapped to the same merchant
-    const uniqueStaff = Array.from(new Map(staff.map(item => [item.uid, item])).values());
+    const uniqueStaff = Array.from(new Map(staff.map((item) => [item.uid, item])).values());
 
     return NextResponse.json({ staff: uniqueStaff });
-
   } catch (err: unknown) {
+    const status = getAuthErrorStatus(err);
     const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json(
-      { error: message },
-      { status: message.includes("Forbidden") || message.includes("Authorization") ? 403 : 500 }
-    );
+    return NextResponse.json({ error: message }, { status });
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
     const user = await verifyAuth(request);
-    
-    // Authorization
+
     if (!user.isSuperAdmin && !user.isHotelAdmin) {
       return NextResponse.json({ error: "Forbidden: Access denied" }, { status: 403 });
     }
 
-    const body = await request.json();
-    const { targetUid, action } = body;
-    const targetMerchantId = body.merchantId || user.merchantId;
-
-    if (!targetMerchantId || !targetUid || !action) {
-      return NextResponse.json({ error: "Missing required parameters" }, { status: 400 });
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await request.json();
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
     }
 
-    if (!user.isSuperAdmin && user.merchantId !== targetMerchantId) {
+    const { targetUid, action } = body;
+    const targetMerchantId = body.merchantId ?? user.merchantId;
+
+    if (!isValidMerchantId(targetMerchantId)) {
+      return NextResponse.json({ error: "Valid merchantId is required" }, { status: 400 });
+    }
+    if (!isValidUid(targetUid)) {
+      return NextResponse.json({ error: "Valid targetUid is required" }, { status: 400 });
+    }
+    if (action !== "assign_staff" && action !== "revoke_staff") {
+      return NextResponse.json({ error: "Invalid action" }, { status: 400 });
+    }
+
+    // Strict merchant ownership check for non-super-admins
+    if (!user.isSuperAdmin && (!isValidMerchantId(user.merchantId) || user.merchantId !== targetMerchantId)) {
       return NextResponse.json({ error: "Forbidden: Cross-branch modification denied" }, { status: 403 });
     }
 
@@ -107,64 +136,174 @@ export async function POST(request: NextRequest) {
     const db = getFirestore();
     const auth = getAuth();
 
-    // Verify target user isn't a Super Admin to prevent privilege reduction/escalation attacks
-    const targetUserRecord = await auth.getUser(targetUid);
-    const currentClaims = targetUserRecord.customClaims || {};
-    
-    if (currentClaims.super_admin) {
-      return NextResponse.json({ error: "Forbidden: Cannot modify Super Admin privileges" }, { status: 403 });
+    // Verify target user identity exists in Firebase Auth before any mutation
+    let targetUserRecord;
+    try {
+      targetUserRecord = await auth.getUser(targetUid);
+    } catch (err: unknown) {
+      const code =
+        (err as { code?: string; errorInfo?: { code?: string } })?.code ??
+        (err as { errorInfo?: { code?: string } })?.errorInfo?.code;
+      if (code === "auth/user-not-found" || code === "auth/invalid-uid") {
+        return NextResponse.json({ error: "Invalid staff identity: user not found" }, { status: 404 });
+      }
+      throw err;
     }
 
-    const newClaims = { ...currentClaims };
+    const currentClaims = (targetUserRecord.customClaims || {}) as Record<string, unknown>;
+    const roleRef = db.collection("roleAssignments").doc(targetUid);
+    const existingAssignment = await roleRef.get();
+    const existingRoleData = existingAssignment.exists
+      ? (existingAssignment.data() as Record<string, unknown>)
+      : null;
+
+    // Never allow modifying Super Admin (or Support Agent by non-Super Admin)
+    if (currentClaims.super_admin === true || existingRoleData?.super_admin === true) {
+      return NextResponse.json(
+        { error: "Forbidden: Cannot modify Super Admin privileges" },
+        { status: 403 }
+      );
+    }
+    if (
+      !user.isSuperAdmin &&
+      (currentClaims.support_agent === true || existingRoleData?.support_agent === true)
+    ) {
+      return NextResponse.json(
+        { error: "Forbidden: Cannot modify Support Agent privileges" },
+        { status: 403 }
+      );
+    }
+
+    const claimMerchantId = normalizeMerchantClaim(currentClaims.merchantId);
+    const roleMerchantId = normalizeMerchantClaim(existingRoleData?.merchantId);
+    const existingMerchantId = roleMerchantId ?? claimMerchantId;
 
     // ---- assign_staff ----
     if (action === "assign_staff") {
-      newClaims.merchant_staff = true;
-      newClaims.merchantId = targetMerchantId;
+      // KIT-021: Block cross-merchant staff hijacking.
+      // If the target user already belongs to another merchant (via claims OR roleAssignments), reject.
+      if (
+        (claimMerchantId && claimMerchantId !== targetMerchantId) ||
+        (roleMerchantId && roleMerchantId !== targetMerchantId)
+      ) {
+        return NextResponse.json(
+          { error: "Forbidden: Target user already belongs to another merchant" },
+          { status: 403 }
+        );
+      }
 
-      await auth.setCustomUserClaims(targetUid, newClaims);
-      await db.collection("roleAssignments").doc(targetUid).set({
+      // Prevent a hotel_admin from altering a user who holds another privileged role without matching merchantId
+      if (
+        !user.isSuperAdmin &&
+        (currentClaims.hotel_admin === true || existingRoleData?.hotel_admin === true) &&
+        existingMerchantId !== targetMerchantId
+      ) {
+        return NextResponse.json(
+          { error: "Forbidden: Cannot reassign an unverified branch administrator" },
+          { status: 403 }
+        );
+      }
+
+      const newClaims: Record<string, unknown> = {
+        ...currentClaims,
         merchant_staff: true,
         merchantId: targetMerchantId,
-        grantedBy: user.uid,
-        grantedAt: Timestamp.now(),
-      }, { merge: true });
+      };
 
-      return NextResponse.json({ success: true, action });
+      await auth.setCustomUserClaims(targetUid, newClaims);
+      await roleRef.set(
+        {
+          merchant_staff: true,
+          merchantId: targetMerchantId,
+          grantedBy: user.uid,
+          grantedAt: Timestamp.now(),
+        },
+        { merge: true }
+      );
+
+      await writeAuditLog({
+        actorUid: user.uid,
+        action: "hotel.staff.assign",
+        targetPath: `roleAssignments/${targetUid}`,
+        beforeState: {
+          merchant_staff: Boolean(currentClaims.merchant_staff),
+          merchantId: existingMerchantId,
+        },
+        afterState: {
+          merchant_staff: true,
+          merchantId: targetMerchantId,
+        },
+      });
+
+      return NextResponse.json({ success: true, action, targetUid, merchantId: targetMerchantId });
     }
 
     // ---- revoke_staff ----
-    if (action === "revoke_staff") {
-      // Ensure Hotel Admin isn't revoking staff from another branch
-      const existingAssignment = await db.collection("roleAssignments").doc(targetUid).get();
-      if (existingAssignment.exists) {
-        const data = existingAssignment.data()!;
-        if (!user.isSuperAdmin && data.merchantId !== targetMerchantId) {
-          return NextResponse.json({ error: "Forbidden: User belongs to another branch" }, { status: 403 });
-        }
-      }
-
-      newClaims.merchant_staff = false;
-      newClaims.merchantId = null;
-
-      await auth.setCustomUserClaims(targetUid, newClaims);
-      await db.collection("roleAssignments").doc(targetUid).update({
-        merchant_staff: false,
-        merchantId: null,
-        revokedAt: Timestamp.now(),
-      });
-
-      return NextResponse.json({ success: true, action });
+    if (
+      (claimMerchantId && claimMerchantId !== targetMerchantId) ||
+      (roleMerchantId && roleMerchantId !== targetMerchantId)
+    ) {
+      return NextResponse.json(
+        { error: "Forbidden: User belongs to another branch" },
+        { status: 403 }
+      );
     }
 
-    return NextResponse.json({ error: "Invalid action" }, { status: 400 });
+    if (!existingAssignment.exists && currentClaims.merchant_staff !== true) {
+      return NextResponse.json(
+        { error: "Staff assignment not found for this merchant" },
+        { status: 404 }
+      );
+    }
 
+    // Preserve merchantId if the user still holds hotel_admin or rider on the same merchant
+    const retainsSameMerchantRole =
+      currentClaims.hotel_admin === true ||
+      existingRoleData?.hotel_admin === true ||
+      currentClaims.rider === true ||
+      existingRoleData?.rider === true;
+    const nextMerchantId = retainsSameMerchantRole ? targetMerchantId : null;
+
+    const newClaims: Record<string, unknown> = {
+      ...currentClaims,
+      merchant_staff: false,
+      merchantId: nextMerchantId,
+    };
+
+    await auth.setCustomUserClaims(targetUid, newClaims);
+    if (typeof auth.revokeRefreshTokens === "function") {
+      await auth.revokeRefreshTokens(targetUid);
+    }
+
+    await roleRef.set(
+      {
+        merchant_staff: false,
+        merchantId: nextMerchantId,
+        revokedBy: user.uid,
+        revokedAt: Timestamp.now(),
+      },
+      { merge: true }
+    );
+
+    await writeAuditLog({
+      actorUid: user.uid,
+      action: "hotel.staff.revoke",
+      targetPath: `roleAssignments/${targetUid}`,
+      beforeState: {
+        merchant_staff: Boolean(currentClaims.merchant_staff),
+        merchantId: existingMerchantId,
+      },
+      afterState: {
+        merchant_staff: false,
+        merchantId: nextMerchantId,
+      },
+    });
+
+    return NextResponse.json({ success: true, action, targetUid, merchantId: targetMerchantId });
   } catch (err: unknown) {
+    const status = getAuthErrorStatus(err);
     const message = err instanceof Error ? err.message : "Internal server error";
     console.error("Staff API error:", err);
-    return NextResponse.json(
-      { error: message },
-      { status: message.includes("Forbidden") || message.includes("Authorization") ? 403 : 500 }
-    );
+    return NextResponse.json({ error: message }, { status });
   }
 }
