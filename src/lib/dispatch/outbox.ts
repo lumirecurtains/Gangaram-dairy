@@ -2,6 +2,7 @@ import * as crypto from "crypto";
 import { FieldValue, Timestamp, getFirestore, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { createNotification, type CreateNotificationParams } from "@/lib/notify/createNotification";
 import type { AuthenticatedUser } from "@/lib/api/verifyAuth";
+import { timestampToMillis } from "@/lib/dispatch/presence";
 
 export const MAX_OUTBOX_ATTEMPTS = 5;
 const OUTBOX_LEASE_MS = 60_000;
@@ -188,16 +189,12 @@ export async function sweepDispatchOutboxRetries(
         return { kind: "skip" as const };
       }
 
-      const nextRetryMs =
-        typeof data.nextRetryAt?.toMillis === "function" ? data.nextRetryAt.toMillis() : null;
+      const nextRetryMs = timestampToMillis(data.nextRetryAt);
       if (nextRetryMs !== null && nextRetryMs > nowMs) {
         return { kind: "skip" as const };
       }
 
-      const leaseUntilMs =
-        typeof data.processingUntil?.toMillis === "function"
-          ? data.processingUntil.toMillis()
-          : null;
+      const leaseUntilMs = timestampToMillis(data.processingUntil);
       if (leaseUntilMs !== null && leaseUntilMs > nowMs) {
         return { kind: "skip" as const };
       }

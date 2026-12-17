@@ -1,4 +1,4 @@
-import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
+import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import {
   getFailureScope,
   getResponsibleRoleForFailure,
@@ -11,12 +11,15 @@ export type AlertSeverity = "WARN" | "CRITICAL";
 export interface AlertEvaluationSummary {
   evaluatedReadyCount: number;
   evaluatedTransitCount: number;
+  readyTruncated: boolean;
+  transitTruncated: boolean;
   backlogTruncated: boolean;
   alertsTriggered: number;
   locksResolved: number;
 }
 
-const BACKLOG_EVAL_LIMIT = 50;
+export const BACKLOG_EVAL_LIMIT = 50;
+export const BACKLOG_FETCH_LIMIT = BACKLOG_EVAL_LIMIT + 1;
 const DEFAULT_COOLDOWN_MS = 15 * 60 * 1000;
 const HANDOFF_STUCK_MIN = 10;
 
@@ -170,8 +173,25 @@ export async function resolveOrderAlertLocksBestEffort(
 }
 
 /**
- * Evaluates oldest-first (limit 50) dispatch bottlenecks transactionally with activeAlertLocks dedup.
- * Escalates CRITICAL when backlog evaluation reaches the 50-order truncation limit.
+ * Best-effort event-driven auto-resolution hook when an offline rider returns ONLINE or recovers heartbeat.
+ */
+export async function resolveRiderOfflineAlertsBestEffort(
+  db: Firestore,
+  orderIds: string[],
+  actorUid: string,
+  reason: string
+): Promise<void> {
+  if (orderIds.length === 0) return;
+  await Promise.all(
+    orderIds.map((orderId) =>
+      resolveAlertLock(db, `rider_offline:${orderId}`, actorUid, reason).catch(() => false)
+    )
+  );
+}
+
+/**
+ * Evaluates oldest-first (limit 50 evaluated, 51 fetched) dispatch bottlenecks transactionally
+ * with activeAlertLocks dedup. Escalates CRITICAL only when more than 50 records exist.
  */
 export async function evaluateDispatchBottlenecks(
   db: Firestore,
@@ -184,22 +204,24 @@ export async function evaluateDispatchBottlenecks(
       .collection("orders")
       .where("status", "==", "ready")
       .orderBy("createdAt", "asc")
-      .limit(BACKLOG_EVAL_LIMIT)
+      .limit(BACKLOG_FETCH_LIMIT)
       .get(),
     db
       .collection("orders")
       .where("status", "==", "out_for_delivery")
       .orderBy("createdAt", "asc")
-      .limit(BACKLOG_EVAL_LIMIT)
+      .limit(BACKLOG_FETCH_LIMIT)
       .get(),
   ]);
 
   let alertsTriggered = 0;
   let locksResolved = 0;
 
-  const readyTruncated = readySnap.docs.length >= BACKLOG_EVAL_LIMIT;
-  const transitTruncated = transitSnap.docs.length >= BACKLOG_EVAL_LIMIT;
+  const readyTruncated = readySnap.docs.length > BACKLOG_EVAL_LIMIT;
+  const transitTruncated = transitSnap.docs.length > BACKLOG_EVAL_LIMIT;
   const backlogTruncated = readyTruncated || transitTruncated;
+  const readyDocs = readySnap.docs.slice(0, BACKLOG_EVAL_LIMIT);
+  const transitDocs = transitSnap.docs.slice(0, BACKLOG_EVAL_LIMIT);
 
   if (readyTruncated) {
     const fired = await upsertAlertLockAndIncidentTx(db, {
@@ -208,7 +230,7 @@ export async function evaluateDispatchBottlenecks(
       severity: "CRITICAL",
       merchantId: null,
       orderId: null,
-      description: `Unassigned ready order backlog hit evaluation cap (${BACKLOG_EVAL_LIMIT}+ orders oldest-first).`,
+      description: `Unassigned ready order backlog exceeded evaluation cap (>${BACKLOG_EVAL_LIMIT} orders oldest-first).`,
       nowMs,
     });
     if (fired) alertsTriggered += 1;
@@ -218,7 +240,7 @@ export async function evaluateDispatchBottlenecks(
         db,
         "platform:backlog_truncated:ready",
         "system:cron",
-        "Ready backlog dropped below truncation limit"
+        "Ready backlog dropped within evaluation limit"
       )
     ) {
       locksResolved += 1;
@@ -232,7 +254,7 @@ export async function evaluateDispatchBottlenecks(
       severity: "CRITICAL",
       merchantId: null,
       orderId: null,
-      description: `Active out_for_delivery backlog hit evaluation cap (${BACKLOG_EVAL_LIMIT}+ orders oldest-first).`,
+      description: `Active out_for_delivery backlog exceeded evaluation cap (>${BACKLOG_EVAL_LIMIT} orders oldest-first).`,
       nowMs,
     });
     if (fired) alertsTriggered += 1;
@@ -242,15 +264,15 @@ export async function evaluateDispatchBottlenecks(
         db,
         "platform:backlog_truncated:out_for_delivery",
         "system:cron",
-        "In-transit backlog dropped below truncation limit"
+        "In-transit backlog dropped within evaluation limit"
       )
     ) {
       locksResolved += 1;
     }
   }
 
-  // Evaluate ready orders waiting unassigned
-  for (const docSnap of readySnap.docs) {
+  // Evaluate only the first 50 ready orders waiting unassigned
+  for (const docSnap of readyDocs) {
     const data = docSnap.data();
     const merchantId = typeof data.merchantId === "string" ? data.merchantId : null;
     if (data.riderId) continue;
@@ -275,10 +297,10 @@ export async function evaluateDispatchBottlenecks(
     }
   }
 
-  // Evaluate active out_for_delivery orders for stuck handoffs or offline/stale riders
+  // Evaluate only the first 50 active out_for_delivery orders for stuck handoffs or offline/stale riders
   const uniqueRiderUids = Array.from(
     new Set(
-      transitSnap.docs
+      transitDocs
         .map((d) => d.data().riderId)
         .filter((uid): uid is string => typeof uid === "string" && uid.length > 0)
     )
@@ -291,7 +313,7 @@ export async function evaluateDispatchBottlenecks(
   );
   const riderStateMap = new Map(riderStateEntries);
 
-  for (const docSnap of transitSnap.docs) {
+  for (const docSnap of transitDocs) {
     const data = docSnap.data();
     const merchantId = typeof data.merchantId === "string" ? data.merchantId : null;
     const riderId = typeof data.riderId === "string" ? data.riderId : null;
@@ -374,8 +396,10 @@ export async function evaluateDispatchBottlenecks(
   }
 
   return {
-    evaluatedReadyCount: readySnap.size,
-    evaluatedTransitCount: transitSnap.size,
+    evaluatedReadyCount: readyDocs.length,
+    evaluatedTransitCount: transitDocs.length,
+    readyTruncated,
+    transitTruncated,
     backlogTruncated,
     alertsTriggered,
     locksResolved,

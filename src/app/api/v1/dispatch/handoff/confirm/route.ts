@@ -310,6 +310,13 @@ export async function POST(request: NextRequest) {
     });
 
     if (outcome.kind === "expired") {
+      await resolveOrderAlertLocksBestEffort(
+        db,
+        orderId,
+        user.uid,
+        ["handoff_stuck"],
+        "Pending physical handoff expired"
+      );
       return NextResponse.json(
         { error: "Physical handoff expired; target rider reservation released", code: "HANDOFF_EXPIRED" },
         { status: 409 }

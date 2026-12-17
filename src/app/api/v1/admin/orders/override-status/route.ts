@@ -14,6 +14,7 @@ import {
   writeReleasedRiderSlotTx,
 } from "@/lib/dispatch/capacityTx";
 import { writeDispatchEventTx } from "@/lib/dispatch/outbox";
+import { resolveOrderAlertLocksBestEffort } from "@/lib/dispatch/alerts";
 
 export async function POST(request: NextRequest) {
   try {
@@ -163,6 +164,21 @@ export async function POST(request: NextRequest) {
       beforeState: { status: txResult.previousStatus },
       afterState: { status: newStatus },
     });
+
+    const prefixesToResolve: Array<"ready_unclaimed" | "rider_offline" | "handoff_stuck"> =
+      newStatus === "ready"
+        ? ["rider_offline", "handoff_stuck"]
+        : newStatus === "out_for_delivery"
+          ? ["ready_unclaimed"]
+          : ["ready_unclaimed", "rider_offline", "handoff_stuck"];
+
+    await resolveOrderAlertLocksBestEffort(
+      db,
+      orderId,
+      admin.uid,
+      prefixesToResolve,
+      `Order status overridden to ${newStatus}`
+    );
 
     return NextResponse.json({
       success: true,
