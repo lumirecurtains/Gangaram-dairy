@@ -477,6 +477,7 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                   createdAt={order.createdAt as any}
                   updatedAt={(order as any).updatedAt}
                   riderId={order.riderId}
+                  assignedChefName={order.assignedChefName ?? null}
                   currentUserId={riderId}
                   isMyJob={false}
                   priorityTier={score.tier}
@@ -530,6 +531,7 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                   isContactLoading={contactLoadingId === order.id}
                   onLoadCustomerContact={() => handleLoadCustomerContact(order.id)}
                   riderId={order.riderId}
+                  assignedChefName={order.assignedChefName ?? null}
                   currentUserId={riderId}
                   isMyJob={true}
                   custodyState={resolveOrderCustodyState(order as unknown as Record<string, unknown>)}

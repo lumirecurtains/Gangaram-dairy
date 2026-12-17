@@ -1,4 +1,4 @@
-import { IndianRupee, MapPin, Clock, Bike, ChevronRight, Loader2, Phone, MessageSquare, AlertTriangle, PackageCheck } from "lucide-react";
+import { IndianRupee, MapPin, Clock, Bike, ChevronRight, Loader2, Phone, MessageSquare, AlertTriangle, PackageCheck, ChefHat } from "lucide-react";
 import type { OrderCustodyState, OrderPriorityTier } from "@/lib/firestoreSchema";
 
 interface JobCardOrderItem {
@@ -20,6 +20,7 @@ interface JobCardProps {
   isContactLoading?: boolean;
   onLoadCustomerContact?: () => void;
   riderId: string | null;
+  assignedChefName?: string | null;
   currentUserId: string;
   isMyJob: boolean;
   custodyState?: OrderCustodyState | null;
@@ -50,6 +51,7 @@ export function JobCard({
   isContactLoading = false,
   onLoadCustomerContact,
   riderId,
+  assignedChefName = null,
   currentUserId,
   isMyJob,
   custodyState,
@@ -131,6 +133,21 @@ export function JobCard({
           </p>
         )}
       </div>
+
+      {/* Responsible Chef Visibility (KIT-012 — Zero Customer PII) */}
+      {assignedChefName && (
+        <div
+          className="flex items-center gap-1.5 text-xs font-medium mb-3 px-2.5 py-1.5 rounded-lg border"
+          style={{
+            background: "var(--bg)",
+            borderColor: "var(--border)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          <ChefHat className="w-3.5 h-3.5 flex-shrink-0" style={{ color: "var(--primary)" }} />
+          <span>Prepared by: {assignedChefName}</span>
+        </div>
+      )}
 
       {/* Delivery address */}
       {deliveryAddress && (

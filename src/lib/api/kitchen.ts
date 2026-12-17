@@ -41,6 +41,19 @@ export interface OrderCustomerContact {
   customerPhone: string | null;
 }
 
+export interface KitchenBranchIdentity {
+  merchantId: string;
+  name: string;
+  city: string | null;
+  isOnline: boolean;
+  role: string;
+}
+
+export interface KitchenRiderLabel {
+  riderUid: string;
+  label: string;
+}
+
 export function subscribeToActiveOrders(
   merchantId: string,
   callback: (orders: (Order & { id: string })[], isOffline: boolean) => void,
@@ -52,11 +65,12 @@ export function subscribeToActiveOrders(
   const cutoff = nowMs - KITCHEN_CONFIG.ACTIVE_ORDER_WINDOW_HOURS * 60 * 60 * 1000;
   const cutoffTimestamp = Timestamp.fromMillis(cutoff);
 
-  // Scalability: Query time bounds directly on Firestore using composite index
+  // Scalability: Query time bounds directly on Firestore using composite index.
+  // Includes out_for_delivery so ASSIGNED_AT_SHOP orders stay visible in Kitchen "Awaiting Pickup".
   const q = query(
     collection(db, "orders"),
     where("merchantId", "==", merchantId),
-    where("status", "in", ["paid", "preparing", "ready"]),
+    where("status", "in", ["paid", "preparing", "ready", "out_for_delivery"]),
     where("createdAt", ">=", cutoffTimestamp)
   );
 
@@ -200,4 +214,82 @@ export async function fetchOrderCustomerContact(params: {
     customerName: typeof data.customerName === "string" ? data.customerName : null,
     customerPhone: typeof data.customerPhone === "string" ? data.customerPhone : null,
   };
+}
+
+/**
+ * Fetches server-authorized branch identity for the Kitchen header (KIT-017).
+ * Never trusts client-supplied branch names.
+ */
+export async function fetchKitchenBranchIdentity(params: {
+  idToken: string;
+  merchantId?: string | null;
+  fetchImpl?: typeof fetch;
+}): Promise<KitchenBranchIdentity> {
+  const fetchFn = params.fetchImpl ?? fetch;
+  const querySuffix = params.merchantId
+    ? `?merchantId=${encodeURIComponent(params.merchantId)}`
+    : "";
+  const res = await fetchFn(`/api/v1/kitchen/branch${querySuffix}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${params.idToken}`,
+    },
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new KitchenApiError(
+      typeof data.error === "string" ? data.error : "Failed to load branch identity",
+      res.status,
+      typeof data.code === "string" ? data.code : undefined
+    );
+  }
+
+  return {
+    merchantId: typeof data.merchantId === "string" ? data.merchantId : "",
+    name: typeof data.name === "string" ? data.name : "",
+    city: typeof data.city === "string" ? data.city : null,
+    isOnline: data.isOnline === true,
+    role: typeof data.role === "string" ? data.role : "merchant_staff",
+  };
+}
+
+/**
+ * Fetches sanitized rider display labels for the Kitchen branch using existing dispatch riders API.
+ * Excludes cross-shop PII and avoids polling.
+ */
+export async function fetchKitchenRiderLabels(params: {
+  idToken: string;
+  merchantId: string;
+  fetchImpl?: typeof fetch;
+}): Promise<Record<string, string>> {
+  const fetchFn = params.fetchImpl ?? fetch;
+  const res = await fetchFn(
+    `/api/v1/dispatch/riders?merchantId=${encodeURIComponent(params.merchantId)}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${params.idToken}`,
+      },
+    }
+  );
+
+  if (!res.ok) {
+    return {};
+  }
+
+  const data = (await res.json().catch(() => ({}))) as {
+    riders?: Array<{ riderUid?: unknown; label?: unknown }>;
+  };
+
+  const map: Record<string, string> = {};
+  for (const r of data.riders ?? []) {
+    if (typeof r.riderUid === "string" && r.riderUid.trim()) {
+      map[r.riderUid.trim()] =
+        typeof r.label === "string" && r.label.trim()
+          ? r.label.trim()
+          : `Rider #${r.riderUid.trim().slice(-6).toUpperCase()}`;
+    }
+  }
+  return map;
 }
