@@ -13,9 +13,10 @@ import { PaymentSummary } from "@/lib/components/order/PaymentSummary";
 import { Loader2, CheckCircle, AlertCircle, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { showToast } from "@/lib/components/common/Toast";
-import { CreditCard } from "lucide-react";
+import { CreditCard, Share2 } from "lucide-react";
 import { ReviewForm } from "@/lib/components/review/ReviewForm";
 import { SuccessCelebration } from "@/lib/components/SuccessCelebration";
+import { buildSplitWhatsAppShare } from "@/lib/together/togetherHelpers";
 
 interface OrderData {
   id: string;
@@ -245,6 +246,37 @@ export default function OrderConfirmationPage() {
           discount={discount}
           grandTotal={order.grandTotal}
         />
+
+        {/* Instant 50/50 Split WhatsApp Share (Zero second payment / zero escrow) */}
+        {(() => {
+          const share = buildSplitWhatsAppShare({
+            totalAmount: order.grandTotal,
+            peopleCount: 2,
+            orderCode: order.id.slice(-8).toUpperCase(),
+          });
+          return (
+            <div
+              className="rounded-xl p-4 mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border"
+              style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+            >
+              <div>
+                <p className="font-bold text-sm">Split this bill 50/50?</p>
+                <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                  Host: ₹{share.split.primaryShare} · Partner: ₹{share.split.partnerShare} (Total ₹
+                  {share.split.total})
+                </p>
+              </div>
+              <a
+                href={share.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 transition-all whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5" /> Share on WhatsApp
+              </a>
+            </div>
+          );
+        })()}
 
         {/* Delivery Address */}
         <div className="rounded-xl p-4 mt-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>

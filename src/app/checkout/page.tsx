@@ -18,6 +18,7 @@ import {
   MAX_ITEM_COOKING_NOTES_LENGTH,
   MAX_ORDER_NOTES_LENGTH,
 } from "@/lib/kitchen/chefOwnership";
+import { composeOrderNotesWithDiscreet } from "@/lib/together/togetherHelpers";
 
 interface AddressFields {
   flat: string;
@@ -92,6 +93,7 @@ export default function CheckoutPage() {
   const [couponError, setCouponError] = useState("");
   const [validatingCoupon, setValidatingCoupon] = useState(false);
   const [orderNotes, setOrderNotes] = useState("");
+  const [discreetMode, setDiscreetMode] = useState(false);
   const [itemNotes, setItemNotes] = useState<Record<string, string>>({});
 
 
@@ -156,7 +158,10 @@ export default function CheckoutPage() {
 
     setLoading(true);
     try {
-      const normalizedOrderNotes = orderNotes.trim() || null;
+      const { note: normalizedOrderNotes } = composeOrderNotesWithDiscreet(
+        orderNotes,
+        discreetMode
+      );
       const payload = {
         items: items.map(item => {
           const note = (itemNotes[item.itemId] ?? "").trim();
@@ -318,6 +323,25 @@ export default function CheckoutPage() {
               className="w-full px-3 py-2 rounded-lg border text-xs outline-none focus:border-[var(--primary)] resize-none"
               style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
             />
+
+            {/* Discreet Mode Optional Request */}
+            <label className="mt-3 flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer" style={{ background: "var(--bg)", borderColor: "var(--border)" }}>
+              <input
+                type="checkbox"
+                checked={discreetMode}
+                onChange={(e) => setDiscreetMode(e.target.checked)}
+                className="mt-0.5 rounded accent-[var(--primary)]"
+              />
+              <span className="text-xs leading-relaxed">
+                <strong className="block" style={{ color: "var(--text)" }}>
+                  Discreet Mode (Optional Kitchen Request)
+                </strong>
+                <span style={{ color: "var(--text-secondary)" }}>
+                  Appends a plain-packaging request to your kitchen notes (300-char limit). Subject
+                  to restaurant availability; standard order notifications still apply.
+                </span>
+              </span>
+            </label>
           </div>
         </div>
 
