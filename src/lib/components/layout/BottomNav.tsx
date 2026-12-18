@@ -4,7 +4,7 @@ import Link from "next/link";
 import { NavLink } from "./NavLink";
 import { useAuth, useCart, useNotification } from "@/lib/contexts";
 import { usePathname } from "next/navigation";
-import { Store, ShoppingCart, Bell, User, LogIn, Package } from "lucide-react";
+import { Store, ShoppingCart, Bell, User, LogIn, Package, Heart } from "lucide-react";
 
 export function BottomNav() {
   const { user } = useAuth();
@@ -12,7 +12,7 @@ export function BottomNav() {
   const { unreadCount, loading } = useNotification();
   const pathname = usePathname();
 
-  const baseClass = "flex flex-col items-center gap-0.5 text-xs font-medium transition-opacity";
+  const baseClass = "flex flex-col items-center gap-0.5 text-[11px] font-medium transition-opacity";
   const activeClass = "text-[var(--primary)] opacity-100";
   const inactiveClass = "opacity-70 hover:opacity-100";
 
@@ -25,6 +25,11 @@ export function BottomNav() {
         <NavLink href="/" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
           <Store className="w-5 h-5" />
           Home
+        </NavLink>
+
+        <NavLink href="/together" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
+          <Heart className="w-5 h-5 text-pink-500" />
+          Together
         </NavLink>
 
         <button onClick={openCartDrawer} className="relative flex flex-col items-center gap-0.5 text-xs font-medium transition-opacity opacity-70 hover:opacity-100" style={{ color: "var(--text)" }} aria-label={`Open cart, ${itemCount} items`}>

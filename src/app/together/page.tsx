@@ -1,0 +1,1184 @@
+"use client";
+
+import { useEffect, useState, useMemo, useCallback } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  collection,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  where,
+} from "firebase/firestore";
+import { getFirebaseFirestore } from "@/lib/firebase";
+import { useAuth, useCart } from "@/lib/contexts";
+import { Navbar } from "@/lib/components/layout/Navbar";
+import { Footer } from "@/lib/components/layout/Footer";
+import { BottomNav } from "@/lib/components/layout/BottomNav";
+import { FloatingCartButton } from "@/lib/components/cart/FloatingCartButton";
+import { showToast } from "@/lib/components/common/Toast";
+import { PLATFORM_CONFIG } from "@/lib/config/constants";
+import type { Order } from "@/lib/firestoreSchema";
+import {
+  CRAVING_OPTIONS,
+  buildOppositeCravingPair,
+  buildSplitWhatsAppShare,
+  findBudgetDateBoxes,
+  pickWheelOption,
+  revalidateReplayItems,
+  type CravingKey,
+  type ReplayRevalidationResult,
+  type TogetherMenuItem,
+} from "@/lib/together/togetherHelpers";
+import {
+  Heart,
+  Sparkles,
+  UtensilsCrossed,
+  ShoppingBag,
+  RotateCcw,
+  Share2,
+  Copy,
+  Check,
+  Loader2,
+  ArrowRight,
+  Gift,
+  Dices,
+  AlertCircle,
+  IndianRupee,
+  Users,
+} from "lucide-react";
+
+interface StorefrontSummary {
+  id: string;
+  merchantId: string;
+  name: string;
+  slug: string;
+  city: string;
+  isOnline: boolean;
+}
+
+const WHEEL_COLORS = [
+  "#ff5722",
+  "#ec4899",
+  "#8b5cf6",
+  "#0ea5e9",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#14b8a6",
+];
+
+export default function TogetherPage() {
+  const { user } = useAuth();
+  const { addItem, replaceCart, subTotal, itemCount } = useCart();
+  const router = useRouter();
+
+  // Storefronts & Live Menu (one-shot reads only — zero polling / zero listeners)
+  const [storefronts, setStorefronts] = useState<StorefrontSummary[]>([]);
+  const [selectedMerchantId, setSelectedMerchantId] = useState<string>("");
+  const [menuItems, setMenuItems] = useState<TogetherMenuItem[]>([]);
+  const [loadingStorefronts, setLoadingStorefronts] = useState(true);
+  const [loadingMenu, setLoadingMenu] = useState(false);
+
+  // Opposite-Craving Builder state
+  const [personACraving, setPersonACraving] = useState<CravingKey>("spicy");
+  const [personBCraving, setPersonBCraving] = useState<CravingKey>("sweet");
+
+  // Spin-the-Wheel state (100% client-side)
+  const [wheelMode, setWheelMode] = useState<"food" | "bill">("food");
+  const [partnerAName, setPartnerAName] = useState("Me");
+  const [partnerBName, setPartnerBName] = useState("Partner");
+  const [wheelRotation, setWheelRotation] = useState(0);
+  const [spinning, setSpinning] = useState(false);
+  const [wheelResult, setWheelResult] = useState<string | null>(null);
+  const [wheelSelectedFood, setWheelSelectedFood] = useState<TogetherMenuItem | null>(null);
+
+  // Replay Our Date state
+  const [pastOrders, setPastOrders] = useState<(Order & { id: string })[]>([]);
+  const [loadingPastOrders, setLoadingPastOrders] = useState(false);
+  const [replayingOrderId, setReplayingOrderId] = useState<string | null>(null);
+  const [lastReplayReport, setLastReplayReport] = useState<ReplayRevalidationResult | null>(null);
+
+  // 50/50 Split Calculator state
+  const [customSplitTotal, setCustomSplitTotal] = useState<string>("");
+  const [splitPeople, setSplitPeople] = useState<number>(2);
+  const [copiedSplit, setCopiedSplit] = useState(false);
+
+  // Batch 2 Zero-Login Shared Room launcher state
+  const [hostName, setHostName] = useState<string>("");
+  const [creatingRoom, setCreatingRoom] = useState(false);
+
+  const handleCreateSharedRoom = async () => {
+    if (!selectedMerchantId) {
+      showToast("Please select a live restaurant first.", "error");
+      return;
+    }
+    setCreatingRoom(true);
+    try {
+      const res = await fetch("/api/v1/together/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          merchantId: selectedMerchantId,
+          hostName: hostName.trim() || "Host",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Could not create shared room.", "error");
+        return;
+      }
+      const createdRoomId = data.room.roomId as string;
+      const sessionPayload = {
+        guestId: data.guestCredentials.guestId,
+        guestToken: data.guestCredentials.guestToken,
+        displayName: data.guestCredentials.displayName,
+        role: "host",
+        joinToken: data.joinToken,
+      };
+      try {
+        window.sessionStorage.setItem(
+          `together_room_session_${createdRoomId}`,
+          JSON.stringify(sessionPayload)
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      router.push(`/together/room/${createdRoomId}`);
+    } catch {
+      showToast("Network error while starting room.", "error");
+    } finally {
+      setCreatingRoom(false);
+    }
+  };
+
+  // Load LIVE storefronts once
+  useEffect(() => {
+    let active = true;
+    const loadStorefronts = async () => {
+      try {
+        const db = getFirebaseFirestore();
+        const q = query(
+          collection(db, "storefronts"),
+          where("onboardingStatus", "==", "LIVE"),
+          orderBy("updatedAt", "desc"),
+          limit(50)
+        );
+        const snap = await getDocs(q);
+        if (!active) return;
+        const list = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            merchantId: String(data.merchantId || d.id),
+            name: String(data.name || "Restaurant"),
+            slug: String(data.slug || d.id),
+            city: String(data.city || ""),
+            isOnline: data.isOnline === true,
+          };
+        });
+        setStorefronts(list);
+        const firstOnline = list.find((s) => s.isOnline) ?? list[0];
+        if (firstOnline) {
+          setSelectedMerchantId(firstOnline.merchantId);
+        }
+      } catch (err) {
+        console.error("Failed to load storefronts for /together:", err);
+      } finally {
+        if (active) setLoadingStorefronts(false);
+      }
+    };
+    void loadStorefronts();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const selectedStorefront = useMemo(
+    () => storefronts.find((s) => s.merchantId === selectedMerchantId) ?? null,
+    [storefronts, selectedMerchantId]
+  );
+
+  // Load selected merchant's live menu once when selection changes
+  useEffect(() => {
+    let active = true;
+    if (!selectedMerchantId) {
+      setMenuItems([]);
+      return;
+    }
+    const loadMenu = async () => {
+      setLoadingMenu(true);
+      try {
+        const db = getFirebaseFirestore();
+        const snap = await getDocs(collection(db, `merchants/${selectedMerchantId}/menus`));
+        if (!active) return;
+        const items = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<TogetherMenuItem, "id">) }))
+          .filter((item) => item.isAvailable === true && Number.isFinite(item.ourPrice) && item.ourPrice > 0)
+          .sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
+        setMenuItems(items);
+      } catch (err) {
+        console.error("Failed to load restaurant menu for /together:", err);
+        if (active) setMenuItems([]);
+      } finally {
+        if (active) setLoadingMenu(false);
+      }
+    };
+    void loadMenu();
+    return () => {
+      active = false;
+    };
+  }, [selectedMerchantId]);
+
+  // Load signed-in customer's recent orders once for Replay Our Date
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setPastOrders([]);
+      return;
+    }
+    const loadPastOrders = async () => {
+      setLoadingPastOrders(true);
+      try {
+        const db = getFirebaseFirestore();
+        const q = query(
+          collection(db, "orders"),
+          where("userId", "==", user.uid),
+          orderBy("createdAt", "desc"),
+          limit(5)
+        );
+        const snap = await getDocs(q);
+        if (!active) return;
+        setPastOrders(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Order) }))
+        );
+      } catch (err) {
+        console.error("Failed to load past orders for Replay Our Date:", err);
+      } finally {
+        if (active) setLoadingPastOrders(false);
+      }
+    };
+    void loadPastOrders();
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const budgetDateBoxes = useMemo(() => findBudgetDateBoxes(menuItems), [menuItems]);
+
+  const cravingMatches = useMemo(
+    () => buildOppositeCravingPair(menuItems, personACraving, personBCraving),
+    [menuItems, personACraving, personBCraving]
+  );
+
+  const handleAddMenuItem = useCallback(
+    (item: TogetherMenuItem) => {
+      if (!selectedStorefront) return;
+      const baseCost = Number(item.baseCost ?? 0);
+      addItem(
+        {
+          itemId: item.id,
+          name: item.name,
+          ourPrice: item.ourPrice,
+          aggregatorPrice: item.aggregatorPrice ?? null,
+          baseCost,
+          hotelProfit: Number(item.hotelProfit ?? item.ourPrice - baseCost),
+          qty: 1,
+          imageUrl: item.imageUrl,
+        },
+        selectedStorefront.merchantId,
+        selectedStorefront.name
+      );
+      showToast(`Added ${item.name} to cart`, "success");
+    },
+    [addItem, selectedStorefront]
+  );
+
+  const handleAddCravingPair = () => {
+    if (!cravingMatches.suggestedPair || !selectedStorefront) return;
+    const [a, b] = cravingMatches.suggestedPair;
+    handleAddMenuItem(a);
+    if (b.id !== a.id) {
+      handleAddMenuItem(b);
+    }
+  };
+
+  // Spin-the-Wheel options (100% client-side)
+  const wheelFoodPool = useMemo(() => menuItems.slice(0, 8), [menuItems]);
+  const wheelBillPool = useMemo(() => {
+    const p1 = partnerAName.trim() || "Me";
+    const p2 = partnerBName.trim() || "Partner";
+    return [
+      `${p1} pays!`,
+      `${p2} pays!`,
+      "50/50 Split!",
+      `${p1} pays + picks dessert`,
+      `${p2} pays + picks starter`,
+      "Loser of Rock-Paper-Scissors!",
+    ];
+  }, [partnerAName, partnerBName]);
+
+  const activeWheelLabels = useMemo(
+    () => (wheelMode === "food" ? wheelFoodPool.map((i) => i.name) : wheelBillPool),
+    [wheelMode, wheelFoodPool, wheelBillPool]
+  );
+
+  const handleSpinWheel = () => {
+    if (spinning) return;
+    if (wheelMode === "food") {
+      const picked = pickWheelOption(wheelFoodPool);
+      if (!picked) {
+        showToast("No available dishes to spin right now.", "error");
+        return;
+      }
+      setSpinning(true);
+      setWheelResult(null);
+      setWheelSelectedFood(null);
+      const sliceDeg = 360 / wheelFoodPool.length;
+      const targetDeg = 360 * 4 + (360 - picked.index * sliceDeg - sliceDeg / 2);
+      setWheelRotation((prev) => prev - (prev % 360) + targetDeg);
+      setTimeout(() => {
+        setSpinning(false);
+        setWheelSelectedFood(picked.item);
+        setWheelResult(`${picked.item.name} (₹${picked.item.ourPrice})`);
+      }, 2100);
+    } else {
+      const picked = pickWheelOption(wheelBillPool);
+      if (!picked) return;
+      setSpinning(true);
+      setWheelResult(null);
+      setWheelSelectedFood(null);
+      const sliceDeg = 360 / wheelBillPool.length;
+      const targetDeg = 360 * 4 + (360 - picked.index * sliceDeg - sliceDeg / 2);
+      setWheelRotation((prev) => prev - (prev % 360) + targetDeg);
+      setTimeout(() => {
+        setSpinning(false);
+        setWheelResult(picked.item);
+      }, 2100);
+    }
+  };
+
+  // Replay Our Date with strict live menu price & stock revalidation
+  const handleReplayOrder = async (order: Order & { id: string }) => {
+    if (replayingOrderId) return;
+    setReplayingOrderId(order.id);
+    setLastReplayReport(null);
+    try {
+      const db = getFirebaseFirestore();
+      const snap = await getDocs(collection(db, `merchants/${order.merchantId}/menus`));
+      const liveMenu = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<TogetherMenuItem, "id">),
+      }));
+
+      const result = revalidateReplayItems(order.items, liveMenu);
+      setLastReplayReport(result);
+
+      if (result.validItems.length === 0) {
+        showToast("None of the items from this past order are currently available.", "error");
+        return;
+      }
+
+      const matchedStore = storefronts.find((s) => s.merchantId === order.merchantId);
+      replaceCart(result.validItems, order.merchantId, matchedStore?.name ?? "Gangaram Restaurant");
+
+      if (result.removedItems.length > 0 || result.priceChanges.length > 0) {
+        showToast(
+          `Cart updated with live prices (${result.removedItems.length} unavailable removed).`,
+          "success"
+        );
+      } else {
+        showToast("Date order loaded into cart with verified live prices!", "success");
+        router.push("/checkout");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to revalidate order", "error");
+    } finally {
+      setReplayingOrderId(null);
+    }
+  };
+
+  // Instant 50/50 Split Calculator
+  const activeCartGrandTotal = itemCount > 0 ? subTotal + PLATFORM_CONFIG.DELIVERY_FEE : 0;
+  const parsedCustom = Number(customSplitTotal);
+  const effectiveSplitTotal =
+    customSplitTotal.trim() !== "" && Number.isFinite(parsedCustom) && parsedCustom > 0
+      ? parsedCustom
+      : activeCartGrandTotal > 0
+        ? activeCartGrandTotal
+        : 499;
+
+  const splitShare = useMemo(
+    () =>
+      buildSplitWhatsAppShare({
+        totalAmount: effectiveSplitTotal,
+        peopleCount: splitPeople,
+        restaurantName: selectedStorefront?.name ?? null,
+      }),
+    [effectiveSplitTotal, splitPeople, selectedStorefront?.name]
+  );
+
+  const handleCopySplit = async () => {
+    try {
+      await navigator.clipboard.writeText(splitShare.text);
+      setCopiedSplit(true);
+      showToast("Split summary copied!", "success");
+      setTimeout(() => setCopiedSplit(false), 2000);
+    } catch {
+      showToast("Unable to copy automatically — use WhatsApp share.", "error");
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      <Navbar />
+
+      <main
+        id="main-content"
+        className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full pb-28 md:pb-14 space-y-8"
+      >
+        {/* Hero */}
+        <section
+          className="rounded-2xl p-6 md:p-8 relative overflow-hidden border"
+          style={{
+            background:
+              "linear-gradient(135deg, rgba(255,87,34,0.12) 0%, rgba(236,72,153,0.12) 60%, rgba(139,92,246,0.12) 100%)",
+            borderColor: "var(--border)",
+          }}
+        >
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold mb-3 bg-pink-500/15 text-pink-600 dark:text-pink-400">
+                <Heart className="w-3.5 h-3.5 fill-current" />
+                Gangaram Together • Couples &amp; Friends
+              </div>
+              <h1 className="text-2xl md:text-4xl font-extrabold heading-tight mb-2">
+                Cravings Alag, Order Ek Saath.
+              </h1>
+              <p className="text-sm md:text-base" style={{ color: "var(--text-secondary)" }}>
+                Match opposite cravings, spin the wheel, pick real restaurant Date Boxes, replay
+                your favorite date order with live prices, and split the bill 50/50 on WhatsApp.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedStorefront && (
+                <Link
+                  href={`/h/${selectedStorefront.slug}`}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold border transition-all hover:opacity-90"
+                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                >
+                  <UtensilsCrossed className="w-4 h-4" /> Full Menu
+                </Link>
+              )}
+              <Link
+                href="/checkout"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:scale-[1.02]"
+                style={{ background: "var(--primary)" }}
+              >
+                <ShoppingBag className="w-4 h-4" /> Checkout ({itemCount})
+              </Link>
+            </div>
+          </div>
+
+          {/* Restaurant Picker */}
+          <div className="mt-5 pt-4 border-t flex flex-wrap items-center gap-3" style={{ borderColor: "var(--border)" }}>
+            <label htmlFor="together-restaurant-select" className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>
+              Ordering from:
+            </label>
+            {loadingStorefronts ? (
+              <span className="text-xs inline-flex items-center gap-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading live restaurants...
+              </span>
+            ) : storefronts.length === 0 ? (
+              <span className="text-xs text-amber-600 font-semibold">
+                No live restaurants available right now.
+              </span>
+            ) : (
+              <select
+                id="together-restaurant-select"
+                value={selectedMerchantId}
+                onChange={(e) => setSelectedMerchantId(e.target.value)}
+                className="px-3 py-2 rounded-xl text-sm font-semibold border outline-none"
+                style={{
+                  background: "var(--surface)",
+                  borderColor: "var(--border)",
+                  color: "var(--text)",
+                }}
+              >
+                {storefronts.map((s) => (
+                  <option key={s.merchantId} value={s.merchantId}>
+                    {s.name}
+                    {s.city ? ` (${s.city})` : ""}
+                    {!s.isOnline ? " — Currently Offline" : ""}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </section>
+
+        {/* SECTION 0: Zero-Login Shared Room (Batch 2) */}
+        <section
+          className="rounded-2xl p-5 md:p-6 border flex flex-col md:flex-row md:items-center justify-between gap-4"
+          style={{
+            background: "var(--surface)",
+            borderColor: "var(--border)",
+          }}
+        >
+          <div className="space-y-1 max-w-xl">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-violet-500/15 text-violet-600 dark:text-violet-300">
+              <Users className="w-3.5 h-3.5" /> Zero-Login · Up to 4 Guests · 45 min
+            </div>
+            <h2 className="text-lg md:text-xl font-extrabold">
+              Start a Shared Room &amp; Swipe Together
+            </h2>
+            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+              Share one WhatsApp link — your partner joins with zero login, picks dishes, taps
+              &ldquo;I&apos;ll Have That Too&rdquo;, and swipes to reveal mutual food matches.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <input
+              type="text"
+              maxLength={32}
+              value={hostName}
+              onChange={(e) => setHostName(e.target.value)}
+              placeholder="Your name (optional)"
+              className="px-3 py-2.5 rounded-xl border text-sm outline-none focus:border-[var(--primary)]"
+              style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+            />
+            <button
+              type="button"
+              disabled={creatingRoom || !selectedMerchantId}
+              onClick={handleCreateSharedRoom}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:opacity-95 disabled:opacity-50 whitespace-nowrap"
+              style={{ background: "var(--primary)" }}
+            >
+              {creatingRoom ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Users className="w-4 h-4" />
+              )}
+              Start Shared Room
+            </button>
+          </div>
+        </section>
+
+        {/* SECTION 1: Budget Date Boxes (Real Merchant Combos ₹299 / ₹499) */}
+        <section
+          className="rounded-2xl p-5 md:p-6 border"
+          style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+        >
+          <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
+            <div>
+              <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2">
+                <Gift className="w-5 h-5 text-pink-500" />
+                Budget Date Boxes (₹299 / ₹499)
+              </h2>
+              <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                Real restaurant-curated combo items with server-verified pricing &amp; stock.
+              </p>
+            </div>
+          </div>
+
+          {loadingMenu ? (
+            <div className="py-8 flex justify-center">
+              <Loader2 className="w-6 h-6 animate-spin" style={{ color: "var(--primary)" }} />
+            </div>
+          ) : budgetDateBoxes.length === 0 ? (
+            <div
+              className="rounded-xl p-5 border text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+            >
+              <div>
+                <p className="font-semibold">
+                  No ₹299 / ₹499 Date Box combos are listed by{" "}
+                  {selectedStorefront?.name ?? "this restaurant"} yet.
+                </p>
+                <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
+                  Branch managers can add real ₹299 / ₹499 Date Boxes in the Hotel Menu Editor, or
+                  you can build a custom pair below from live available dishes.
+                </p>
+              </div>
+              {selectedStorefront && (
+                <Link
+                  href={`/h/${selectedStorefront.slug}`}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white whitespace-nowrap self-start sm:self-center"
+                  style={{ background: "var(--primary)" }}
+                >
+                  Browse Full Menu <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {budgetDateBoxes.map((box) => (
+                <div
+                  key={box.id}
+                  className="rounded-xl p-4 border flex flex-col justify-between gap-3"
+                  style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-pink-500/15 text-pink-600 dark:text-pink-400">
+                        ₹{box.ourPrice} Date Box
+                      </span>
+                      <span className="text-[11px] font-semibold" style={{ color: "var(--accent)" }}>
+                        In Stock
+                      </span>
+                    </div>
+                    <h3 className="font-bold text-base mt-2">{box.name}</h3>
+                    {box.description && (
+                      <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
+                        {box.description}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleAddMenuItem(box)}
+                    className="w-full py-2.5 rounded-xl font-bold text-sm text-white transition-all hover:opacity-90"
+                    style={{ background: "var(--primary)" }}
+                  >
+                    Add Date Box · ₹{box.ourPrice}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* SECTION 2: Opposite-Craving Builder */}
+        <section
+          className="rounded-2xl p-5 md:p-6 border"
+          style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+        >
+          <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2 mb-1">
+            <Sparkles className="w-5 h-5" style={{ color: "var(--primary)" }} />
+            Opposite-Craving Builder
+          </h2>
+          <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
+            Pick two different moods — we match strictly from live available dishes at{" "}
+            {selectedStorefront?.name ?? "your selected restaurant"}.
+          </p>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
+            <div className="p-4 rounded-xl border" style={{ background: "var(--bg)", borderColor: "var(--border)" }}>
+              <p className="text-xs font-bold uppercase mb-2" style={{ color: "var(--text-secondary)" }}>
+                Person 1 Craving
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {CRAVING_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setPersonACraving(opt.key)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                      personACraving === opt.key ? "text-white" : ""
+                    }`}
+                    style={{
+                      background: personACraving === opt.key ? "var(--primary)" : "var(--surface)",
+                      borderColor: personACraving === opt.key ? "var(--primary)" : "var(--border)",
+                    }}
+                  >
+                    {opt.emoji} {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl border" style={{ background: "var(--bg)", borderColor: "var(--border)" }}>
+              <p className="text-xs font-bold uppercase mb-2" style={{ color: "var(--text-secondary)" }}>
+                Person 2 Craving
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {CRAVING_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setPersonBCraving(opt.key)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                      personBCraving === opt.key ? "text-white" : ""
+                    }`}
+                    style={{
+                      background: personBCraving === opt.key ? "#ec4899" : "var(--surface)",
+                      borderColor: personBCraving === opt.key ? "#ec4899" : "var(--border)",
+                    }}
+                  >
+                    {opt.emoji} {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {cravingMatches.suggestedPair ? (
+            <div
+              className="rounded-xl p-4 border mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              style={{ background: "rgba(255,87,34,0.06)", borderColor: "var(--primary)" }}
+            >
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider" style={{ color: "var(--primary)" }}>
+                  Suggested Duo Match
+                </p>
+                <p className="font-bold text-sm mt-1">
+                  {cravingMatches.suggestedPair[0].name} (₹{cravingMatches.suggestedPair[0].ourPrice})
+                  {" + "}
+                  {cravingMatches.suggestedPair[1].name} (₹{cravingMatches.suggestedPair[1].ourPrice})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddCravingPair}
+                className="px-4 py-2.5 rounded-xl font-bold text-xs text-white whitespace-nowrap transition-all hover:opacity-90"
+                style={{ background: "var(--primary)" }}
+              >
+                Add Pair · ₹
+                {cravingMatches.suggestedPair[0].id === cravingMatches.suggestedPair[1].id
+                  ? cravingMatches.suggestedPair[0].ourPrice
+                  : cravingMatches.suggestedPair[0].ourPrice +
+                    cravingMatches.suggestedPair[1].ourPrice}
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
+              Try another craving combination — no live items matched one of the selected tags at
+              this restaurant.
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              { title: "Matches for Person 1", list: cravingMatches.personAOptions },
+              { title: "Matches for Person 2", list: cravingMatches.personBOptions },
+            ].map((col) => (
+              <div key={col.title} className="space-y-2">
+                <p className="text-xs font-bold" style={{ color: "var(--text-secondary)" }}>
+                  {col.title} ({col.list.length})
+                </p>
+                {col.list.length === 0 ? (
+                  <p className="text-xs italic" style={{ color: "var(--text-secondary)" }}>
+                    No available matches for this tag.
+                  </p>
+                ) : (
+                  col.list.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 p-3 rounded-xl border"
+                      style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm truncate">{item.name}</p>
+                        <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                          {item.category} · ₹{item.ourPrice}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleAddMenuItem(item)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white flex-shrink-0"
+                        style={{ background: "var(--primary)" }}
+                      >
+                        + Add
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* SECTION 3 & 5 GRID: Spin-the-Wheel + Instant 50/50 Split Calculator */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Spin-the-Wheel Picker */}
+          <section
+            className="rounded-2xl p-5 md:p-6 border flex flex-col justify-between"
+            style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+          >
+            <div>
+              <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2 mb-1">
+                <Dices className="w-5 h-5 text-purple-500" />
+                Spin-the-Wheel Picker
+              </h2>
+              <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
+                100% instant in your browser — zero waiting, zero extra fees.
+              </p>
+
+              {/* Mode Switch */}
+              <div className="flex gap-2 mb-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWheelMode("food");
+                    setWheelResult(null);
+                    setWheelSelectedFood(null);
+                  }}
+                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                    wheelMode === "food" ? "text-white" : ""
+                  }`}
+                  style={{
+                    background: wheelMode === "food" ? "var(--primary)" : "var(--bg)",
+                    borderColor: wheelMode === "food" ? "var(--primary)" : "var(--border)",
+                  }}
+                >
+                  Aaj kya khayein?
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWheelMode("bill");
+                    setWheelResult(null);
+                    setWheelSelectedFood(null);
+                  }}
+                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                    wheelMode === "bill" ? "text-white" : ""
+                  }`}
+                  style={{
+                    background: wheelMode === "bill" ? "#8b5cf6" : "var(--bg)",
+                    borderColor: wheelMode === "bill" ? "#8b5cf6" : "var(--border)",
+                  }}
+                >
+                  Bill kaun dega?
+                </button>
+              </div>
+
+              {wheelMode === "bill" && (
+                <div className="grid grid-cols-2 gap-2 mb-4">
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={partnerAName}
+                    onChange={(e) => setPartnerAName(e.target.value)}
+                    placeholder="Person 1 name"
+                    className="px-3 py-2 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={partnerBName}
+                    onChange={(e) => setPartnerBName(e.target.value)}
+                    placeholder="Person 2 name"
+                    className="px-3 py-2 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                </div>
+              )}
+
+              {/* Visual Wheel */}
+              <div className="flex flex-col items-center my-4">
+                <div className="w-0 h-0 border-l-[10px] border-r-[10px] border-t-[16px] border-l-transparent border-r-transparent border-t-[var(--primary)] mb-1" />
+                <div
+                  className="w-44 h-44 rounded-full border-4 shadow-lg flex items-center justify-center relative overflow-hidden transition-transform duration-[2100ms] ease-out"
+                  style={{
+                    borderColor: "var(--border)",
+                    transform: `rotate(${wheelRotation}deg)`,
+                    background:
+                      activeWheelLabels.length > 0
+                        ? `conic-gradient(${activeWheelLabels
+                            .map((_, i) => {
+                              const start = (i * 100) / activeWheelLabels.length;
+                              const end = ((i + 1) * 100) / activeWheelLabels.length;
+                              return `${WHEEL_COLORS[i % WHEEL_COLORS.length]} ${start}% ${end}%`;
+                            })
+                            .join(", ")})`
+                        : "var(--bg)",
+                  }}
+                >
+                  <div
+                    className="w-14 h-14 rounded-full flex items-center justify-center font-extrabold text-xs shadow-md"
+                    style={{ background: "var(--surface)", color: "var(--text)" }}
+                  >
+                    SPIN
+                  </div>
+                </div>
+
+                {wheelResult && (
+                  <div
+                    className="mt-4 w-full p-3 rounded-xl border text-center"
+                    style={{ background: "var(--bg)", borderColor: "var(--primary)" }}
+                  >
+                    <p className="text-[11px] font-bold uppercase" style={{ color: "var(--text-secondary)" }}>
+                      Wheel Picked:
+                    </p>
+                    <p className="font-extrabold text-base mt-0.5">{wheelResult}</p>
+                    {wheelSelectedFood && (
+                      <button
+                        type="button"
+                        onClick={() => handleAddMenuItem(wheelSelectedFood)}
+                        className="mt-2 px-4 py-1.5 rounded-lg text-xs font-bold text-white"
+                        style={{ background: "var(--primary)" }}
+                      >
+                        Add to Cart · ₹{wheelSelectedFood.ourPrice}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSpinWheel}
+              disabled={spinning || activeWheelLabels.length === 0}
+              className="w-full py-3 rounded-xl font-bold text-sm text-white transition-all hover:opacity-90 disabled:opacity-50"
+              style={{ background: wheelMode === "food" ? "var(--primary)" : "#8b5cf6" }}
+            >
+              {spinning ? "Spinning..." : "Spin Now"}
+            </button>
+          </section>
+
+          {/* Instant 50/50 Split Calculator + WhatsApp Share */}
+          <section
+            className="rounded-2xl p-5 md:p-6 border flex flex-col justify-between"
+            style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+          >
+            <div>
+              <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2 mb-1">
+                <Share2 className="w-5 h-5 text-emerald-500" />
+                Instant 50/50 Split Calculator
+              </h2>
+              <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
+                One clean Razorpay checkout — split the bill effortlessly on WhatsApp (zero extra
+                fees or stuck refunds).
+              </p>
+
+              <div className="grid grid-cols-2 gap-3 mb-4">
+                <div>
+                  <label
+                    htmlFor="split-total-input"
+                    className="block text-xs font-bold mb-1"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Total Bill (₹)
+                  </label>
+                  <input
+                    id="split-total-input"
+                    type="number"
+                    min={1}
+                    max={50000}
+                    value={customSplitTotal}
+                    onChange={(e) => setCustomSplitTotal(e.target.value)}
+                    placeholder={String(effectiveSplitTotal)}
+                    className="w-full px-3 py-2 rounded-xl border text-sm font-bold outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="split-people-select"
+                    className="block text-xs font-bold mb-1"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Split Between
+                  </label>
+                  <select
+                    id="split-people-select"
+                    value={splitPeople}
+                    onChange={(e) => setSplitPeople(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl border text-sm font-bold outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  >
+                    {[2, 3, 4, 5, 6].map((n) => (
+                      <option key={n} value={n}>
+                        {n === 2 ? "2 People (50/50)" : `${n} Friends`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div
+                className="rounded-xl p-4 border mb-4"
+                style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center justify-between text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
+                  <span>Grand Total</span>
+                  <span className="font-bold text-sm flex items-center" style={{ color: "var(--text)" }}>
+                    <IndianRupee className="w-3.5 h-3.5" />
+                    {splitShare.split.total}
+                  </span>
+                </div>
+
+                {splitShare.split.peopleCount === 2 ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="p-3 rounded-lg border text-center" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+                      <p className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
+                        Host Share
+                      </p>
+                      <p className="text-xl font-extrabold mt-0.5" style={{ color: "var(--primary)" }}>
+                        ₹{splitShare.split.primaryShare}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-lg border text-center" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+                      <p className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
+                        Partner Share
+                      </p>
+                      <p className="text-xl font-extrabold mt-0.5 text-emerald-500">
+                        ₹{splitShare.split.partnerShare}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {splitShare.split.shares.map((amt, idx) => (
+                      <span
+                        key={idx}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold border"
+                        style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                      >
+                        P{idx + 1}: ₹{amt}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopySplit()}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm border transition-all hover:opacity-90"
+                style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+              >
+                {copiedSplit ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                {copiedSplit ? "Copied" : "Copy Text"}
+              </button>
+              <a
+                href={splitShare.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm text-white bg-emerald-600 hover:bg-emerald-500 transition-all"
+              >
+                <Share2 className="w-4 h-4" /> WhatsApp Split
+              </a>
+            </div>
+          </section>
+        </div>
+
+        {/* SECTION 4: One-Tap Replay Our Date (Live Stock & Price Revalidation) */}
+        <section
+          className="rounded-2xl p-5 md:p-6 border"
+          style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+        >
+          <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2 mb-1">
+            <RotateCcw className="w-5 h-5 text-sky-500" />
+            Replay Our Date
+          </h2>
+          <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
+            One-tap reorder from your past orders — every item is revalidated live for current
+            stock and current menu price before checkout.
+          </p>
+
+          {lastReplayReport &&
+            (lastReplayReport.removedItems.length > 0 ||
+              lastReplayReport.priceChanges.length > 0) && (
+              <div className="mb-4 p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs space-y-2">
+                <div className="font-bold flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                  <AlertCircle className="w-4 h-4" /> Live Menu Revalidation Summary
+                </div>
+                {lastReplayReport.removedItems.length > 0 && (
+                  <ul className="list-disc pl-5 space-y-0.5">
+                    {lastReplayReport.removedItems.map((r) => (
+                      <li key={r.itemId}>
+                        Removed <b>{r.name}</b> — {r.reason}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {lastReplayReport.priceChanges.length > 0 && (
+                  <ul className="list-disc pl-5 space-y-0.5">
+                    {lastReplayReport.priceChanges.map((p) => (
+                      <li key={p.itemId}>
+                        Updated <b>{p.name}</b> price: ₹{p.oldPrice} → ₹{p.newPrice}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {lastReplayReport.validItems.length > 0 && (
+                  <Link
+                    href="/checkout"
+                    className="inline-flex items-center gap-1 font-bold underline"
+                    style={{ color: "var(--primary)" }}
+                  >
+                    Proceed to Checkout with updated cart <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
+              </div>
+            )}
+
+          {!user ? (
+            <div
+              className="rounded-xl p-5 border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+            >
+              <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+                Sign in to replay one of your previous orders in 1 tap.
+              </p>
+              <Link
+                href="/login?redirect=/together"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white whitespace-nowrap self-start sm:self-center"
+                style={{ background: "var(--primary)" }}
+              >
+                Login to Replay
+              </Link>
+            </div>
+          ) : loadingPastOrders ? (
+            <div className="py-6 flex justify-center">
+              <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--primary)" }} />
+            </div>
+          ) : pastOrders.length === 0 ? (
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              No past orders found yet — place your first order and it will appear here for 1-tap
+              replays!
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {pastOrders.map((order) => (
+                <div
+                  key={order.id}
+                  className="p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm">
+                      Order #{order.id.slice(-8).toUpperCase()}
+                    </p>
+                    <p className="text-xs truncate mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                      {order.items.map((i) => `${i.qty}x ${i.name}`).join(", ")}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleReplayOrder(order)}
+                    disabled={replayingOrderId === order.id}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl font-bold text-xs text-white whitespace-nowrap disabled:opacity-60"
+                    style={{ background: "var(--primary)" }}
+                  >
+                    {replayingOrderId === order.id ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Checking Live Menu...
+                      </>
+                    ) : (
+                      <>
+                        <RotateCcw className="w-3.5 h-3.5" /> Replay Our Date
+                      </>
+                    )}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+
+      <Footer />
+      <BottomNav />
+      <FloatingCartButton />
+    </div>
+  );
+}

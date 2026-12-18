@@ -6,7 +6,8 @@ import { useMerchant } from "@/lib/contexts/MerchantContext";
 import { showToast } from "@/lib/components/common/Toast";
 import { Modal } from "@/lib/components/common/Modal";
 import { Skeleton } from "@/lib/components/common/Skeleton";
-import { Loader2, MenuSquare, Plus, Edit2, Trash2, Tag, ArrowRight, IndianRupee, Image as ImageIcon } from "lucide-react";
+import { Loader2, MenuSquare, Plus, Edit2, Trash2, Tag, ArrowRight, IndianRupee, Image as ImageIcon, Gift } from "lucide-react";
+import { DATE_BOX_PRESETS } from "@/lib/together/togetherHelpers";
 
 interface MenuItem {
   id: string;
@@ -261,16 +262,41 @@ export default function MenuEditorPage() {
             Manage categories, items, pricing, and availability.
           </p>
         </div>
-        <button
-          onClick={() => {
-            setEditingItem({ category: activeCategory || "", isAvailable: true, veg: true });
-            setItemModalOpen(true);
-          }}
-          className="flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-95 shadow-lg"
-          style={{ background: "var(--primary)" }}
-        >
-          <Plus className="w-5 h-5" /> Add New Item
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {DATE_BOX_PRESETS.map((preset) => (
+            <button
+              key={preset.price}
+              type="button"
+              onClick={() => {
+                setEditingItem({
+                  name: preset.name,
+                  category: preset.category,
+                  description: preset.description,
+                  ourPrice: preset.ourPrice,
+                  baseCost: preset.baseCost,
+                  isAvailable: true,
+                  veg: preset.veg,
+                });
+                setItemModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold border transition-all hover:opacity-90"
+              style={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)" }}
+              title={`Create a real ₹${preset.price} Date Box combo menu item`}
+            >
+              <Gift className="w-4 h-4 text-pink-500" /> + ₹{preset.price} Date Box
+            </button>
+          ))}
+          <button
+            onClick={() => {
+              setEditingItem({ category: activeCategory || "", isAvailable: true, veg: true });
+              setItemModalOpen(true);
+            }}
+            className="flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-95 shadow-lg"
+            style={{ background: "var(--primary)" }}
+          >
+            <Plus className="w-5 h-5" /> Add New Item
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-col lg:flex-row gap-6">

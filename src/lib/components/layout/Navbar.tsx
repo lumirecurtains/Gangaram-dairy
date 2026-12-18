@@ -4,7 +4,7 @@ import Link from "next/link";
 import { NavLink } from "./NavLink";
 import { useAuth, useTheme, useCart, useNotification } from "@/lib/contexts";
 import { usePathname } from "next/navigation";
-import { Store, ShoppingCart, Bell, User, Moon, Sun, LogOut, Menu, X, AlertTriangle } from "lucide-react";
+import { Store, ShoppingCart, Bell, User, Moon, Sun, LogOut, Menu, X, AlertTriangle, Heart } from "lucide-react";
 import { useState, useEffect } from "react";
 
 export function Navbar() {
@@ -65,6 +65,11 @@ export function Navbar() {
         <div className="hidden md:flex items-center gap-6">
           <NavLink href="/" className="text-sm font-medium transition-opacity" activeClassName="text-[var(--primary)]" inactiveClassName="text-[var(--text-secondary)]">
             Restaurants
+          </NavLink>
+
+          <NavLink href="/together" className="inline-flex items-center gap-1.5 text-sm font-semibold transition-opacity" activeClassName="text-[var(--primary)]" inactiveClassName="text-[var(--text-secondary)]">
+            <Heart className="w-4 h-4 text-pink-500" />
+            Together
           </NavLink>
 
           {/* Notifications */}
@@ -134,6 +139,9 @@ export function Navbar() {
       {/* Mobile Menu Panel */}
       {mobileOpen && (
         <div className="md:hidden px-4 pb-4 pt-2 space-y-2" style={{ background: "var(--surface)" }}>
+          <Link href="/together" className="flex items-center gap-2 py-2 text-sm font-semibold" onClick={() => setMobileOpen(false)}>
+            <Heart className="w-4 h-4 text-pink-500" /> Together (Couples &amp; Friends)
+          </Link>
           <Link href="/notifications" className="flex items-center gap-2 py-2 text-sm font-medium" onClick={() => setMobileOpen(false)}>
             <Bell className="w-4 h-4" /> Notifications
             {showBadge && <span className="px-1.5 py-0.5 rounded-full text-xs text-white font-bold" style={{ background: "var(--primary)" }}>{unreadCount}</span>}

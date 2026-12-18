@@ -7,7 +7,7 @@ import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { RestaurantList } from "@/lib/components/restaurant/RestaurantList";
 import { FloatingCartButton } from "@/lib/components/cart/FloatingCartButton";
-import { Loader2, Store, UtensilsCrossed, Package, ArrowRight } from "lucide-react";
+import { Loader2, Store, UtensilsCrossed, Package, ArrowRight, Heart } from "lucide-react";
 import Link from "next/link";
 
 export default function HomePage() {
@@ -100,6 +100,39 @@ export default function HomePage() {
             </div>
           </section>
         )}
+
+        {/* Couples & Friends (/together) Discovery Banner */}
+        <section className="mb-8">
+          <Link
+            href="/together"
+            className="flex items-center justify-between gap-4 p-4 md:p-5 rounded-2xl border transition-all hover:scale-[1.01] hover:shadow-md"
+            style={{
+              background:
+                "linear-gradient(135deg, rgba(255,87,34,0.10) 0%, rgba(236,72,153,0.12) 100%)",
+              borderColor: "var(--border)",
+            }}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 bg-pink-500/15 text-pink-500">
+                <Heart className="w-5 h-5 fill-current" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-extrabold text-sm md:text-base truncate">
+                  Couples &amp; Friends · Date Boxes &amp; Spin-the-Wheel
+                </p>
+                <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>
+                  Opposite cravings, ₹299/₹499 combos, Replay Our Date &amp; 50/50 Split Share
+                </p>
+              </div>
+            </div>
+            <span
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-white flex-shrink-0"
+              style={{ background: "var(--primary)" }}
+            >
+              Explore <ArrowRight className="w-3.5 h-3.5" />
+            </span>
+          </Link>
+        </section>
 
         {/* Restaurant Listing */}
         <section>
