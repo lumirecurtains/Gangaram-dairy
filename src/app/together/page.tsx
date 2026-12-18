@@ -46,6 +46,7 @@ import {
   Dices,
   AlertCircle,
   IndianRupee,
+  Users,
 } from "lucide-react";
 
 interface StorefrontSummary {
@@ -103,6 +104,54 @@ export default function TogetherPage() {
   const [customSplitTotal, setCustomSplitTotal] = useState<string>("");
   const [splitPeople, setSplitPeople] = useState<number>(2);
   const [copiedSplit, setCopiedSplit] = useState(false);
+
+  // Batch 2 Zero-Login Shared Room launcher state
+  const [hostName, setHostName] = useState<string>("");
+  const [creatingRoom, setCreatingRoom] = useState(false);
+
+  const handleCreateSharedRoom = async () => {
+    if (!selectedMerchantId) {
+      showToast("Please select a live restaurant first.", "error");
+      return;
+    }
+    setCreatingRoom(true);
+    try {
+      const res = await fetch("/api/v1/together/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          merchantId: selectedMerchantId,
+          hostName: hostName.trim() || "Host",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Could not create shared room.", "error");
+        return;
+      }
+      const createdRoomId = data.room.roomId as string;
+      const sessionPayload = {
+        guestId: data.guestCredentials.guestId,
+        guestToken: data.guestCredentials.guestToken,
+        displayName: data.guestCredentials.displayName,
+        role: "host",
+        joinToken: data.joinToken,
+      };
+      try {
+        window.sessionStorage.setItem(
+          `together_room_session_${createdRoomId}`,
+          JSON.stringify(sessionPayload)
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      router.push(`/together/room/${createdRoomId}`);
+    } catch {
+      showToast("Network error while starting room.", "error");
+    } finally {
+      setCreatingRoom(false);
+    }
+  };
 
   // Load LIVE storefronts once
   useEffect(() => {
@@ -467,6 +516,53 @@ export default function TogetherPage() {
                 ))}
               </select>
             )}
+          </div>
+        </section>
+
+        {/* SECTION 0: Zero-Login Shared Room (Batch 2) */}
+        <section
+          className="rounded-2xl p-5 md:p-6 border flex flex-col md:flex-row md:items-center justify-between gap-4"
+          style={{
+            background: "var(--surface)",
+            borderColor: "var(--border)",
+          }}
+        >
+          <div className="space-y-1 max-w-xl">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-violet-500/15 text-violet-600 dark:text-violet-300">
+              <Users className="w-3.5 h-3.5" /> Zero-Login · Up to 4 Guests · 45 min
+            </div>
+            <h2 className="text-lg md:text-xl font-extrabold">
+              Start a Shared Room &amp; Swipe Together
+            </h2>
+            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+              Share one WhatsApp link — your partner joins with zero login, picks dishes, taps
+              &ldquo;I&apos;ll Have That Too&rdquo;, and swipes to reveal mutual food matches.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <input
+              type="text"
+              maxLength={32}
+              value={hostName}
+              onChange={(e) => setHostName(e.target.value)}
+              placeholder="Your name (optional)"
+              className="px-3 py-2.5 rounded-xl border text-sm outline-none focus:border-[var(--primary)]"
+              style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+            />
+            <button
+              type="button"
+              disabled={creatingRoom || !selectedMerchantId}
+              onClick={handleCreateSharedRoom}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:opacity-95 disabled:opacity-50 whitespace-nowrap"
+              style={{ background: "var(--primary)" }}
+            >
+              {creatingRoom ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Users className="w-4 h-4" />
+              )}
+              Start Shared Room
+            </button>
           </div>
         </section>
 

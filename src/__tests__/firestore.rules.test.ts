@@ -977,4 +977,75 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       );
     });
   });
+
+  describe("/together Batch 2 & 3 — togetherRooms & partnerShare Lockdown", () => {
+    it("denies all direct client reads and writes on togetherRooms for anon, customer, staff, rider, and super_admin", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "togetherRooms", "room-test-1"), {
+          merchantId: "demo-merchant-1",
+          joinTokenHash: "deadbeef",
+          memberCount: 1,
+          actionCount: 0,
+        });
+      });
+
+      const anon = testEnv.unauthenticatedContext().firestore();
+      const customer = testEnv.authenticatedContext("cust-1", {}).firestore();
+      const staff = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const rider = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superAdmin = testEnv.authenticatedContext("super-1", { super_admin: true }).firestore();
+
+      for (const db of [anon, customer, staff, rider, superAdmin]) {
+        await assertFails(getDoc(doc(db, "togetherRooms", "room-test-1")));
+        await assertFails(
+          setDoc(doc(db, "togetherRooms", "room-new-1"), {
+            merchantId: "demo-merchant-1",
+          })
+        );
+        await assertFails(
+          updateDoc(doc(db, "togetherRooms", "room-test-1"), {
+            actionCount: 0,
+          })
+        );
+        await assertFails(deleteDoc(doc(db, "togetherRooms", "room-test-1")));
+      }
+    });
+
+    it("denies all direct client reads and writes on orders/{orderId}/private/partnerShare", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "orders", "order-partner-1"), {
+          userId: "cust-1",
+          merchantId: "demo-merchant-1",
+          status: "preparing",
+        });
+        await setDoc(doc(ctx.firestore(), "orders", "order-partner-1", "private", "partnerShare"), {
+          userId: "cust-1",
+          tokenHash: "0123456789abcdef",
+          surpriseNote: "Secret note",
+        });
+      });
+
+      const anon = testEnv.unauthenticatedContext().firestore();
+      const owner = testEnv.authenticatedContext("cust-1", {}).firestore();
+      const staff = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superAdmin = testEnv.authenticatedContext("super-1", { super_admin: true }).firestore();
+
+      for (const db of [anon, owner, staff, superAdmin]) {
+        await assertFails(
+          getDoc(doc(db, "orders", "order-partner-1", "private", "partnerShare"))
+        );
+        await assertFails(
+          setDoc(doc(db, "orders", "order-partner-1", "private", "partnerShare"), {
+            tokenHash: "tampered",
+          })
+        );
+      }
+    });
+  });
 });

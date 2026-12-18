@@ -1,0 +1,761 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { NextRequest } from "next/server";
+import { Timestamp } from "firebase-admin/firestore";
+
+// ---- In-memory Firestore mock supporting doc(), collection(), get(), set(), create(), update(), runTransaction() ----
+
+type DocData = Record<string, unknown>;
+
+const store = new Map<string, DocData>();
+let forceTransactionError = false;
+
+function clone<T>(val: T): T {
+  if (val === null || val === undefined || typeof val !== "object") return val;
+  if (val instanceof Timestamp) return val;
+  if (Array.isArray(val)) return val.map((v) => clone(v)) as unknown as T;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    out[k] = clone(v);
+  }
+  return out as T;
+}
+
+function applyIncrement(target: DocData, patch: DocData): DocData {
+  const next = clone(target);
+  for (const [k, v] of Object.entries(patch)) {
+    if (
+      v &&
+      typeof v === "object" &&
+      "operand" in (v as Record<string, unknown>) &&
+      typeof (v as { operand?: unknown }).operand === "number"
+    ) {
+      next[k] = Number(next[k] ?? 0) + Number((v as { operand: number }).operand);
+    } else {
+      next[k] = clone(v);
+    }
+  }
+  return next;
+}
+
+function makeDocRef(path: string) {
+  return {
+    path,
+    id: path.split("/").pop() ?? "",
+    collection(sub: string) {
+      return makeCollectionRef(`${path}/${sub}`);
+    },
+    async get() {
+      const data = store.get(path);
+      return {
+        exists: data !== undefined,
+        id: path.split("/").pop() ?? "",
+        data: () => (data !== undefined ? clone(data) : undefined),
+      };
+    },
+    async create(data: DocData) {
+      if (store.has(path)) throw new Error(`Document already exists: ${path}`);
+      store.set(path, clone(data));
+    },
+    async set(data: DocData, opts?: { merge?: boolean }) {
+      if (opts?.merge && store.has(path)) {
+        store.set(path, { ...clone(store.get(path)!), ...clone(data) });
+      } else {
+        store.set(path, clone(data));
+      }
+    },
+    async update(patch: DocData) {
+      if (!store.has(path)) throw new Error(`Document does not exist: ${path}`);
+      store.set(path, applyIncrement(store.get(path)!, patch));
+    },
+  };
+}
+
+function makeCollectionRef(path: string) {
+  return {
+    doc(id: string) {
+      return makeDocRef(`${path}/${id}`);
+    },
+  };
+}
+
+const mockDb = {
+  collection: (name: string) => makeCollectionRef(name),
+  doc: (fullPath: string) => makeDocRef(fullPath),
+  async runTransaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
+    if (forceTransactionError) {
+      throw new Error("Simulated Firestore failure");
+    }
+    const tx = {
+      get: (ref: ReturnType<typeof makeDocRef>) => ref.get(),
+      create: (ref: ReturnType<typeof makeDocRef>, data: DocData) => {
+        if (store.has(ref.path)) throw new Error("ALREADY_EXISTS");
+        store.set(ref.path, clone(data));
+      },
+      set: (ref: ReturnType<typeof makeDocRef>, data: DocData, opts?: { merge?: boolean }) => {
+        if (opts?.merge && store.has(ref.path)) {
+          store.set(ref.path, { ...clone(store.get(ref.path)!), ...clone(data) });
+        } else {
+          store.set(ref.path, clone(data));
+        }
+      },
+      update: (ref: ReturnType<typeof makeDocRef>, patch: DocData) => {
+        if (!store.has(ref.path)) throw new Error("NOT_FOUND");
+        store.set(ref.path, applyIncrement(store.get(ref.path)!, patch));
+      },
+    };
+    return fn(tx);
+  },
+};
+
+let mockAuthUser: { uid: string; isSuperAdmin: boolean } = {
+  uid: "customer-owner-1",
+  isSuperAdmin: false,
+};
+
+vi.mock("@/lib/firebaseAdmin", () => ({
+  getAdminApp: vi.fn(),
+}));
+
+vi.mock("firebase-admin/firestore", async () => {
+  const actual = await vi.importActual<typeof import("firebase-admin/firestore")>(
+    "firebase-admin/firestore"
+  );
+  return {
+    ...actual,
+    getFirestore: () => mockDb,
+    FieldValue: {
+      increment: (n: number) => ({ operand: n }),
+    },
+  };
+});
+
+vi.mock("@/lib/api/verifyAuth", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api/verifyAuth")>(
+    "@/lib/api/verifyAuth"
+  );
+  return {
+    ...actual,
+    verifyAuth: vi.fn(async () => ({
+      uid: mockAuthUser.uid,
+      isSuperAdmin: mockAuthUser.isSuperAdmin,
+      isSupportAgent: false,
+      isHotelAdmin: false,
+      isMerchantStaff: false,
+      isRider: false,
+    })),
+  };
+});
+
+import { POST as createRoomPOST } from "../rooms/route";
+import { POST as joinRoomPOST } from "../rooms/[roomId]/join/route";
+import { GET as getRoomGET } from "../rooms/[roomId]/route";
+import { POST as actionRoomPOST } from "../rooms/[roomId]/actions/route";
+import {
+  GET as partnerShareGET,
+  POST as partnerSharePOST,
+  DELETE as partnerShareDELETE,
+} from "../../orders/[id]/partner-share/route";
+import { POST as partnerTrackPOST } from "../partner-track/route";
+import { resetLocalRateLimitCacheForTests } from "@/lib/together/roomServer";
+import { sanitizeSurpriseNote } from "@/lib/together/trackingMagic";
+
+function seedMerchantAndMenus(merchantId = "demo-merchant-1") {
+  store.set(`merchants/${merchantId}`, {
+    onboardingStatus: "LIVE",
+    isFrozen: false,
+    name: "Gangaram Restaurant",
+  });
+  store.set(`storefronts/${merchantId}`, {
+    onboardingStatus: "LIVE",
+    isOnline: true,
+    name: "Gangaram Restaurant",
+  });
+  for (let i = 1; i <= 6; i++) {
+    store.set(`merchants/${merchantId}/menus/dish-${i}`, {
+      name: `Dish ${i}`,
+      ourPrice: 100 + i * 20,
+      isAvailable: true,
+      category: "Main",
+    });
+  }
+  store.set(`merchants/other-merchant-2/menus/foreign-dish-1`, {
+    name: "Foreign Dish",
+    ourPrice: 250,
+    isAvailable: true,
+    category: "Main",
+  });
+}
+
+function makeJsonReq(url: string, method: string, body?: unknown, headers?: Record<string, string>) {
+  return new NextRequest(url, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      "x-forwarded-for": "203.0.113.10",
+      ...(headers ?? {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
+describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () => {
+  beforeEach(() => {
+    store.clear();
+    forceTransactionError = false;
+    resetLocalRateLimitCacheForTests();
+    delete process.env.TOGETHER_ENABLED;
+    delete process.env.TOGETHER_MAX_ROOMS_PER_HOUR;
+    delete process.env.TOGETHER_MAX_ROOMS_PER_IP_HOUR;
+    mockAuthUser = { uid: "customer-owner-1", isSuperAdmin: false };
+    seedMerchantAndMenus();
+  });
+
+  afterEach(() => {
+    delete process.env.TOGETHER_ENABLED;
+    delete process.env.TOGETHER_MAX_ROOMS_PER_HOUR;
+    delete process.env.TOGETHER_MAX_ROOMS_PER_IP_HOUR;
+  });
+
+  it("enforces room capability authorization, strips stored hashes, and blocks guest impersonation", async () => {
+    const createRes = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", {
+        merchantId: "demo-merchant-1",
+        hostName: "Aarav",
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    const roomId: string = created.room.roomId;
+    const joinToken: string = created.joinToken;
+    const hostCreds = created.guestCredentials;
+
+    // Raw capability hashes must NEVER leak in API response
+    const serialized = JSON.stringify(created.room);
+    expect(serialized).not.toContain("tokenHash");
+    expect(serialized).not.toContain("joinTokenHash");
+
+    // Stored room must NOT contain raw joinToken or raw guestToken
+    const rawStored = JSON.stringify(store.get(`togetherRooms/${roomId}`));
+    expect(rawStored).not.toContain(joinToken);
+    expect(rawStored).not.toContain(hostCreds.guestToken);
+
+    // Invalid join token rejected
+    const badJoinRes = await joinRoomPOST(
+      makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
+        joinToken: "wrong-token-00000000000000000000",
+        displayName: "Intruder",
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(badJoinRes.status).toBe(403);
+
+    // Valid partner join
+    const joinRes = await joinRoomPOST(
+      makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
+        joinToken,
+        displayName: "Diya",
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(joinRes.status).toBe(200);
+    const joined = await joinRes.json();
+    const partnerCreds = joined.guestCredentials;
+
+    // Wrong guestToken for host rejected
+    const badGet = await getRoomGET(
+      new NextRequest(`http://localhost/api/v1/together/rooms/${roomId}`, {
+        headers: {
+          "x-together-guest-id": hostCreds.guestId,
+          "x-together-guest-token": partnerCreds.guestToken,
+        },
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(badGet.status).toBe(403);
+
+    // Guest A cannot spoof Guest B in action payload
+    const spoofRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        {
+          actionId: "action_spoof_0001",
+          guestId: hostCreds.guestId,
+          type: "ADD_ITEM",
+          itemId: "dish-1",
+        },
+        {
+          "x-together-guest-id": partnerCreds.guestId,
+          "x-together-guest-token": partnerCreds.guestToken,
+        }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(spoofRes.status).toBe(403);
+
+    // Host adds dish-1, partner CANNOT remove host's dish-1, partner CAN "I'll Have That Too"
+    const addRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "action_add_host_001", type: "ADD_ITEM", itemId: "dish-1", qty: 1 },
+        {
+          "x-together-guest-id": hostCreds.guestId,
+          "x-together-guest-token": hostCreds.guestToken,
+        }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(addRes.status).toBe(200);
+
+    const partnerRemoveHostRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "action_rm_other_001", type: "REMOVE_ITEM", itemId: "dish-1" },
+        {
+          "x-together-guest-id": partnerCreds.guestId,
+          "x-together-guest-token": partnerCreds.guestToken,
+        }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(partnerRemoveHostRes.status).toBe(404);
+
+    const copyRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        {
+          actionId: "action_copy_00001",
+          type: "COPY_PARTNER_ITEM",
+          itemId: "dish-1",
+          sourceGuestId: hostCreds.guestId,
+        },
+        {
+          "x-together-guest-id": partnerCreds.guestId,
+          "x-together-guest-token": partnerCreds.guestToken,
+        }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(copyRes.status).toBe(200);
+    const copiedData = await copyRes.json();
+    expect(copiedData.room.items).toHaveLength(2);
+    expect(
+      copiedData.room.items.some(
+        (i: { guestId: string; copiedFromGuestId: string | null }) =>
+          i.guestId === partnerCreds.guestId && i.copiedFromGuestId === hostCreds.guestId
+      )
+    ).toBe(true);
+  });
+
+  it("enforces max 4 guests, max 30 actions, duplicate action replay protection, and 410 expiry", async () => {
+    const createRes = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", {
+        merchantId: "demo-merchant-1",
+      })
+    );
+    const { room, joinToken, guestCredentials: host } = await createRes.json();
+    const roomId = room.roomId as string;
+
+    // 3 more guests join (total 4)
+    for (let i = 2; i <= 4; i++) {
+      const r = await joinRoomPOST(
+        makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
+          joinToken,
+          displayName: `Guest ${i}`,
+        }),
+        { params: Promise.resolve({ roomId }) }
+      );
+      expect(r.status).toBe(200);
+    }
+
+    // 5th guest blocked with 409 ROOM_FULL
+    const fifth = await joinRoomPOST(
+      makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
+        joinToken,
+        displayName: "Guest 5",
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(fifth.status).toBe(409);
+
+    // Replay / duplicate actionId protection
+    const firstAct = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "dup_action_id_12345", type: "ADD_ITEM", itemId: "dish-1", qty: 1 },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(firstAct.status).toBe(200);
+    expect((await firstAct.json()).room.actionCount).toBe(1);
+
+    const replayAct = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "dup_action_id_12345", type: "ADD_ITEM", itemId: "dish-1", qty: 1 },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(replayAct.status).toBe(200);
+    const replayJson = await replayAct.json();
+    expect(replayJson.deduplicated).toBe(true);
+    expect(replayJson.room.actionCount).toBe(1);
+
+    // Action cap = 30
+    const roomDoc = store.get(`togetherRooms/${roomId}`)!;
+    roomDoc.actionCount = 30;
+    const capRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "action_over_cap_001", type: "ADD_ITEM", itemId: "dish-2", qty: 1 },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(capRes.status).toBe(429);
+
+    // Expired room returns 410 on GET and POST
+    roomDoc.actionCount = 5;
+    roomDoc.expiresAt = Timestamp.fromMillis(Date.now() - 1000);
+    const expiredGet = await getRoomGET(
+      new NextRequest(`http://localhost/api/v1/together/rooms/${roomId}`, {
+        headers: {
+          "x-together-guest-id": host.guestId,
+          "x-together-guest-token": host.guestToken,
+        },
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(expiredGet.status).toBe(410);
+
+    const expiredAction = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "action_after_expiry", type: "ADD_ITEM", itemId: "dish-2", qty: 1 },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(expiredAction.status).toBe(410);
+  });
+
+  it("enforces 5-swipe batching, mutual-only match visibility, and cross-merchant item isolation", async () => {
+    const createRes = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", {
+        merchantId: "demo-merchant-1",
+      })
+    );
+    const { room, joinToken, guestCredentials: host } = await createRes.json();
+    const roomId = room.roomId as string;
+
+    const joinRes = await joinRoomPOST(
+      makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
+        joinToken,
+        displayName: "Partner",
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    const { guestCredentials: partner } = await joinRes.json();
+
+    // Non-final batch of 1 swipe is rejected (enforces 5-per-write batching)
+    const singleSwipeRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        {
+          actionId: "swipe_single_reject1",
+          type: "SWIPE_BATCH",
+          swipes: [{ itemId: "dish-1", decision: "like" }],
+        },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(singleSwipeRes.status).toBe(400);
+
+    // Cross-merchant menu item rejected
+    const foreignItemRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "add_foreign_item_01", type: "ADD_ITEM", itemId: "foreign-dish-1" },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(foreignItemRes.status).toBe(400);
+
+    // Cross-merchant merchantId tampering rejected with 403
+    const mismatchMerchantRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        {
+          actionId: "wrong_merchant_0001",
+          merchantId: "other-merchant-2",
+          type: "ADD_ITEM",
+          itemId: "dish-1",
+        },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(mismatchMerchantRes.status).toBe(403);
+
+    // Host submits 5-swipe batch (likes dish-1 and dish-2) -> still ZERO matches until partner likes
+    const hostSwipeRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        {
+          actionId: "host_swipe_batch_01",
+          type: "SWIPE_BATCH",
+          swipes: [
+            { itemId: "dish-1", decision: "like" },
+            { itemId: "dish-2", decision: "like" },
+            { itemId: "dish-3", decision: "pass" },
+            { itemId: "dish-4", decision: "pass" },
+            { itemId: "dish-5", decision: "pass" },
+          ],
+        },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(hostSwipeRes.status).toBe(200);
+    expect((await hostSwipeRes.json()).room.matches).toEqual([]);
+
+    // Partner submits 5-swipe batch (likes dish-2 and dish-3) -> ONLY dish-2 matches!
+    const partnerSwipeRes = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        {
+          actionId: "part_swipe_batch_01",
+          type: "SWIPE_BATCH",
+          swipes: [
+            { itemId: "dish-1", decision: "pass" },
+            { itemId: "dish-2", decision: "like" },
+            { itemId: "dish-3", decision: "like" },
+            { itemId: "dish-4", decision: "pass" },
+            { itemId: "dish-5", decision: "pass" },
+          ],
+        },
+        { "x-together-guest-id": partner.guestId, "x-together-guest-token": partner.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(partnerSwipeRes.status).toBe(200);
+    expect((await partnerSwipeRes.json()).room.matches).toEqual(["dish-2"]);
+  });
+
+  it("fails closed when TOGETHER_ENABLED=false and enforces per-IP + global room creation caps", async () => {
+    process.env.TOGETHER_ENABLED = "false";
+    const disabledCreate = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", {
+        merchantId: "demo-merchant-1",
+      })
+    );
+    expect(disabledCreate.status).toBe(503);
+
+    delete process.env.TOGETHER_ENABLED;
+    process.env.TOGETHER_MAX_ROOMS_PER_IP_HOUR = "2";
+    process.env.TOGETHER_MAX_ROOMS_PER_HOUR = "3";
+
+    const r1 = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", { merchantId: "demo-merchant-1" })
+    );
+    const r2 = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", { merchantId: "demo-merchant-1" })
+    );
+    const r3SameIp = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", { merchantId: "demo-merchant-1" })
+    );
+    expect(r1.status).toBe(201);
+    expect(r2.status).toBe(201);
+    expect(r3SameIp.status).toBe(429);
+
+    // Different IP gets 3rd global slot, 4th global slot blocked
+    const r3OtherIp = await createRoomPOST(
+      makeJsonReq(
+        "http://localhost/api/v1/together/rooms",
+        "POST",
+        { merchantId: "demo-merchant-1" },
+        { "x-forwarded-for": "198.51.100.22" }
+      )
+    );
+    const r4GlobalCap = await createRoomPOST(
+      makeJsonReq(
+        "http://localhost/api/v1/together/rooms",
+        "POST",
+        { merchantId: "demo-merchant-1" },
+        { "x-forwarded-for": "198.51.100.23" }
+      )
+    );
+    expect(r3OtherIp.status).toBe(201);
+    expect(r4GlobalCap.status).toBe(429);
+
+    // Quota check fails CLOSED if Firestore throws
+    forceTransactionError = true;
+    const failClosedRes = await createRoomPOST(
+      makeJsonReq(
+        "http://localhost/api/v1/together/rooms",
+        "POST",
+        { merchantId: "demo-merchant-1" },
+        { "x-forwarded-for": "198.51.100.99" }
+      )
+    );
+    expect(failClosedRes.status).toBe(503);
+  });
+
+  it("enforces Batch 3 partner tracking token security, zero PII/PIN leakage, expiry, and revocation", async () => {
+    const orderId = "order_safe_partner_1";
+    store.set(`orders/${orderId}`, {
+      userId: "customer-owner-1",
+      merchantId: "demo-merchant-1",
+      status: "out_for_delivery",
+      riderId: "rider-secret-99",
+      customerName: "Private Customer Name",
+      deliveryPinHash: "salt:supersecrethash",
+      deliveryAddress: {
+        flat: "Flat 402",
+        street: "Secret Street",
+        city: "Begusarai",
+        pincode: "851101",
+      },
+      paymentId: "pay_live_secret123",
+      razorpayOrderId: "order_rzp_secret123",
+      grandTotal: 499,
+      orderNotes: "Ring bell quietly",
+      updatedAt: Timestamp.now(),
+    });
+    store.set(`orders/${orderId}/private/secrets`, { deliveryPin: "7391" });
+    store.set(`orders/${orderId}/private/customerContact`, {
+      customerName: "Private Customer Name",
+      customerPhone: "+919876543210",
+    });
+
+    // Surprise note sanitization rules
+    expect(sanitizeSurpriseNote("<b>Hello</b> ❤️")).toEqual({ ok: true, value: "bHello/b ❤️" });
+    expect(sanitizeSurpriseNote("x".repeat(201)).ok).toBe(false);
+
+    // Non-owner cannot create or inspect share link
+    mockAuthUser = { uid: "stranger-uid", isSuperAdmin: false };
+    const strangerPost = await partnerSharePOST(
+      makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "POST", {
+        surpriseNote: "Hi!",
+      }),
+      { params: Promise.resolve({ id: orderId }) }
+    );
+    expect(strangerPost.status).toBe(403);
+
+    // Order owner creates partner tracking link with surprise note
+    mockAuthUser = { uid: "customer-owner-1", isSuperAdmin: false };
+    const createShare = await partnerSharePOST(
+      makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "POST", {
+        surpriseNote: "Khana aa raha hai — smile please! ❤️",
+      }),
+      { params: Promise.resolve({ id: orderId }) }
+    );
+    expect(createShare.status).toBe(201);
+    const { shareToken } = await createShare.json();
+    expect(typeof shareToken).toBe("string");
+
+    // Stored doc holds ONLY tokenHash, never raw secret
+    const storedShare = store.get(`orders/${orderId}/private/partnerShare`)!;
+    expect(typeof storedShare.tokenHash).toBe("string");
+    expect(JSON.stringify(storedShare)).not.toContain(shareToken.split(".")[1]);
+
+    // Order ID alone MUST NOT authorize partner tracking
+    const orderIdOnly = await partnerTrackPOST(
+      makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
+        token: orderId,
+      })
+    );
+    expect(orderIdOnly.status).toBe(403);
+
+    // Valid token returns ONLY safe public status, surpriseNote, and static trivia — ZERO PII/PIN
+    const trackRes = await partnerTrackPOST(
+      makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
+        token: shareToken,
+      })
+    );
+    expect(trackRes.status).toBe(200);
+    expect(trackRes.headers.get("cache-control")).toContain("no-store");
+    expect(trackRes.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(trackRes.headers.get("x-robots-tag")).toContain("noindex");
+
+    const payload = await trackRes.json();
+    expect(Object.keys(payload).sort()).toEqual([
+      "expiresAt",
+      "status",
+      "statusLabel",
+      "surpriseNote",
+      "trivia",
+      "updatedAt",
+    ]);
+    expect(payload.status).toBe("out_for_delivery");
+    expect(payload.surpriseNote).toBe("Khana aa raha hai — smile please! ❤️");
+    expect(Array.isArray(payload.trivia)).toBe(true);
+
+    const payloadText = JSON.stringify(payload);
+    for (const forbidden of [
+      "7391",
+      "deliveryPin",
+      "supersecrethash",
+      "+919876543210",
+      "Private Customer Name",
+      "Flat 402",
+      "Secret Street",
+      "851101",
+      "pay_live_secret123",
+      "order_rzp_secret123",
+      "rider-secret-99",
+      "customer-owner-1",
+      "demo-merchant-1",
+      orderId,
+      "Ring bell quietly",
+    ]) {
+      expect(payloadText).not.toContain(forbidden);
+    }
+
+    // Expired token returns 410
+    storedShare.expiresAt = Timestamp.fromMillis(Date.now() - 1000);
+    const expiredTrack = await partnerTrackPOST(
+      makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
+        token: shareToken,
+      })
+    );
+    expect(expiredTrack.status).toBe(410);
+
+    // Restore expiry, then revoke via owner DELETE -> returns 403/410
+    storedShare.expiresAt = Timestamp.fromMillis(Date.now() + 60_000);
+    const revokeRes = await partnerShareDELETE(
+      makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "DELETE"),
+      { params: Promise.resolve({ id: orderId }) }
+    );
+    expect(revokeRes.status).toBe(200);
+
+    const statusAfterRevoke = await partnerShareGET(
+      makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "GET"),
+      { params: Promise.resolve({ id: orderId }) }
+    );
+    expect((await statusAfterRevoke.json()).active).toBe(false);
+
+    const revokedTrack = await partnerTrackPOST(
+      makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
+        token: shareToken,
+      })
+    );
+    expect(revokedTrack.status).toBe(403);
+  });
+});

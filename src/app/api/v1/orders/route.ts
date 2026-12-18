@@ -20,6 +20,7 @@ import {
   sanitizeCustomerName,
   sanitizeCustomerPhone,
 } from "@/lib/kitchen/chefOwnership";
+import { sanitizeSurpriseNote } from "@/lib/together/trackingMagic";
 
 export async function POST(request: NextRequest) {
   try {
@@ -35,7 +36,7 @@ export async function POST(request: NextRequest) {
     try { body = await request.json(); } catch {
       return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
     }
-    const { items, merchantId, deliveryAddress, couponCode, orderNotes } = body ?? {};
+    const { items, merchantId, deliveryAddress, couponCode, orderNotes, surpriseNote } = body ?? {};
     if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
       return NextResponse.json({ error: "Cart is empty or invalid" }, { status: 400 });
     }
@@ -53,6 +54,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: orderNotesCheck.error }, { status: 400 });
     }
     const sanitizedOrderNotes = orderNotesCheck.value;
+    const surpriseNoteCheck = sanitizeSurpriseNote(surpriseNote);
+    if (!surpriseNoteCheck.ok) {
+      return NextResponse.json({ error: surpriseNoteCheck.error }, { status: 400 });
+    }
+    const sanitizedSurpriseNote = surpriseNoteCheck.value;
 
     const seen = new Set<string>();
     const validatedItemNotes: Array<string | null> = [];
@@ -77,6 +83,7 @@ export async function POST(request: NextRequest) {
       deliveryAddress: Object.fromEntries(Object.entries(deliveryAddress).sort(([a], [b]) => a.localeCompare(b))),
       couponCode: couponCode?.trim().toUpperCase() ?? null,
       orderNotes: sanitizedOrderNotes,
+      surpriseNote: sanitizedSurpriseNote,
     });
     const fingerprint = crypto.createHash("sha256").update(canonical).digest("hex");
     const idemRef = db.collection("idempotencyKeys").doc(`${user.uid}_${idempotencyKey}`);
@@ -99,6 +106,7 @@ export async function POST(request: NextRequest) {
     const orderRef = db.collection("orders").doc();
     const privateRef = orderRef.collection("private").doc("secrets");
     const contactRef = orderRef.collection("private").doc("customerContact");
+    const partnerShareRef = orderRef.collection("private").doc("partnerShare");
     const userRef = db.collection("users").doc(user.uid);
     const merchantRef = db.collection("merchants").doc(merchantId);
     const storefrontRef = db.collection("storefronts").doc(merchantId);
@@ -196,6 +204,17 @@ export async function POST(request: NextRequest) {
         customerPhone,
         snapshotAt: now,
       });
+      if (sanitizedSurpriseNote) {
+        tx.create(partnerShareRef, {
+          userId: user.uid,
+          tokenHash: null,
+          surpriseNote: sanitizedSurpriseNote,
+          revokedAt: null,
+          expiresAt: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
       tx.set(idemRef, { key: idempotencyKey, uid: user.uid, operation: "orders:create", fingerprint, status: "completed", result, createdAt: now, updatedAt: now, ttl: Timestamp.fromMillis(now.toMillis() + 86400000) });
       committed = result;
     });

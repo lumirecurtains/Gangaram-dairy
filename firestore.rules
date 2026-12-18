@@ -143,6 +143,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /togetherRooms/{roomId} {
+      allow read, write: if false; // Strictly server-side Admin SDK APIs with capability tokens
+    }
+
     match /{path=**} {
       match /roleAssignments/{document} { allow read: if request.auth.token.super_admin == true; allow write: if false; }
       match /platformMetrics/{document} { allow read: if request.auth.token.super_admin == true; allow write: if false; }

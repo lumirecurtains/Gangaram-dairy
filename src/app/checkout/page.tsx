@@ -19,6 +19,10 @@ import {
   MAX_ORDER_NOTES_LENGTH,
 } from "@/lib/kitchen/chefOwnership";
 import { composeOrderNotesWithDiscreet } from "@/lib/together/togetherHelpers";
+import {
+  MAX_SURPRISE_NOTE_LENGTH,
+  SURPRISE_NOTE_PRESETS,
+} from "@/lib/together/trackingMagic";
 
 interface AddressFields {
   flat: string;
@@ -94,6 +98,7 @@ export default function CheckoutPage() {
   const [validatingCoupon, setValidatingCoupon] = useState(false);
   const [orderNotes, setOrderNotes] = useState("");
   const [discreetMode, setDiscreetMode] = useState(false);
+  const [surpriseNote, setSurpriseNote] = useState("");
   const [itemNotes, setItemNotes] = useState<Record<string, string>>({});
 
 
@@ -175,6 +180,7 @@ export default function CheckoutPage() {
         deliveryAddress: address,
         couponCode: discountPercent > 0 ? couponCode.trim().toUpperCase() : null,
         orderNotes: normalizedOrderNotes,
+        surpriseNote: surpriseNote.trim() || null,
       };
       const fingerprint = JSON.stringify(payload);
       if (!orderAttempt.current || orderAttempt.current.fingerprint !== fingerprint) {
@@ -200,6 +206,7 @@ export default function CheckoutPage() {
           deliveryAddress: address,
           couponCode: payload.couponCode ?? undefined,
           orderNotes: payload.orderNotes ?? undefined,
+          surpriseNote: payload.surpriseNote ?? undefined,
         }),
       });
       clearTimeout(timeoutId);
@@ -342,6 +349,40 @@ export default function CheckoutPage() {
                 </span>
               </span>
             </label>
+
+            {/* Digital Surprise Note (Optional — Batch 3 Tracking Magic) */}
+            <div className="mt-3 pt-3 border-t" style={{ borderColor: "var(--border)" }}>
+              <label
+                htmlFor="digital-surprise-note"
+                className="block text-xs font-semibold mb-1"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                Digital Surprise Note for Partner Tracking (Optional · max {MAX_SURPRISE_NOTE_LENGTH} chars)
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {SURPRISE_NOTE_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setSurpriseNote(preset)}
+                    className="px-2.5 py-1 rounded-full text-[11px] font-medium border hover:border-[var(--primary)] transition-colors"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  >
+                    {preset.slice(0, 34)}…
+                  </button>
+                ))}
+              </div>
+              <textarea
+                id="digital-surprise-note"
+                rows={2}
+                maxLength={MAX_SURPRISE_NOTE_LENGTH}
+                value={surpriseNote}
+                onChange={(e) => setSurpriseNote(e.target.value)}
+                placeholder="Write a sweet Hinglish note shown ONLY on your safe partner tracking link..."
+                className="w-full px-3 py-2 rounded-lg border text-xs outline-none focus:border-[var(--primary)] resize-none"
+                style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+              />
+            </div>
           </div>
         </div>
 
