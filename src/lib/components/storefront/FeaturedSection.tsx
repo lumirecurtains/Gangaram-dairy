@@ -4,29 +4,42 @@ import { useState, useEffect } from "react";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { collection, query, where, getDocs, orderBy } from "firebase/firestore";
 import { MenuItemCard } from "@/lib/components/menu/MenuItemCard";
+import {
+  getFeaturedBadgeLabel,
+  type FeaturedSectionRecord,
+} from "@/lib/storefront/storefrontHelpers";
 import { Sparkles, TrendingUp, Flame, ChefHat, Star } from "lucide-react";
 
 interface FeaturedSectionProps {
   merchantId: string;
   merchantName: string;
   menuItems: any[]; // The full loaded menu catalogue
+  sections?: FeaturedSectionRecord[];
+  loading?: boolean;
 }
 
-interface FeaturedSectionData {
-  id: string;
-  name: string;
-  sectionType: string;
-  itemIds: string[];
-  priority: number;
-}
-
-export function FeaturedSection({ merchantId, merchantName, menuItems }: FeaturedSectionProps) {
-  const [sections, setSections] = useState<FeaturedSectionData[]>([]);
-  const [loading, setLoading] = useState(true);
+export function FeaturedSection({
+  merchantId,
+  merchantName,
+  menuItems,
+  sections: providedSections,
+  loading: providedLoading,
+}: FeaturedSectionProps) {
+  const [fetchedSections, setFetchedSections] = useState<FeaturedSectionRecord[]>([]);
+  const [fetchedLoading, setFetchedLoading] = useState(providedSections === undefined);
 
   useEffect(() => {
+    // Avoid duplicate Firestore reads whenever parent supplies preloaded sections
+    if (providedSections !== undefined) {
+      return;
+    }
+
+    let active = true;
     async function loadSections() {
-      if (!merchantId) return;
+      if (!merchantId) {
+        if (active) setFetchedLoading(false);
+        return;
+      }
       try {
         const db = getFirebaseFirestore();
         const q = query(
@@ -35,51 +48,70 @@ export function FeaturedSection({ merchantId, merchantName, menuItems }: Feature
           orderBy("priority", "desc")
         );
         const snap = await getDocs(q);
-        const fetched = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as FeaturedSectionData));
-        setSections(fetched);
+        if (!active) return;
+        const fetched = snap.docs.map(
+          (doc) => ({ id: doc.id, ...doc.data() }) as FeaturedSectionRecord
+        );
+        setFetchedSections(fetched);
       } catch (err) {
         console.error("Failed to load featured sections", err);
       } finally {
-        setLoading(false);
+        if (active) setFetchedLoading(false);
       }
     }
-    loadSections();
-  }, [merchantId]);
+    void loadSections();
+    return () => {
+      active = false;
+    };
+  }, [merchantId, providedSections]);
+
+  const sections = providedSections ?? fetchedSections;
+  const loading = providedSections !== undefined ? Boolean(providedLoading) : fetchedLoading;
 
   if (loading || sections.length === 0 || menuItems.length === 0) return null;
 
   const getSectionIcon = (type: string) => {
     switch (type) {
-      case "best_seller": return <Star className="w-5 h-5 text-yellow-500 fill-yellow-500" />;
-      case "trending": return <TrendingUp className="w-5 h-5 text-blue-500" />;
-      case "todays_special": return <Flame className="w-5 h-5 text-orange-500" />;
-      case "chefs_recommendation": return <ChefHat className="w-5 h-5 text-purple-500" />;
-      default: return <Sparkles className="w-5 h-5 text-green-500" />;
+      case "best_seller":
+        return <Star className="w-5 h-5 text-yellow-500 fill-yellow-500" aria-hidden="true" />;
+      case "trending":
+        return <TrendingUp className="w-5 h-5 text-blue-500" aria-hidden="true" />;
+      case "todays_special":
+        return <Flame className="w-5 h-5 text-orange-500" aria-hidden="true" />;
+      case "chefs_recommendation":
+        return <ChefHat className="w-5 h-5 text-purple-500" aria-hidden="true" />;
+      default:
+        return <Sparkles className="w-5 h-5 text-green-500" aria-hidden="true" />;
     }
   };
 
   return (
     <div className="space-y-8 pb-4">
-      {sections.map(section => {
-        // Resolve references against the loaded menu array
-        // Filters out any products that were deleted from the menu or marked unavailable
+      {sections.map((section) => {
+        if (section.isActive === false || !Array.isArray(section.itemIds)) return null;
+
         const populatedItems = section.itemIds
-          .map(id => menuItems.find(m => m.id === id))
-          .filter(item => item && item.isAvailable);
+          .map((id) => menuItems.find((m) => m.id === id))
+          .filter((item) => item && item.isAvailable);
 
         if (populatedItems.length === 0) return null;
 
+        const badgeLabel = getFeaturedBadgeLabel(section.sectionType);
+
         return (
-          <div key={section.id} className="pt-2">
-            <h2 className="text-xl font-bold flex items-center gap-2 mb-4">
+          <section key={section.id} className="pt-2" aria-label={section.name}>
+            <h2 className="text-xl font-bold flex items-center gap-2 mb-4 heading-tight">
               {getSectionIcon(section.sectionType)}
               {section.name}
             </h2>
-            
-            {/* Horizontal scroll snapping grid for featured items */}
+
+            {/* Horizontal scroll snapping carousel for featured items */}
             <div className="flex overflow-x-auto gap-4 pb-4 scrollbar-none snap-x snap-mandatory">
-              {populatedItems.map(item => (
-                <div key={item.id} className="min-w-[280px] md:min-w-[320px] snap-center flex-shrink-0">
+              {populatedItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="w-[280px] sm:w-[300px] snap-start flex-shrink-0"
+                >
                   <MenuItemCard
                     itemId={item.id}
                     name={item.name}
@@ -94,11 +126,13 @@ export function FeaturedSection({ merchantId, merchantName, menuItems }: Feature
                     baseCost={item.baseCost}
                     hotelProfit={item.hotelProfit}
                     isAvailable={item.isAvailable}
+                    badgeLabel={badgeLabel}
+                    variant="vertical"
                   />
                 </div>
               ))}
             </div>
-          </div>
+          </section>
         );
       })}
     </div>

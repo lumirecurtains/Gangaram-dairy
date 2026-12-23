@@ -1,0 +1,244 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { IndianRupee } from "lucide-react";
+import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
+
+export type DishCardVariant = "vertical" | "compact";
+
+export interface DishCardShellProps {
+  id?: string;
+  name: string;
+  description?: string;
+  ourPrice: number;
+  aggregatorPrice?: number | null;
+  imageUrl?: string | null;
+  veg?: boolean;
+  isAvailable?: boolean;
+  isHighlighted?: boolean;
+  badgeLabel?: string | null;
+  metaLabel?: string | null;
+  variant?: DishCardVariant;
+  actionSlot: ReactNode;
+}
+
+export function DishCardShell({
+  id,
+  name,
+  description,
+  ourPrice,
+  aggregatorPrice = null,
+  imageUrl,
+  veg = true,
+  isAvailable = true,
+  isHighlighted = false,
+  badgeLabel = null,
+  metaLabel = null,
+  variant = "vertical",
+  actionSlot,
+}: DishCardShellProps) {
+  const savings =
+    typeof aggregatorPrice === "number" && aggregatorPrice > ourPrice
+      ? aggregatorPrice - ourPrice
+      : 0;
+  const fallbackVariant = veg ? "veg" : "non_veg";
+
+  const highlightClasses = isHighlighted
+    ? "ring-2 ring-[var(--primary)] ring-offset-2 scale-[1.01] shadow-glow z-10"
+    : "";
+
+  const baseClasses = `relative overflow-hidden rounded-2xl transition-[transform,box-shadow] duration-200 ease-out ${
+    !isAvailable ? "opacity-75" : "hover:-translate-y-0.5 hover:shadow-md"
+  } ${highlightClasses}`;
+
+  const vegBadge = (
+    <span
+      className="w-4 h-4 rounded-sm border-2 flex items-center justify-center flex-shrink-0"
+      style={{ borderColor: veg ? "var(--accent)" : "var(--error)" }}
+      role="img"
+      aria-label={veg ? "Vegetarian" : "Non-vegetarian"}
+    >
+      <span
+        className="w-2 h-2 rounded-full"
+        style={{ background: veg ? "var(--accent)" : "var(--error)" }}
+        aria-hidden="true"
+      />
+    </span>
+  );
+
+  const priceBlock = (
+    <div className="flex items-center gap-2 flex-wrap">
+      <span
+        className="inline-flex items-center font-bold text-base tabular-nums"
+        aria-label={`₹${ourPrice}`}
+      >
+        <IndianRupee className="w-3.5 h-3.5" aria-hidden="true" />
+        {ourPrice}
+      </span>
+      {savings > 0 && aggregatorPrice !== null && (
+        <>
+          <span
+            className="inline-flex items-center text-xs line-through tabular-nums"
+            style={{ color: "var(--text-secondary)" }}
+            aria-hidden="true"
+          >
+            <IndianRupee className="w-3 h-3" />
+            {aggregatorPrice}
+          </span>
+          <span
+            className="text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums"
+            style={{ background: "var(--accent-light)", color: "var(--accent)" }}
+          >
+            Save ₹{savings}
+          </span>
+        </>
+      )}
+    </div>
+  );
+
+  if (variant === "compact") {
+    return (
+      <article
+        id={id}
+        className={`${baseClasses} flex gap-3.5 p-3.5`}
+        style={{
+          background: "var(--surface)",
+          border: `1px solid ${isHighlighted ? "var(--primary)" : "var(--border)"}`,
+        }}
+        aria-label={`${name}, ₹${ourPrice}${!isAvailable ? ", currently unavailable" : ""}`}
+      >
+        {!isAvailable && (
+          <div className="absolute inset-0 z-10 sold-out-stripes rounded-2xl pointer-events-none" />
+        )}
+
+        <div
+          className="relative w-24 h-24 rounded-xl flex-shrink-0 overflow-hidden"
+          style={{ background: "var(--surface-muted)" }}
+        >
+          <SafeFoodImage
+            src={imageUrl}
+            alt={name}
+            sizes="96px"
+            fallbackVariant={fallbackVariant}
+            className="object-cover"
+          />
+          {!isAvailable && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/50">
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold text-white bg-black/75">
+                Sold Out
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+          <div>
+            {badgeLabel && (
+              <span
+                className="inline-block mb-1 px-2 py-0.5 rounded-full text-[11px] font-bold"
+                style={{ background: "var(--warning-light)", color: "var(--warning)" }}
+              >
+                {badgeLabel}
+              </span>
+            )}
+            <div className="flex items-center gap-2">
+              {vegBadge}
+              <h3 className="font-semibold text-sm sm:text-base truncate">{name}</h3>
+            </div>
+            {metaLabel && (
+              <p className="text-xs mt-0.5 truncate" style={{ color: "var(--text-secondary)" }}>
+                {metaLabel}
+              </p>
+            )}
+            {description && (
+              <p
+                className="text-xs sm:text-sm line-clamp-2 mt-1"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {description}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            {priceBlock}
+            <div className="relative z-20 flex-shrink-0">{actionSlot}</div>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <article
+      id={id}
+      className={`${baseClasses} flex flex-col h-full`}
+      style={{
+        background: "var(--surface)",
+        border: `1px solid ${isHighlighted ? "var(--primary)" : "var(--border)"}`,
+      }}
+      aria-label={`${name}, ₹${ourPrice}${!isAvailable ? ", currently unavailable" : ""}`}
+    >
+      {!isAvailable && (
+        <div className="absolute inset-0 z-10 sold-out-stripes rounded-2xl pointer-events-none" />
+      )}
+
+      {/* 16:10 Media */}
+      <div
+        className="relative aspect-[16/10] w-full overflow-hidden"
+        style={{ background: "var(--surface-muted)" }}
+      >
+        <SafeFoodImage
+          src={imageUrl}
+          alt={name}
+          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+          fallbackVariant={fallbackVariant}
+          className="object-cover"
+        />
+        {badgeLabel && (
+          <span
+            className="absolute top-2.5 left-2.5 z-10 px-2.5 py-1 rounded-full text-xs font-bold shadow-sm"
+            style={{ background: "var(--surface)", color: "var(--warning)", border: "1px solid var(--border)" }}
+          >
+            {badgeLabel}
+          </span>
+        )}
+        {!isAvailable && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/45">
+            <span className="px-3 py-1 rounded-full text-xs font-bold text-white bg-black/75">
+              Sold Out
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Body */}
+      <div className="p-4 flex-1 flex flex-col">
+        <div className="flex items-start gap-2 mb-1.5">
+          <div className="mt-0.5">{vegBadge}</div>
+          <h3 className="font-bold text-base leading-snug line-clamp-2">{name}</h3>
+        </div>
+
+        {metaLabel && (
+          <p className="text-xs mb-1.5" style={{ color: "var(--text-secondary)" }}>
+            {metaLabel}
+          </p>
+        )}
+
+        {description && (
+          <p
+            className="text-sm leading-relaxed line-clamp-2 mb-3"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {description}
+          </p>
+        )}
+
+        <div className="mt-auto pt-3 border-t flex items-center justify-between gap-2 flex-wrap" style={{ borderColor: "var(--border)" }}>
+          {priceBlock}
+          <div className="relative z-20 flex-shrink-0">{actionSlot}</div>
+        </div>
+      </div>
+    </article>
+  );
+}

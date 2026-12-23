@@ -5,8 +5,9 @@ import { useAuth } from "@/lib/contexts";
 import { useMerchant } from "@/lib/contexts/MerchantContext";
 import { showToast } from "@/lib/components/common/Toast";
 import { Modal } from "@/lib/components/common/Modal";
-import { Skeleton } from "@/lib/components/common/Skeleton";
-import { Loader2, MenuSquare, Plus, Edit2, Trash2, Tag, ArrowRight, IndianRupee, Image as ImageIcon, Gift } from "lucide-react";
+import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
+import { validateMenuImageUrl } from "@/lib/hotel/menuValidation";
+import { Loader2, MenuSquare, Plus, Edit2, Trash2, Tag, ArrowRight, IndianRupee, Gift } from "lucide-react";
 import { DATE_BOX_PRESETS } from "@/lib/together/togetherHelpers";
 
 interface MenuItem {
@@ -77,28 +78,51 @@ export default function MenuEditorPage() {
 
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingItem?.name || !editingItem?.category) return showToast("Name and Category required", "error");
+    if (!editingItem?.name?.trim() || !editingItem?.category?.trim()) {
+      return showToast("Name and Category required", "error");
+    }
+
+    const baseCost = Number(editingItem.baseCost);
+    const ourPrice = Number(editingItem.ourPrice);
+    if (!Number.isFinite(ourPrice) || ourPrice < 0) {
+      return showToast("Selling Price must be a valid number >= 0", "error");
+    }
+    if (!Number.isFinite(baseCost) || baseCost < 0) {
+      return showToast("Base Cost must be a valid number >= 0", "error");
+    }
+
+    const imageCheck = validateMenuImageUrl(editingItem.imageUrl ?? "");
+    if (!imageCheck.ok) {
+      return showToast(imageCheck.error, "error");
+    }
+
+    const aggregatorPrice =
+      editingItem.aggregatorPrice !== undefined &&
+      editingItem.aggregatorPrice !== null &&
+      String(editingItem.aggregatorPrice) !== ""
+        ? Number(editingItem.aggregatorPrice)
+        : null;
+    if (aggregatorPrice !== null && (!Number.isFinite(aggregatorPrice) || aggregatorPrice < 0)) {
+      return showToast("Aggregator Price must be a valid number >= 0", "error");
+    }
 
     setSaving(true);
     try {
       const token = await user?.getIdToken();
-      
-      // Compute hotelProfit if missing
-      const baseCost = Number(editingItem.baseCost || 0);
-      const ourPrice = Number(editingItem.ourPrice || 0);
-      const hotelProfit = ourPrice - baseCost;
 
       const payload = {
-        ...editingItem,
+        name: editingItem.name.trim(),
+        category: editingItem.category.trim(),
         ourPrice,
         baseCost,
-        hotelProfit,
-        aggregatorPrice: editingItem.aggregatorPrice ? Number(editingItem.aggregatorPrice) : null,
-        sortOrder: Number(editingItem.sortOrder || 0),
+        aggregatorPrice,
+        sortOrder: Number.isFinite(Number(editingItem.sortOrder))
+          ? Number(editingItem.sortOrder)
+          : 0,
         isAvailable: editingItem.isAvailable ?? true,
         veg: editingItem.veg ?? true,
         description: editingItem.description || "",
-        imageUrl: editingItem.imageUrl || "",
+        imageUrl: imageCheck.data,
       };
 
       const res = await fetch("/api/v1/hotel/menu", {
@@ -248,7 +272,9 @@ export default function MenuEditorPage() {
     );
   }
 
-  const activeItems = items.filter(i => i.category === activeCategory).sort((a,b) => a.sortOrder - b.sortOrder);
+  const activeItems = items
+    .filter((i) => i.category === activeCategory)
+    .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
 
   return (
     <div className="p-4 md:p-6 max-w-6xl mx-auto w-full pb-24">
@@ -381,11 +407,13 @@ export default function MenuEditorPage() {
               {activeItems.map(item => (
                 <div key={item.id} className="flex gap-4 p-4 rounded-xl border transition-all" style={{ background: "var(--surface)", borderColor: "var(--border)", opacity: item.isAvailable ? 1 : 0.6 }}>
                   <div className="w-20 h-20 rounded-lg flex-shrink-0 bg-[var(--bg)] border border-[var(--border)] flex items-center justify-center overflow-hidden relative">
-                    {item.imageUrl ? (
-                      <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <ImageIcon className="w-6 h-6 opacity-30" />
-                    )}
+                    <SafeFoodImage
+                      src={item.imageUrl}
+                      alt={item.name}
+                      sizes="80px"
+                      fallbackVariant={item.veg ? "veg" : "non_veg"}
+                      className="object-cover"
+                    />
                     {!item.isAvailable && (
                       <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white text-[10px] font-bold">
                         OUT
@@ -443,12 +471,12 @@ export default function MenuEditorPage() {
 
             <div>
               <label className="block text-xs font-semibold mb-1">Name *</label>
-              <input type="text" required value={editingItem.name || ""} onChange={e => setEditingItem(p => ({...p, name: e.target.value}))} className="w-full p-2.5 rounded-lg border text-sm outline-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
+              <input type="text" required value={editingItem.name || ""} onChange={e => setEditingItem(p => ({...p, name: e.target.value}))} className="w-full p-2.5 rounded-lg border text-sm" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
             </div>
 
             <div>
               <label className="block text-xs font-semibold mb-1">Category *</label>
-              <input type="text" required value={editingItem.category || ""} onChange={e => setEditingItem(p => ({...p, category: e.target.value}))} list="category-list" className="w-full p-2.5 rounded-lg border text-sm outline-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
+              <input type="text" required value={editingItem.category || ""} onChange={e => setEditingItem(p => ({...p, category: e.target.value}))} list="category-list" className="w-full p-2.5 rounded-lg border text-sm" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
               <datalist id="category-list">
                 {categories.map(c => <option key={c} value={c} />)}
               </datalist>
@@ -456,31 +484,43 @@ export default function MenuEditorPage() {
 
             <div>
               <label className="block text-xs font-semibold mb-1">Description</label>
-              <textarea rows={2} value={editingItem.description || ""} onChange={e => setEditingItem(p => ({...p, description: e.target.value}))} className="w-full p-2.5 rounded-lg border text-sm outline-none resize-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
+              <textarea rows={2} value={editingItem.description || ""} onChange={e => setEditingItem(p => ({...p, description: e.target.value}))} className="w-full p-2.5 rounded-lg border text-sm resize-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">Selling Price *</label>
-                <input type="number" min="0" required value={editingItem.ourPrice ?? ""} onChange={e => setEditingItem(p => ({...p, ourPrice: Number(e.target.value)}))} className="w-full p-2.5 rounded-lg border text-sm outline-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
+                <input type="number" min="0" required value={editingItem.ourPrice ?? ""} onChange={e => setEditingItem(p => ({...p, ourPrice: e.target.value === "" ? undefined : Number(e.target.value)}))} className="w-full p-2.5 rounded-lg border text-sm" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Base Cost *</label>
-                <input type="number" min="0" required value={editingItem.baseCost ?? ""} onChange={e => setEditingItem(p => ({...p, baseCost: Number(e.target.value)}))} className="w-full p-2.5 rounded-lg border text-sm outline-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
+                <input type="number" min="0" required value={editingItem.baseCost ?? ""} onChange={e => setEditingItem(p => ({...p, baseCost: e.target.value === "" ? undefined : Number(e.target.value)}))} className="w-full p-2.5 rounded-lg border text-sm" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Aggregator Price (Optional)</label>
-                <input type="number" min="0" value={editingItem.aggregatorPrice ?? ""} onChange={e => setEditingItem(p => ({...p, aggregatorPrice: e.target.value ? Number(e.target.value) : null}))} className="w-full p-2.5 rounded-lg border text-sm outline-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
+                <input type="number" min="0" value={editingItem.aggregatorPrice ?? ""} onChange={e => setEditingItem(p => ({...p, aggregatorPrice: e.target.value ? Number(e.target.value) : null}))} className="w-full p-2.5 rounded-lg border text-sm" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Sort Order</label>
-                <input type="number" value={editingItem.sortOrder ?? 0} onChange={e => setEditingItem(p => ({...p, sortOrder: Number(e.target.value)}))} className="w-full p-2.5 rounded-lg border text-sm outline-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
+                <input type="number" value={editingItem.sortOrder ?? 0} onChange={e => setEditingItem(p => ({...p, sortOrder: Number(e.target.value)}))} className="w-full p-2.5 rounded-lg border text-sm" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold mb-1">Image URL</label>
-              <input type="url" value={editingItem.imageUrl || ""} onChange={e => setEditingItem(p => ({...p, imageUrl: e.target.value}))} className="w-full p-2.5 rounded-lg border text-sm outline-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} placeholder="https://..." />
+              <label htmlFor="menu-image-url" className="block text-xs font-semibold mb-1">Image URL (HTTPS only)</label>
+              <input
+                id="menu-image-url"
+                type="url"
+                value={editingItem.imageUrl || ""}
+                onChange={e => setEditingItem(p => ({...p, imageUrl: e.target.value}))}
+                className="w-full p-2.5 rounded-lg border text-sm"
+                style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                placeholder="https://images.unsplash.com/..."
+                aria-describedby="menu-image-url-hint"
+              />
+              <p id="menu-image-url-hint" className="text-[11px] mt-1" style={{ color: "var(--text-secondary)" }}>
+                Optional. Use a public https:// image URL without credentials. Leave blank to show the default dish icon.
+              </p>
             </div>
 
             <label className="flex items-center gap-2 mt-2 cursor-pointer">

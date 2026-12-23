@@ -7,6 +7,10 @@ import type { Metadata } from "next";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore } from "firebase-admin/firestore";
 import RestaurantPageClient from "./RestaurantPageClient";
+import {
+  mergeStorefrontLayoutConfig,
+  type PlatformLayoutDefaults,
+} from "@/lib/storefront/storefrontHelpers";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -26,6 +30,8 @@ interface StorefrontDoc {
   brandColor?: string | null;
   ogImageUrl?: string | null;
   onboardingStatus: string;
+  averageRating?: number;
+  reviewCount?: number;
   seoIndexable?: boolean;
   metaTitleOverride?: string | null;
   metaDescriptionOverride?: string | null;
@@ -158,6 +164,8 @@ export default async function RestaurantDetailPage({ params }: PageProps) {
     priceForTwo: number | null;
     promoBanner: string | null;
     onboardingStatus: string;
+    averageRating?: number;
+    reviewCount?: number;
     layoutConfig?: {
       showHeroBanner?: boolean;
       showSearch?: boolean;
@@ -171,7 +179,7 @@ export default async function RestaurantDetailPage({ params }: PageProps) {
 
   let initialError: string | null = null;
 
-  let platformConfig: any = null;
+  let platformConfig: PlatformLayoutDefaults | null = null;
 
   try {
     getAdminApp();
@@ -187,7 +195,15 @@ export default async function RestaurantDetailPage({ params }: PageProps) {
     ]);
 
     if (platformSnap.exists) {
-      platformConfig = platformSnap.data();
+      const pData = platformSnap.data() ?? {};
+      platformConfig = {
+        bannersEnabled:
+          typeof pData.bannersEnabled === "boolean" ? pData.bannersEnabled : undefined,
+        couponsEnabled:
+          typeof pData.couponsEnabled === "boolean" ? pData.couponsEnabled : undefined,
+        featuredEnabled:
+          typeof pData.featuredEnabled === "boolean" ? pData.featuredEnabled : undefined,
+      };
     }
 
     if (snapshot.empty) {
@@ -197,7 +213,7 @@ export default async function RestaurantDetailPage({ params }: PageProps) {
       const data = doc.data() as StorefrontDoc;
       initialStorefront = {
         id: doc.id,
-        merchantId: doc.id,
+        merchantId: data.merchantId || doc.id,
         name: data.name,
         slug: data.slug,
         city: data.city,
@@ -208,19 +224,10 @@ export default async function RestaurantDetailPage({ params }: PageProps) {
         priceForTwo: data.priceForTwo ?? null,
         promoBanner: data.promoBanner ?? null,
         onboardingStatus: data.onboardingStatus,
-        layoutConfig: data.layoutConfig,
+        averageRating: typeof data.averageRating === "number" ? data.averageRating : undefined,
+        reviewCount: typeof data.reviewCount === "number" ? data.reviewCount : undefined,
+        layoutConfig: mergeStorefrontLayoutConfig(data.layoutConfig, platformConfig),
       };
-      
-      // Merge platform defaults
-      if (platformConfig) {
-        if (!initialStorefront.layoutConfig) initialStorefront.layoutConfig = {};
-        
-        // Priority: Merchant Override (data.layoutConfig) -> Global Default (platformConfig) -> Built-in Default (true)
-        initialStorefront.layoutConfig.showHeroBanner = data.layoutConfig?.showHeroBanner ?? platformConfig.bannersEnabled ?? true;
-        initialStorefront.layoutConfig.showCouponSlot = data.layoutConfig?.showCouponSlot ?? platformConfig.couponsEnabled ?? true;
-        initialStorefront.layoutConfig.showFeaturedSection = data.layoutConfig?.showFeaturedSection ?? platformConfig.featuredEnabled ?? true;
-        // Campaigns don't have a direct layout slot, but the platform config dictates their active loading via the client side
-      }
     }
   } catch {
     initialError = "Failed to load restaurant";
@@ -230,6 +237,7 @@ export default async function RestaurantDetailPage({ params }: PageProps) {
     <RestaurantPageClient
       initialStorefront={initialStorefront}
       initialError={initialError}
+      initialPlatformConfig={platformConfig}
     />
   );
 }
