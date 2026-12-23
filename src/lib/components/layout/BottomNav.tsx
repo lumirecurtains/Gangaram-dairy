@@ -10,32 +10,48 @@ export function BottomNav() {
   const { user } = useAuth();
   const { itemCount, openCartDrawer } = useCart();
   const { unreadCount, loading } = useNotification();
-  const pathname = usePathname();
+  const pathname = usePathname() || "/";
 
-  const baseClass = "flex flex-col items-center gap-0.5 text-[11px] font-medium transition-opacity";
+  const baseClass =
+    "flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-1 gap-0.5 text-[11px] font-medium rounded-lg transition-opacity";
   const activeClass = "text-[var(--primary)] opacity-100";
-  const inactiveClass = "opacity-70 hover:opacity-100";
+  const inactiveClass = "opacity-75 hover:opacity-100";
+  const isAlertsActive =
+    pathname === "/notifications" || pathname.startsWith("/notifications/");
 
   return (
     <nav
+      aria-label="Bottom navigation"
       className="md:hidden fixed bottom-0 left-0 right-0 z-50 h-16 border-t glass"
       style={{ borderColor: "var(--border)" }}
     >
-      <div className="h-full flex items-center justify-around px-2">
+      <div className="h-full flex items-center justify-around px-1">
         <NavLink href="/" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-          <Store className="w-5 h-5" />
-          Home
+          <Store className="w-5 h-5" aria-hidden="true" />
+          <span>Home</span>
         </NavLink>
 
         <NavLink href="/together" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-          <Heart className="w-5 h-5 text-pink-500" />
-          Together
+          <Heart className="w-5 h-5 text-pink-500" aria-hidden="true" />
+          <span>Together</span>
         </NavLink>
 
-        <button onClick={openCartDrawer} className="relative flex flex-col items-center gap-0.5 text-xs font-medium transition-opacity opacity-70 hover:opacity-100" style={{ color: "var(--text)" }} aria-label={`Open cart, ${itemCount} items`}>
-          <ShoppingCart className="w-5 h-5" />
+        <button
+          type="button"
+          onClick={openCartDrawer}
+          className={`relative ${baseClass} ${inactiveClass}`}
+          style={{ color: "var(--text)" }}
+          aria-label={`Open cart, ${itemCount} items`}
+        >
+          <ShoppingCart className="w-5 h-5" aria-hidden="true" />
           <span aria-hidden="true">Cart</span>
-          <span aria-hidden="true" className={`absolute -top-1 right-0 w-4 h-4 rounded-full text-white text-[10px] flex items-center justify-center transition-all duration-300 ${itemCount > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"}`} style={{ background: "var(--primary)" }}>
+          <span
+            aria-hidden="true"
+            className={`absolute top-0.5 right-1 w-4 h-4 rounded-full text-white text-[10px] flex items-center justify-center transition-all duration-300 ${
+              itemCount > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"
+            }`}
+            style={{ background: "var(--primary)" }}
+          >
             {itemCount > 9 ? "9+" : itemCount}
           </span>
           <span className="sr-only" aria-live="polite" aria-atomic="true">
@@ -44,30 +60,41 @@ export function BottomNav() {
         </button>
 
         <NavLink href="/orders" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-          <Package className="w-5 h-5" />
-          Orders
+          <Package className="w-5 h-5" aria-hidden="true" />
+          <span>Orders</span>
         </NavLink>
 
-        <NavLink href="/notifications" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass} aria-label={`Alerts, ${unreadCount} unread`}>
+        <Link
+          href="/notifications"
+          className={`${baseClass} ${isAlertsActive ? activeClass : inactiveClass}`}
+          aria-label={`Alerts, ${unreadCount} unread`}
+          aria-current={isAlertsActive ? "page" : undefined}
+        >
           <div className="relative">
-            <Bell className="w-5 h-5" />
-            <span aria-hidden="true" className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full transition-all duration-300 ${!loading && unreadCount > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"}`} style={{ background: "var(--primary)" }} />
+            <Bell className="w-5 h-5" aria-hidden="true" />
+            <span
+              aria-hidden="true"
+              className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full transition-all duration-300 ${
+                !loading && unreadCount > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"
+              }`}
+              style={{ background: "var(--primary)" }}
+            />
           </div>
           <span aria-hidden="true">Alerts</span>
           <span className="sr-only" aria-live="polite" aria-atomic="true">
             {unreadCount} unread alerts
           </span>
-        </NavLink>
+        </Link>
 
         {user ? (
           <NavLink href="/profile" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-            <User className="w-5 h-5" />
-            Profile
+            <User className="w-5 h-5" aria-hidden="true" />
+            <span>Profile</span>
           </NavLink>
         ) : (
           <NavLink href="/login" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-            <LogIn className="w-5 h-5" />
-            Login
+            <LogIn className="w-5 h-5" aria-hidden="true" />
+            <span>Login</span>
           </NavLink>
         )}
       </div>

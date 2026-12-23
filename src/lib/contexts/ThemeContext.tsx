@@ -1,39 +1,142 @@
 "use client";
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
-type Theme = "light" | "dark";
+export type Theme = "light" | "dark";
+export const THEME_STORAGE_KEY = "gangaram-theme";
+
 interface ThemeContextType {
   theme: Theme;
   toggleTheme: () => void;
+}
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+interface DocumentRootLike {
+  classList: {
+    add(token: string): void;
+    remove(token: string): void;
+  };
+}
+
+/**
+ * Strictly parses a stored theme string.
+ * Only exact "light" or "dark" is accepted; anything else defaults safely to "light".
+ */
+export function parseStoredTheme(raw: unknown): Theme {
+  return raw === "dark" ? "dark" : "light";
+}
+
+/**
+ * Safely reads the saved theme from storage, degrading to "light" if storage
+ * is unavailable, throws, is empty, or holds an invalid value.
+ */
+export function readStoredTheme(storage?: Pick<StorageLike, "getItem"> | null): Theme {
+  try {
+    const target =
+      storage !== undefined
+        ? storage
+        : typeof window !== "undefined"
+          ? window.localStorage
+          : null;
+    if (!target || typeof target.getItem !== "function") {
+      return "light";
+    }
+    return parseStoredTheme(target.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return "light";
+  }
+}
+
+/**
+ * Safely persists the theme to storage. Never throws if storage is unavailable
+ * or rejects writes (e.g., private browsing, SecurityError, QuotaExceededError).
+ */
+export function writeStoredTheme(
+  theme: Theme,
+  storage?: Pick<StorageLike, "setItem"> | null
+): boolean {
+  const normalized = parseStoredTheme(theme);
+  try {
+    const target =
+      storage !== undefined
+        ? storage
+        : typeof window !== "undefined"
+          ? window.localStorage
+          : null;
+    if (!target || typeof target.setItem !== "function") {
+      return false;
+    }
+    target.setItem(THEME_STORAGE_KEY, normalized);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Applies strictly the `.dark` class (or removes it) on the document root (`<html>`).
+ * Invalid values can never be injected as CSS class names.
+ */
+export function applyThemeToDocument(
+  theme: Theme,
+  docRoot?: DocumentRootLike | null
+): void {
+  const normalized = parseStoredTheme(theme);
+  const root =
+    docRoot !== undefined
+      ? docRoot
+      : typeof document !== "undefined"
+        ? document.documentElement
+        : null;
+  if (!root?.classList) return;
+
+  if (normalized === "dark") {
+    root.classList.add("dark");
+  } else {
+    root.classList.remove("dark");
+  }
+}
+
+/**
+ * Synchronizes the document root class from storage and returns the resolved theme.
+ */
+export function initThemeFromStorage(
+  storage?: Pick<StorageLike, "getItem"> | null,
+  docRoot?: DocumentRootLike | null
+): Theme {
+  const resolved = readStoredTheme(storage);
+  applyThemeToDocument(resolved, docRoot);
+  return resolved;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>("light");
-  const [mounted, setMounted] = useState(false);
+  const themeRef = useRef<Theme>("light");
 
   useEffect(() => {
-    setMounted(true);
-    const stored = localStorage.getItem("gangaram-theme") as Theme | null;
-    if (stored) {
-      setThemeState(stored);
-    }
+    const resolved = initThemeFromStorage();
+    themeRef.current = resolved;
+    // Sync React context state with the pre-paint document theme on mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setThemeState(resolved);
   }, []);
 
-  const toggleTheme = () => {
-    const next = theme === "light" ? "dark" : "light";
+  const toggleTheme = useCallback(() => {
+    const next: Theme = themeRef.current === "light" ? "dark" : "light";
+    themeRef.current = next;
     setThemeState(next);
-    localStorage.setItem("gangaram-theme", next);
-  };
-
-  if (!mounted) {
-    return <div style={{ visibility: "hidden" }}>{children}</div>;
-  }
+    applyThemeToDocument(next);
+    writeStoredTheme(next);
+  }, []);
 
   return (
     <ThemeContext.Provider value={{ theme, toggleTheme }}>
-      <div className={theme}>{children}</div>
+      {children}
     </ThemeContext.Provider>
   );
 }
