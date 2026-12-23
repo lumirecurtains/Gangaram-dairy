@@ -244,7 +244,7 @@ export default function CheckoutPage() {
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar />
-        <main id="main-content" className="flex-1 flex items-center justify-center px-4">
+        <main id="main-content" tabIndex={-1} className="flex-1 flex items-center justify-center px-4 focus:outline-none">
           <div className="text-center">
             <h2 className="text-xl font-bold mb-2 heading-tight">Login to checkout</h2>
             <Link href="/login" className="text-sm font-medium" style={{ color: "var(--primary)" }}>Go to login</Link>
@@ -258,7 +258,7 @@ export default function CheckoutPage() {
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar />
-        <main className="flex-1 flex items-center justify-center px-4">
+        <main id="main-content" tabIndex={-1} className="flex-1 flex items-center justify-center px-4 focus:outline-none">
           <div className="text-center">
             <CartIcon className="w-20 h-20 mx-auto mb-4 opacity-20" style={{ color: "var(--text-secondary)" }} />
             <h2 className="text-xl font-bold mb-2 heading-tight">Your cart is empty</h2>
@@ -275,10 +275,15 @@ export default function CheckoutPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
+      <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 focus:outline-none">
         <div className="flex items-center gap-3 mb-6">
-          <Link href="/cart" className="p-2 rounded-lg hover:opacity-80 active:scale-[0.98]" style={{ color: "var(--text-secondary)" }}>
-            <ArrowLeft className="w-5 h-5" />
+          <Link
+            href="/cart"
+            aria-label="Back to cart"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
           </Link>
           <h1 className="text-2xl font-bold heading-tight">Checkout</h1>
         </div>

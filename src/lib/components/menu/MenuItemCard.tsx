@@ -59,7 +59,7 @@ export const MenuItemCard = memo(function MenuItemCard({
     if (!isAvailable) return;
     setAnimating(true);
     addItem(
-      { itemId, name, ourPrice, aggregatorPrice, baseCost, hotelProfit, qty: 1, imageUrl },
+      { itemId, name, ourPrice, aggregatorPrice, baseCost, hotelProfit, qty: 1, imageUrl, veg },
       merchantId,
       merchantName
     );
@@ -79,6 +79,7 @@ export const MenuItemCard = memo(function MenuItemCard({
     baseCost,
     hotelProfit,
     imageUrl,
+    veg,
     merchantId,
     merchantName,
     addItem,

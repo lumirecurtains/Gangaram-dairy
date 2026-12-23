@@ -72,7 +72,7 @@ const WHEEL_COLORS = [
 
 export default function TogetherPage() {
   const { user } = useAuth();
-  const { addItem, replaceCart, subTotal, itemCount } = useCart();
+  const { addItem, addItems, replaceCart, subTotal, itemCount } = useCart();
   const router = useRouter();
 
   // Storefronts & Live Menu (one-shot reads only — zero polling / zero listeners)
@@ -273,35 +273,56 @@ export default function TogetherPage() {
     [menuItems, personACraving, personBCraving]
   );
 
+  const toTogetherCartItem = useCallback((item: TogetherMenuItem) => {
+    const baseCost = Number(item.baseCost ?? 0);
+    return {
+      itemId: item.id,
+      name: item.name,
+      ourPrice: item.ourPrice,
+      aggregatorPrice: item.aggregatorPrice ?? null,
+      baseCost,
+      hotelProfit: Number(item.hotelProfit ?? item.ourPrice - baseCost),
+      qty: 1,
+      imageUrl: item.imageUrl,
+      veg: item.veg,
+    };
+  }, []);
+
   const handleAddMenuItem = useCallback(
     (item: TogetherMenuItem) => {
       if (!selectedStorefront) return;
-      const baseCost = Number(item.baseCost ?? 0);
-      addItem(
-        {
-          itemId: item.id,
-          name: item.name,
-          ourPrice: item.ourPrice,
-          aggregatorPrice: item.aggregatorPrice ?? null,
-          baseCost,
-          hotelProfit: Number(item.hotelProfit ?? item.ourPrice - baseCost),
-          qty: 1,
-          imageUrl: item.imageUrl,
-        },
+      const outcome = addItem(
+        toTogetherCartItem(item),
         selectedStorefront.merchantId,
         selectedStorefront.name
       );
-      showToast(`Added ${item.name} to cart`, "success");
+      if (outcome === "added") {
+        showToast(`Added ${item.name} to cart`, "success");
+      }
     },
-    [addItem, selectedStorefront]
+    [addItem, selectedStorefront, toTogetherCartItem]
   );
 
   const handleAddCravingPair = () => {
     if (!cravingMatches.suggestedPair || !selectedStorefront) return;
     const [a, b] = cravingMatches.suggestedPair;
-    handleAddMenuItem(a);
-    if (b.id !== a.id) {
-      handleAddMenuItem(b);
+    const pairItems =
+      b.id === a.id
+        ? [toTogetherCartItem(a)]
+        : [toTogetherCartItem(a), toTogetherCartItem(b)];
+    const outcome = addItems(
+      pairItems,
+      selectedStorefront.merchantId,
+      selectedStorefront.name,
+      "craving_pair"
+    );
+    if (outcome === "added") {
+      showToast(
+        pairItems.length === 1
+          ? `Added ${a.name} to cart`
+          : `Added ${a.name} + ${b.name} to cart`,
+        "success"
+      );
     }
   };
 

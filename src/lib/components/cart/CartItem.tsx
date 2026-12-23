@@ -1,9 +1,9 @@
 "use client";
 
-import Image from "next/image";
-import { memo, useState, useCallback } from "react";
+import { memo, useState, useCallback, useEffect, useRef } from "react";
 import { useCart } from "@/lib/contexts";
-import { Minus, Plus, Trash2, IndianRupee, Leaf } from "lucide-react";
+import { Minus, Plus, Trash2, IndianRupee } from "lucide-react";
+import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
 
 interface CartItemProps {
   itemId: string;
@@ -14,25 +14,53 @@ interface CartItemProps {
   imageUrl?: string;
 }
 
-export const CartItemRow = memo(function CartItemRow({ itemId, name, ourPrice, qty, veg, imageUrl }: CartItemProps) {
+export const CartItemRow = memo(function CartItemRow({
+  itemId,
+  name,
+  ourPrice,
+  qty,
+  veg,
+  imageUrl,
+}: CartItemProps) {
   const { updateQty, removeItem } = useCart();
   const [animatingId, setAnimatingId] = useState<string | null>(null);
+  const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (animTimerRef.current !== null) {
+        clearTimeout(animTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerAnimation = useCallback((tag: string) => {
+    setAnimatingId(tag);
+    if (animTimerRef.current !== null) {
+      clearTimeout(animTimerRef.current);
+    }
+    animTimerRef.current = setTimeout(() => {
+      setAnimatingId(null);
+      animTimerRef.current = null;
+    }, 300);
+  }, []);
 
   const handleDecrement = useCallback(() => {
     if (qty === 1) {
       removeItem(itemId);
     } else {
-      setAnimatingId("dec");
+      triggerAnimation("dec");
       updateQty(itemId, qty - 1);
-      setTimeout(() => setAnimatingId(null), 300);
     }
-  }, [itemId, qty, removeItem, updateQty]);
+  }, [itemId, qty, removeItem, triggerAnimation, updateQty]);
 
   const handleIncrement = useCallback(() => {
-    setAnimatingId("inc");
+    triggerAnimation("inc");
     updateQty(itemId, qty + 1);
-    setTimeout(() => setAnimatingId(null), 300);
-  }, [itemId, qty, updateQty]);
+  }, [itemId, qty, triggerAnimation, updateQty]);
+
+  const fallbackVariant =
+    veg === true ? "veg" : veg === false ? "non_veg" : "neutral";
 
   return (
     <div
@@ -40,28 +68,33 @@ export const CartItemRow = memo(function CartItemRow({ itemId, name, ourPrice, q
       style={{ borderBottom: "1px solid var(--border)" }}
       role="listitem"
     >
-      {/* Image */}
-      <div className="w-14 h-14 rounded-xl flex-shrink-0 overflow-hidden" style={{ background: "var(--bg)" }}>
-        {imageUrl ? (
-          <Image src={imageUrl} alt={name} fill className="object-cover" />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center">
-            <Leaf className="w-5 h-5 opacity-20" style={{ color: veg ? "var(--accent)" : "var(--error)" }} />
-          </div>
-        )}
+      {/* Image — strictly contained inside 56x56px */}
+      <div
+        className="relative w-14 h-14 rounded-xl flex-shrink-0 overflow-hidden"
+        style={{ background: "var(--bg)" }}
+      >
+        <SafeFoodImage
+          src={imageUrl}
+          alt={name}
+          sizes="56px"
+          fallbackVariant={fallbackVariant}
+          className="object-cover"
+        />
       </div>
 
       {/* Details */}
       <div className="flex-1 min-w-0">
         <h4 className="font-medium text-sm truncate">{name}</h4>
-        <p className="flex items-center text-sm font-semibold mt-0.5">
-          <IndianRupee className="w-3.5 h-3.5" />{ourPrice}
+        <p className="flex items-center text-sm font-semibold mt-0.5 tabular-nums">
+          <IndianRupee className="w-3.5 h-3.5" aria-hidden="true" />
+          {ourPrice}
         </p>
       </div>
 
       {/* Quantity Controls */}
       <div className="flex items-center gap-2">
         <button
+          type="button"
           onClick={handleDecrement}
           className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-lg flex items-center justify-center text-white transition-all hover:scale-110 active:scale-95 ${
             animatingId === "dec" ? "animate-scale-bounce" : ""
@@ -69,12 +102,20 @@ export const CartItemRow = memo(function CartItemRow({ itemId, name, ourPrice, q
           style={{ background: "var(--primary)" }}
           aria-label={`Remove one ${name}`}
         >
-          {qty === 1 ? <Trash2 className="w-3.5 h-3.5" /> : <Minus className="w-3.5 h-3.5" />}
+          {qty === 1 ? (
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+          ) : (
+            <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
         </button>
-        <span className="font-bold w-5 text-center text-sm tabular-nums animate-count-up" key={`${itemId}-${qty}`}>
+        <span
+          className="font-bold w-5 text-center text-sm tabular-nums animate-count-up"
+          key={`${itemId}-${qty}`}
+        >
           {qty}
         </span>
         <button
+          type="button"
           onClick={handleIncrement}
           className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-lg flex items-center justify-center text-white transition-all hover:scale-110 active:scale-95 ${
             animatingId === "inc" ? "animate-scale-bounce" : ""
@@ -82,14 +123,15 @@ export const CartItemRow = memo(function CartItemRow({ itemId, name, ourPrice, q
           style={{ background: "var(--primary)" }}
           aria-label={`Add one more ${name}`}
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
 
       {/* Total */}
       <div className="text-right min-w-[60px]">
         <p className="font-bold text-sm tabular-nums">
-          <IndianRupee className="w-3 h-3 inline" />{ourPrice * qty}
+          <IndianRupee className="w-3 h-3 inline" aria-hidden="true" />
+          {ourPrice * qty}
         </p>
       </div>
     </div>
