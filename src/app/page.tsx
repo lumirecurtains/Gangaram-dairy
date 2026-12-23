@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/contexts";
 import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { RestaurantList } from "@/lib/components/restaurant/RestaurantList";
 import { FloatingCartButton } from "@/lib/components/cart/FloatingCartButton";
-import { Loader2, Store, UtensilsCrossed, Package, ArrowRight, Heart } from "lucide-react";
+import { Loader2, Store, Bell, Package, ArrowRight, Heart } from "lucide-react";
 import Link from "next/link";
 
 export default function HomePage() {
@@ -89,12 +88,12 @@ export default function HomePage() {
                 className="flex items-center gap-3 p-4 rounded-xl transition-all hover:scale-[1.02] hover:shadow-md active:scale-[0.98]"
                 style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
               >
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "rgba(0,200,83,0.12)" }}>
-                  <UtensilsCrossed className="w-5 h-5" style={{ color: "var(--accent)" }} />
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "var(--accent-light)" }}>
+                  <Bell className="w-5 h-5" style={{ color: "var(--accent)" }} aria-hidden="true" />
                 </div>
                 <div>
-                  <p className="font-semibold text-sm">Food Preferences</p>
-                  <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Manage settings</p>
+                  <p className="font-semibold text-sm">Notification Settings</p>
+                  <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Manage alerts</p>
                 </div>
               </Link>
             </div>

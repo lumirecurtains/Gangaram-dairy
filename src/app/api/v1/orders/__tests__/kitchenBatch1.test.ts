@@ -166,6 +166,7 @@ vi.mock("firebase-admin/firestore", () => ({
   }),
 }));
 
+import { AuthError } from "@/lib/api/verifyAuth";
 import { POST as statusPOST } from "../[id]/status/route";
 import { POST as staffPOST } from "../../hotel/staff/route";
 import { POST as createOrderPOST } from "../route";
@@ -632,6 +633,69 @@ describe("Kitchen Phase 1 — Batch 1 Regression Suite", () => {
 
       expect(privateContact?.customerName).toBe("Rohan Sharma");
       expect(privateContact?.customerPhone).toBe("+919800112233");
+    });
+
+    it("falls back to verified Auth displayName when Firestore user name is absent and still ignores spoofed client name", async () => {
+      mockDocs["users/cust-auth-only"] = { phone: "+919111222333" };
+      mockVerifyAuth.mockResolvedValueOnce({
+        uid: "cust-auth-only",
+        phoneNumber: "+919111222333",
+        displayName: "  Priya   Verma  ",
+        isSuperAdmin: false,
+        isHotelAdmin: false,
+        isMerchantStaff: false,
+        isRider: false,
+      });
+
+      const res = await createOrderPOST(
+        makeReq(
+          "http://localhost/api/v1/orders",
+          "POST",
+          {
+            merchantId: "m-1",
+            items: [{ itemId: "item-1", qty: 1 }],
+            customerName: "SPOOFED ATTACKER",
+            deliveryAddress: {
+              flat: "4B",
+              street: "College Road",
+              city: "Begusarai",
+              pincode: "851101",
+            },
+          },
+          { "Idempotency-Key": "order-create-key-displayname-1" }
+        )
+      );
+
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(mockDocs[`orders/${json.orderId}`]?.customerName).toBe("Priya Verma");
+      expect(mockDocs[`orders/${json.orderId}/private/customerContact`]?.customerName).toBe(
+        "Priya Verma"
+      );
+    });
+
+    it("returns 403 (not 401) when a banned user attempts to create an order", async () => {
+      mockVerifyAuth.mockRejectedValueOnce(new AuthError("Forbidden: User is banned", 403));
+
+      const res = await createOrderPOST(
+        makeReq(
+          "http://localhost/api/v1/orders",
+          "POST",
+          {
+            merchantId: "m-1",
+            items: [{ itemId: "item-1", qty: 1 }],
+            deliveryAddress: {
+              flat: "4B",
+              street: "College Road",
+              city: "Begusarai",
+              pincode: "851101",
+            },
+          },
+          { "Idempotency-Key": "order-create-key-banned-1" }
+        )
+      );
+
+      expect(res.status).toBe(403);
     });
 
     it("eliminates dummy fallback phone 9876543210 and represents missing phone as null", async () => {

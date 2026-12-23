@@ -1,57 +1,197 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { updateProfile } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { useAuth, useTheme } from "@/lib/contexts";
+import {
+  getAccessibleDashboards,
+  getRoleBadgeColor,
+  getRoleLabel,
+} from "@/lib/auth/tokenClaimsHelper";
+import {
+  MAX_PROFILE_NAME_LENGTH,
+  getActiveStaffRoles,
+  reconcileAuthDisplayName,
+  syncProfileName,
+  validateProfileName,
+} from "@/lib/profile/profileHelpers";
 import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
+import { Skeleton } from "@/lib/components/common/Skeleton";
 import { showToast } from "@/lib/components/common/Toast";
-import { User, LogOut, Moon, Sun, Save, Loader2, Package, Bell, ChevronRight, MapPin } from "lucide-react";
 import { AddressSelector } from "@/lib/components/address/AddressSelector";
+import type { AddressData } from "@/lib/components/address/AddressForm";
+import { LoyaltyWalletCard } from "@/lib/components/profile/LoyaltyWalletCard";
+import {
+  User,
+  LogOut,
+  Moon,
+  Sun,
+  Save,
+  Loader2,
+  Package,
+  Bell,
+  ChevronRight,
+  LayoutDashboard,
+  RefreshCw,
+} from "lucide-react";
 import Link from "next/link";
+
+const EMPTY_ADDRESS: AddressData = {
+  flat: "",
+  street: "",
+  city: "",
+  pincode: "",
+  landmark: "",
+};
 
 export default function ProfilePage() {
   const { user, claims, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [name, setName] = useState("");
-  const [address, setAddress] = useState({ flat: "", street: "", city: "", pincode: "", landmark: "" });
+  const [savedName, setSavedName] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [authSyncPending, setAuthSyncPending] = useState(false);
+  const [address, setAddress] = useState<AddressData>(EMPTY_ADDRESS);
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (!user) return;
-    const db = getFirebaseFirestore();
-    getDoc(doc(db, "users", user.uid)).then((snap) => {
-      if (snap.exists()) {
-        setName(snap.data().name || "");
-        if (snap.data().addresses && snap.data().addresses.length > 0) {
-          setAddress(snap.data().addresses[0]);
-        } else if (snap.data().address && typeof snap.data().address === 'string') {
-          setAddress(prev => ({ ...prev, street: snap.data().address }));
+    let active = true;
+    setLoaded(false);
+
+    const loadProfile = async () => {
+      try {
+        const db = getFirebaseFirestore();
+        const snap = await getDoc(doc(db, "users", user.uid));
+        if (!active) return;
+
+        let firestoreName = "";
+        if (snap.exists()) {
+          const data = snap.data();
+          firestoreName = typeof data.name === "string" ? data.name.trim() : "";
+
+          if (Array.isArray(data.addresses) && data.addresses.length > 0) {
+            const first = data.addresses[0] as Partial<AddressData>;
+            setAddress({
+              flat: first.flat || "",
+              street: first.street || "",
+              city: first.city || "",
+              pincode: first.pincode || "",
+              landmark: first.landmark || "",
+            });
+          } else if (typeof data.address === "string" && data.address.trim()) {
+            setAddress({ ...EMPTY_ADDRESS, street: data.address.trim() });
+          } else {
+            setAddress(EMPTY_ADDRESS);
+          }
         }
+
+        const initialName = firestoreName || user.displayName?.trim() || "";
+        setName(initialName);
+        setSavedName(initialName);
+
+        // Approved best-effort silent background Auth name reconciliation
+        if (firestoreName) {
+          void reconcileAuthDisplayName({
+            firestoreName,
+            authDisplayName: user.displayName,
+            updateAuthDisplayName: (nextName) =>
+              updateProfile(user, { displayName: nextName }),
+            refreshIdToken: async () => {
+              await user.getIdToken(true);
+            },
+          });
+        }
+      } catch (err) {
+        if (!active) return;
+        console.error("Failed to load profile:", err);
+        const fallbackName = user.displayName?.trim() || "";
+        setName(fallbackName);
+        setSavedName(fallbackName);
+        showToast("Could not load saved profile details", "error");
+      } finally {
+        if (active) setLoaded(true);
       }
-      setLoaded(true);
-    });
+    };
+
+    void loadProfile();
+
+    return () => {
+      active = false;
+    };
   }, [user]);
 
-  const handleSave = async () => {
+  const handleSaveName = async (e?: FormEvent) => {
+    e?.preventDefault();
     if (!user) return;
-    if (!name.trim()) {
-      showToast("Name is required", "error");
+
+    const validation = validateProfileName(name);
+    if (!validation.ok) {
+      setNameError(validation.error);
+      showToast(validation.error, "error");
       return;
     }
+
+    setNameError(null);
     setSaving(true);
     try {
       const db = getFirebaseFirestore();
-      await setDoc(doc(db, "users", user.uid), { name: name.trim() }, { merge: true });
-      showToast("Profile updated", "success");
-    } catch (err: any) {
-      showToast(err.message || "Failed to save", "error");
+      const result = await syncProfileName({
+        rawName: name,
+        persistFirestoreName: async (normalized) => {
+          await setDoc(doc(db, "users", user.uid), { name: normalized }, { merge: true });
+        },
+        updateAuthDisplayName: async (normalized) => {
+          await updateProfile(user, { displayName: normalized });
+        },
+        refreshIdToken: async () => {
+          await user.getIdToken(true);
+        },
+      });
+
+      if (result.status === "invalid") {
+        setNameError(result.error);
+        showToast(result.error, "error");
+      } else if (result.status === "firestore_failed") {
+        setNameError(result.error);
+        showToast(result.error, "error");
+      } else if (result.status === "partial_auth_failed") {
+        setName(result.savedName);
+        setSavedName(result.savedName);
+        setAuthSyncPending(true);
+        showToast("Name saved for orders. Account sync failed — tap Retry Sync.", "error");
+      } else {
+        setName(result.savedName);
+        setSavedName(result.savedName);
+        setAuthSyncPending(false);
+        showToast("Name saved!", "success");
+      }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAddressSave = async (newAddr: AddressData) => {
+    if (!user) {
+      const err = new Error("Please sign in to save your address.");
+      showToast(err.message, "error");
+      throw err;
+    }
+    try {
+      const db = getFirebaseFirestore();
+      await setDoc(doc(db, "users", user.uid), { addresses: [newAddr] }, { merge: true });
+      setAddress(newAddr);
+      showToast("Address saved!", "success");
+    } catch (err) {
+      console.error("Failed to save address:", err);
+      showToast("Failed to save address. Please try again.", "error");
+      throw err;
     }
   };
 
@@ -61,11 +201,11 @@ export default function ProfilePage() {
         <Navbar />
         <main id="main-content" className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 flex items-center justify-center">
           <div className="text-center">
-            <User className="w-20 h-20 mx-auto mb-4 opacity-20" style={{ color: "var(--text-secondary)" }} />
-            <h2 className="text-xl font-bold mb-2 heading-tight">Sign in to view profile</h2>
+            <User className="w-20 h-20 mx-auto mb-4 opacity-20" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+            <h1 className="text-xl font-bold mb-2 heading-tight">Sign in to view profile</h1>
             <Link
               href="/login?redirect=/profile"
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-semibold transition-all hover:scale-105 active:scale-[0.98] mt-4"
+              className="inline-flex items-center justify-center min-h-[44px] gap-2 px-6 py-3 rounded-xl text-white font-semibold transition-all hover:scale-105 active:scale-[0.98] mt-4"
               style={{ background: "var(--primary)" }}
             >
               Login
@@ -76,117 +216,263 @@ export default function ProfilePage() {
     );
   }
 
+  const displayNameHeading = savedName || user.displayName?.trim() || "Customer";
+  const avatarInitial = (savedName || user.displayName?.trim() || user.phoneNumber || "U")[0].toUpperCase();
+  const activeStaffRoles = getActiveStaffRoles(claims);
+  const accessibleDashboards = getAccessibleDashboards(claims);
+
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <main className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
+      <main id="main-content" className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
         {/* Profile Header */}
         <div className="text-center mb-8">
-          <div className="w-20 h-20 rounded-2xl flex items-center justify-center mx-auto mb-4" style={{ background: "var(--primary-light)", color: "var(--primary)" }}>
+          <div
+            className="relative overflow-hidden w-20 h-20 rounded-2xl flex items-center justify-center mx-auto mb-4"
+            style={{ background: "var(--primary-light)", color: "var(--primary)" }}
+          >
             {user.photoURL ? (
-              <Image src={user.photoURL} alt="" fill className="object-cover rounded-2xl" />
+              <Image
+                src={user.photoURL}
+                alt=""
+                fill
+                sizes="80px"
+                className="object-cover rounded-2xl"
+              />
             ) : (
-              <span className="text-2xl font-bold">{(user.displayName || user.phoneNumber || "U")[0].toUpperCase()}</span>
+              <span className="text-2xl font-bold">{avatarInitial}</span>
             )}
           </div>
-          <h1 className="text-2xl font-bold heading-tight">{user.displayName || "Customer"}</h1>
+          <h1 className="text-2xl font-bold heading-tight">{displayNameHeading}</h1>
           <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>{user.phoneNumber}</p>
+        </div>
+
+        {/* Your Name Editor */}
+        <section
+          aria-label="Your Name"
+          className="rounded-xl p-4 mb-4"
+          style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+        >
+          <form onSubmit={handleSaveName} className="space-y-3" noValidate>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="profile-name" className="text-sm font-bold heading-tight">
+                Your Name
+              </label>
+              <span className="text-xs tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                {name.length}/{MAX_PROFILE_NAME_LENGTH}
+              </span>
+            </div>
+            <input
+              id="profile-name"
+              type="text"
+              maxLength={MAX_PROFILE_NAME_LENGTH}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (nameError) setNameError(null);
+              }}
+              placeholder="Enter your full name"
+              disabled={!loaded || saving}
+              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm"
+              style={{
+                background: "var(--bg)",
+                color: "var(--text)",
+                border: `1px solid ${nameError ? "var(--error)" : "var(--border)"}`,
+              }}
+              aria-invalid={Boolean(nameError)}
+              aria-describedby={nameError ? "profile-name-error profile-name-hint" : "profile-name-hint"}
+            />
+            <p id="profile-name-hint" className="text-xs" style={{ color: "var(--text-secondary)" }}>
+              Signed in with phone OTP? Add your name so kitchen tickets, delivery updates, and checkout show it clearly.
+            </p>
+            {nameError && (
+              <p id="profile-name-error" role="alert" className="text-xs font-medium" style={{ color: "var(--error)" }}>
+                {nameError}
+              </p>
+            )}
+            {authSyncPending && (
+              <div
+                role="status"
+                className="flex items-center justify-between gap-2 p-3 rounded-xl text-xs"
+                style={{ background: "var(--warning-light)", color: "var(--warning)" }}
+              >
+                <span>Name saved for orders, but account display sync is pending.</span>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveName()}
+                  disabled={saving}
+                  className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg font-semibold underline flex-shrink-0"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Retry Sync
+                </button>
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={!loaded || saving}
+              className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] py-2.5 px-4 rounded-xl text-white font-semibold text-sm transition-all hover:opacity-95 disabled:opacity-50"
+              style={{ background: "var(--primary)" }}
+            >
+              {saving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Saving...
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" aria-hidden="true" /> Save Name
+                </>
+              )}
+            </button>
+          </form>
+        </section>
+
+        {/* Read-only Loyalty Wallet */}
+        <div className="mb-4">
+          <LoyaltyWalletCard />
         </div>
 
         {/* Saved Addresses */}
         <div className="mb-4">
-          <AddressSelector 
-            defaultAddress={address}
-            onChange={async (newAddr) => {
-              setAddress(newAddr);
-              const db = getFirebaseFirestore();
-              await setDoc(doc(db, "users", user.uid), { addresses: [newAddr] }, { merge: true });
-              showToast("Address saved!", "success");
-            }}
-          />
+          {!loaded ? (
+            <div
+              aria-label="Loading saved address"
+              aria-busy="true"
+              className="rounded-xl p-4 space-y-2"
+              style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+            >
+              <Skeleton className="w-36 h-4 rounded" />
+              <Skeleton className="w-3/4 h-4 rounded" />
+            </div>
+          ) : (
+            <AddressSelector
+              defaultAddress={address}
+              onChange={handleAddressSave}
+            />
+          )}
         </div>
 
         {/* Quick Links */}
         <div className="space-y-2 mb-4">
-          <Link href="/orders" className="flex items-center justify-between w-full py-3 px-4 rounded-xl hover:opacity-80 transition-all" style={{ background: "var(--bg)" }}>
+          <Link
+            href="/orders"
+            className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
+            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+          >
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "rgba(255,87,34,0.12)" }}>
-                <Package className="w-4 h-4" style={{ color: "var(--primary)" }} />
+              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--primary-light)" }}>
+                <Package className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
               </div>
               <span className="text-sm font-medium">My Orders</span>
             </div>
-            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
+            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
           </Link>
-          <Link href="/notifications" className="flex items-center justify-between w-full py-3 px-4 rounded-xl hover:opacity-80 transition-all" style={{ background: "var(--bg)" }}>
+          <Link
+            href="/notifications"
+            className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
+            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+          >
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "rgba(0,200,83,0.12)" }}>
-                <Bell className="w-4 h-4" style={{ color: "var(--accent)" }} />
+              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--accent-light)" }}>
+                <Bell className="w-4 h-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
               </div>
               <span className="text-sm font-medium">Notifications</span>
             </div>
-            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
+            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
           </Link>
-          <Link href="/settings/notifications" className="flex items-center justify-between w-full py-3 px-4 rounded-xl hover:opacity-80 transition-all" style={{ background: "var(--bg)" }}>
+          <Link
+            href="/settings/notifications"
+            className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
+            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+          >
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "rgba(255,179,0,0.15)" }}>
-                <Bell className="w-4 h-4" style={{ color: "var(--warning)" }} />
+              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--warning-light)" }}>
+                <Bell className="w-4 h-4" style={{ color: "var(--warning)" }} aria-hidden="true" />
               </div>
               <span className="text-sm font-medium">Notification Settings</span>
             </div>
-            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
+            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
           </Link>
         </div>
 
-        {/* Theme Toggle (P2 item 20: dynamic label) */}
+        {/* Theme Toggle */}
         <button
+          type="button"
           onClick={toggleTheme}
-          className="flex items-center justify-between w-full py-3 px-4 rounded-xl hover:opacity-80 transition-all mb-4"
-          style={{ background: "var(--bg)" }}
+          className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all mb-4"
+          style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
         >
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: theme === "dark" ? "rgba(255,179,0,0.15)" : "rgba(26,26,46,0.1)" }}>
-              {theme === "dark" ? <Sun className="w-4 h-4" style={{ color: "var(--warning)" }} /> : <Moon className="w-4 h-4" style={{ color: "var(--secondary)" }} />}
+            <div
+              className="w-8 h-8 rounded-lg flex items-center justify-center"
+              style={{ background: theme === "dark" ? "var(--warning-light)" : "var(--surface-muted)" }}
+            >
+              {theme === "dark" ? (
+                <Sun className="w-4 h-4" style={{ color: "var(--warning)" }} aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" style={{ color: "var(--secondary)" }} aria-hidden="true" />
+              )}
             </div>
             <span className="text-sm font-medium">{theme === "dark" ? "Enable Light Mode" : "Enable Dark Mode"}</span>
           </div>
           <span className="text-xs" style={{ color: "var(--text-secondary)" }}>{theme === "dark" ? "Light" : "Dark"}</span>
         </button>
 
-        {/* Role Badge */}
-        {(claims as any)?.role && (claims as any)?.role !== "customer" && (
-          <div className="rounded-xl p-4 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-2 h-2 rounded-full" style={{ background: "var(--accent)" }} />
-              <span className="text-sm font-semibold capitalize" style={{ color: "var(--text-secondary)" }}>
-                {String((claims as any)?.role || "")} access
-              </span>
+        {/* Canonical Role Badges & Authorized Dashboards */}
+        {(activeStaffRoles.length > 0 || accessibleDashboards.length > 0) && (
+          <section
+            aria-label="Authorized Dashboards"
+            className="rounded-xl p-4 mb-4 space-y-3"
+            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+          >
+            <div className="flex items-center flex-wrap gap-2">
+              {activeStaffRoles.map((role) => (
+                <span
+                  key={role}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
+                  style={{
+                    background: "var(--bg)",
+                    border: "1px solid var(--border)",
+                    color: getRoleBadgeColor(role),
+                  }}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ background: getRoleBadgeColor(role) }}
+                    aria-hidden="true"
+                  />
+                  {getRoleLabel(role)}
+                </span>
+              ))}
             </div>
-            {(claims as any)?.role === "admin" && (
-              <Link href="/admin" className="text-sm font-medium" style={{ color: "var(--primary)" }}>
-                Go to Admin Panel →
-              </Link>
-            )}
-            {(claims as any)?.role === "merchant" && (
-              <Link href="/kitchen" className="text-sm font-medium" style={{ color: "var(--primary)" }}>
-                Go to Kitchen Dashboard →
-              </Link>
-            )}
-            {(claims as any)?.role === "driver" && (
-              <Link href="/driver" className="text-sm font-medium" style={{ color: "var(--primary)" }}>
-                Go to Driver Dashboard →
-              </Link>
-            )}
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {accessibleDashboards.map((dashboard) => (
+                <Link
+                  key={dashboard.id}
+                  href={dashboard.href}
+                  className="inline-flex items-center justify-between gap-2 min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all hover:opacity-85"
+                  style={{ background: "var(--primary-light)", color: "var(--primary)" }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
+                    {dashboard.label}
+                  </span>
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* Logout */}
         <button
+          type="button"
           onClick={logout}
-          className="flex items-center justify-center gap-2 w-full py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02] active:scale-[0.98]"
+          className="flex items-center justify-center gap-2 w-full min-h-[44px] py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02] active:scale-[0.98]"
           style={{ background: "var(--error)" }}
         >
-          <LogOut className="w-5 h-5" /> Logout
+          <LogOut className="w-5 h-5" aria-hidden="true" /> Logout
         </button>
       </main>
 

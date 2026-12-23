@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
-import { verifyAuth } from "@/lib/api/verifyAuth";
+import { getAuthErrorStatus, verifyAuth } from "@/lib/api/verifyAuth";
 
 import * as crypto from "crypto";
 import { checkMargin } from "@/lib/promotions/MarginGuard";
@@ -167,7 +167,9 @@ export async function POST(request: NextRequest) {
       const deliveryFee = 30;
       const hotelShare = Math.round(netSubTotal * 0.7);
       const verifiedUserData = userDoc.exists ? (userDoc.data() as Record<string, unknown>) : null;
-      const customerName = sanitizeCustomerName(verifiedUserData?.name);
+      const customerName =
+        sanitizeCustomerName(verifiedUserData?.name) ??
+        sanitizeCustomerName(user.displayName);
       const customerPhone =
         sanitizeCustomerPhone(user.phoneNumber) ??
         sanitizeCustomerPhone(verifiedUserData?.phone);
@@ -236,8 +238,12 @@ export async function POST(request: NextRequest) {
     if (err instanceof Error) {
       if (err.message === "IDEMPOTENCY_CONFLICT") return NextResponse.json({ error: "Idempotency key was used for a different request" }, { status: 409 });
       if (err.message === "IDEMPOTENCY_BUSY") return NextResponse.json({ error: "Request already processing" }, { status: 429 });
-      if (err.message.includes("Authorization") || err.message.includes("Forbidden")) {
-        return NextResponse.json({ error: "Unauthorized access" }, { status: 401 });
+      const authStatus = getAuthErrorStatus(err);
+      if (authStatus === 401 || authStatus === 403) {
+        return NextResponse.json(
+          { error: authStatus === 403 ? err.message : "Unauthorized access" },
+          { status: authStatus }
+        );
       }
       if (err.message.startsWith("Item") || err.message.includes("unavailable")) {
         return NextResponse.json({ error: err.message }, { status: 400 });

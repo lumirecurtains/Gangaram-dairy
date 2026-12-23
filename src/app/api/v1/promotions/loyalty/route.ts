@@ -4,7 +4,7 @@
 // ============================================================
 
 import { NextRequest, NextResponse } from "next/server";
-import { verifyAuth } from "@/lib/api/verifyAuth";
+import { getAuthErrorStatus, verifyAuth } from "@/lib/api/verifyAuth";
 import { getLoyaltyAccount } from "@/lib/promotions/loyaltyAccrual";
 
 export const dynamic = "force-dynamic";
@@ -19,10 +19,8 @@ export async function GET(request: NextRequest) {
       ...account,
     });
   } catch (err: unknown) {
+    const status = getAuthErrorStatus(err);
     const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json(
-      { error: message },
-      { status: message.includes("Authorization") ? 401 : 500 }
-    );
+    return NextResponse.json({ error: message }, { status });
   }
 }

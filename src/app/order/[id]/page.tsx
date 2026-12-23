@@ -21,6 +21,7 @@ import {
   MAX_SURPRISE_NOTE_LENGTH,
   SURPRISE_NOTE_PRESETS,
 } from "@/lib/together/trackingMagic";
+import { resolveRazorpayPrefillName } from "@/lib/profile/profileHelpers";
 
 interface OrderData {
   id: string;
@@ -32,6 +33,7 @@ interface OrderData {
   discountPercent?: number;
   items: Array<{ name: string; qty: number; ourPrice: number }>;
   deliveryAddress: { flat: string; street: string; city: string };
+  customerName?: string | null;
   createdAt: { toMillis: () => number } | { seconds: number };
   hasBeenReviewed?: boolean;
 }
@@ -197,7 +199,10 @@ export default function OrderConfirmationPage() {
           showToast("Payment successful! Waiting for confirmation...", "success");
         },
         prefill: {
-          name: user.displayName || "Customer",
+          name: resolveRazorpayPrefillName({
+            orderCustomerName: order.customerName,
+            authDisplayName: user.displayName,
+          }),
           contact: user.phoneNumber || "",
         },
         theme: {
@@ -260,7 +265,7 @@ export default function OrderConfirmationPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
+      <main id="main-content" className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
         <Link href="/" className="inline-flex items-center gap-1 text-sm mb-4" style={{ color: "var(--text-secondary)" }}>
           <ArrowLeft className="w-4 h-4" /> Back
         </Link>
@@ -297,6 +302,7 @@ export default function OrderConfirmationPage() {
         {(isPending || isPaymentFailed) && (
           <div className="mb-6">
             <button
+              type="button"
               onClick={handlePayNow}
               disabled={paying}
               className="w-full flex items-center justify-center gap-2 py-4 rounded-xl text-white font-bold text-lg transition-all hover:scale-[1.02] disabled:opacity-50 disabled:hover:scale-100 shadow-glow"

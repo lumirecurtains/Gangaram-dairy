@@ -80,15 +80,22 @@ export default function CheckoutPage() {
   }, [user]);
 
   const handleAddressChange = async (newAddr: AddressFields) => {
-    setAddress(newAddr);
-    if (!user) return;
+    if (!user) {
+      const err = new Error("Please login to save your address.");
+      showToast(err.message, "error");
+      throw err;
+    }
     try {
       const db = getFirebaseFirestore();
       await setDoc(doc(db, "users", user.uid), {
         addresses: [newAddr] // Overwrite or prepend to addresses
       }, { merge: true });
+      setAddress(newAddr);
+      showToast("Address saved!", "success");
     } catch (err) {
       console.error("Failed to save address:", err);
+      showToast("Failed to save address. Please try again.", "error");
+      throw err;
     }
   };
 
