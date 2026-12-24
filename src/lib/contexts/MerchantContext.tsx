@@ -1,30 +1,105 @@
 "use client";
 
-import { createContext, useContext, ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  type ReactNode,
+} from "react";
 import { useAuth } from "./AuthContext";
-import { KITCHEN_CONFIG } from "../config/constants";
+import { isValidMerchantId } from "@/lib/dispatch/presence";
 
-interface MerchantContextType {
-  merchantId: string;
+export interface MerchantContextType {
+  merchantId: string | null;
+  isSuperAdmin: boolean;
+  hasFixedMerchantClaim: boolean;
+  selectBranchForSuperAdmin: (merchantId: string | null) => void;
+}
+
+/**
+ * Pure fail-closed merchant scope resolver.
+ * - Never falls back to any demo merchant ID.
+ * - Grants a merchantId ONLY when:
+ *     (a) User holds a valid merchant-scoped role (hotel_admin, merchant_staff, super_admin)
+ *         and claims.merchantId passes isValidMerchantId(), OR
+ *     (b) User is super_admin and explicitly selected a valid branch via the layout UI.
+ * - Returns null in every other case.
+ */
+export function resolveScopedMerchantId(params: {
+  claims: Record<string, unknown> | null | undefined;
+  selectedSuperAdminBranchId?: string | null;
+}): {
+  merchantId: string | null;
+  isSuperAdmin: boolean;
+  hasFixedMerchantClaim: boolean;
+} {
+  const claims = params.claims ?? null;
+  const isSuperAdmin = claims?.super_admin === true;
+  const hasMerchantRole = Boolean(
+    claims?.hotel_admin === true ||
+      claims?.merchant_staff === true ||
+      isSuperAdmin
+  );
+
+  if (!hasMerchantRole) {
+    return { merchantId: null, isSuperAdmin: false, hasFixedMerchantClaim: false };
+  }
+
+  const claimMerchantId = claims?.merchantId;
+  if (isValidMerchantId(claimMerchantId)) {
+    return {
+      merchantId: claimMerchantId,
+      isSuperAdmin,
+      hasFixedMerchantClaim: true,
+    };
+  }
+
+  if (isSuperAdmin && isValidMerchantId(params.selectedSuperAdminBranchId)) {
+    return {
+      merchantId: params.selectedSuperAdminBranchId,
+      isSuperAdmin: true,
+      hasFixedMerchantClaim: false,
+    };
+  }
+
+  return {
+    merchantId: null,
+    isSuperAdmin,
+    hasFixedMerchantClaim: false,
+  };
 }
 
 const MerchantContext = createContext<MerchantContextType | undefined>(undefined);
 
 export function MerchantProvider({ children }: { children: ReactNode }) {
   const { claims } = useAuth();
-  
-  // Read 'merchantId' from Firebase Auth Custom Claims for Hotel Admins, Staff, or Super Admins.
-  // Fallback to the configuration constant for current dev flow.
-  const hasMerchantRole = Boolean(
-    claims?.hotel_admin || claims?.merchant_staff || claims?.super_admin
+  const [selectedSuperAdminBranchId, setSelectedSuperAdminBranchId] = useState<string | null>(
+    null
   );
-  const merchantId =
-    hasMerchantRole && claims?.merchantId
-      ? String(claims.merchantId)
-      : KITCHEN_CONFIG.DEMO_MERCHANT_ID;
+
+  const selectBranchForSuperAdmin = useCallback((nextMerchantId: string | null) => {
+    if (nextMerchantId === null || nextMerchantId === "") {
+      setSelectedSuperAdminBranchId(null);
+      return;
+    }
+    setSelectedSuperAdminBranchId(isValidMerchantId(nextMerchantId) ? nextMerchantId : null);
+  }, []);
+
+  const resolved = resolveScopedMerchantId({
+    claims: claims as Record<string, unknown> | null,
+    selectedSuperAdminBranchId,
+  });
 
   return (
-    <MerchantContext.Provider value={{ merchantId }}>
+    <MerchantContext.Provider
+      value={{
+        merchantId: resolved.merchantId,
+        isSuperAdmin: resolved.isSuperAdmin,
+        hasFixedMerchantClaim: resolved.hasFixedMerchantClaim,
+        selectBranchForSuperAdmin,
+      }}
+    >
       {children}
     </MerchantContext.Provider>
   );

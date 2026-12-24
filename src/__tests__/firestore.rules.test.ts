@@ -1167,4 +1167,89 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       }
     });
   });
+
+  describe("Step 2 Batch 6 — reviews Merchant Scope Isolation", () => {
+    it("allows same-merchant hotel_admin/merchant_staff, super_admin, support_agent, and approved/own customer reads while denying cross-merchant and invalid scope", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "reviews", "rev-m1-pending"), {
+          merchantId: "demo-merchant-1",
+          userId: "cust-author",
+          status: "PENDING",
+          rating: 4,
+          comment: "Pending branch 1 review",
+        });
+        await setDoc(doc(ctx.firestore(), "reviews", "rev-m2-pending"), {
+          merchantId: "other-merchant-2",
+          userId: "cust-other",
+          status: "PENDING",
+          rating: 2,
+          comment: "Pending branch 2 review",
+        });
+        await setDoc(doc(ctx.firestore(), "reviews", "rev-m1-approved"), {
+          merchantId: "demo-merchant-1",
+          userId: "cust-author",
+          status: "APPROVED",
+          rating: 5,
+          comment: "Public approved review",
+        });
+      });
+
+      const anon = testEnv.unauthenticatedContext().firestore();
+      const author = testEnv.authenticatedContext("cust-author", {}).firestore();
+      const otherCustomer = testEnv.authenticatedContext("cust-random", {}).firestore();
+      const hotelM1 = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const staffM1 = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelM2 = testEnv
+        .authenticatedContext("hotel-2", { hotel_admin: true, merchantId: "other-merchant-2" })
+        .firestore();
+      const staffM2 = testEnv
+        .authenticatedContext("staff-2", { merchant_staff: true, merchantId: "other-merchant-2" })
+        .firestore();
+      const missingScopeHotel = testEnv
+        .authenticatedContext("hotel-missing", { hotel_admin: true })
+        .firestore();
+      const paddedScopeStaff = testEnv
+        .authenticatedContext("staff-padded", {
+          merchant_staff: true,
+          merchantId: " demo-merchant-1 ",
+        })
+        .firestore();
+      const superAdmin = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+      const supportAgent = testEnv
+        .authenticatedContext("support-1", { support_agent: true })
+        .firestore();
+
+      // 1 & 2. Matching valid merchant scope hotel_admin & merchant_staff CAN read branch pending reviews
+      await assertSucceeds(getDoc(doc(hotelM1, "reviews", "rev-m1-pending")));
+      await assertSucceeds(getDoc(doc(staffM1, "reviews", "rev-m1-pending")));
+
+      // 3 & 4. Cross-merchant hotel_admin & merchant_staff DENIED
+      await assertFails(getDoc(doc(hotelM1, "reviews", "rev-m2-pending")));
+      await assertFails(getDoc(doc(staffM1, "reviews", "rev-m2-pending")));
+      await assertFails(getDoc(doc(hotelM2, "reviews", "rev-m1-pending")));
+      await assertFails(getDoc(doc(staffM2, "reviews", "rev-m1-pending")));
+
+      // 5. Missing or whitespace-padded merchant scope DENIED
+      await assertFails(getDoc(doc(missingScopeHotel, "reviews", "rev-m1-pending")));
+      await assertFails(getDoc(doc(paddedScopeStaff, "reviews", "rev-m1-pending")));
+
+      // 6. Super Admin & Support Agent preserved across branches
+      await assertSucceeds(getDoc(doc(superAdmin, "reviews", "rev-m1-pending")));
+      await assertSucceeds(getDoc(doc(superAdmin, "reviews", "rev-m2-pending")));
+      await assertSucceeds(getDoc(doc(supportAgent, "reviews", "rev-m1-pending")));
+
+      // 7. Public APPROVED review & customer own pending review preserved; stranger pending denied
+      await assertSucceeds(getDoc(doc(anon, "reviews", "rev-m1-approved")));
+      await assertSucceeds(getDoc(doc(otherCustomer, "reviews", "rev-m1-approved")));
+      await assertSucceeds(getDoc(doc(author, "reviews", "rev-m1-pending")));
+      await assertFails(getDoc(doc(anon, "reviews", "rev-m1-pending")));
+      await assertFails(getDoc(doc(otherCustomer, "reviews", "rev-m1-pending")));
+    });
+  });
 });
