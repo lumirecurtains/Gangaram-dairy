@@ -1,8 +1,20 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { getFirebaseAuth } from "@/lib/firebase";
-import { RecaptchaVerifier, signInWithPhoneNumber, type ConfirmationResult } from "firebase/auth";
+import {
+  type Auth,
+  type RecaptchaVerifier,
+  signInWithPhoneNumber,
+  type ConfirmationResult,
+} from "firebase/auth";
+import {
+  createRecaptchaVerifierInRefs,
+  disposeRecaptchaRefs,
+  executeSendOtpFlow,
+  executeVerifyOtpFlow,
+  persistSafeLoginRedirect,
+} from "@/lib/auth/recaptchaLifecycle";
 import { showToast } from "@/lib/components/common/Toast";
 import { Phone, ArrowRight, Loader2, CheckCircle } from "lucide-react";
 
@@ -13,78 +25,109 @@ export function OTPLogin({ onSuccess }: { onSuccess?: () => void }) {
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [loading, setLoading] = useState(false);
   const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null);
-  const recaptchaRef = useRef<HTMLDivElement>(null);
+  const recaptchaHostRef = useRef<HTMLDivElement | null>(null);
+  const verifierRef = useRef<RecaptchaVerifier | null>(null);
+  const widgetElRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+  const sendInFlightRef = useRef(false);
+  const lifecycleGenerationRef = useRef(0);
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
 
-  const setupRecaptcha = () => {
-    const auth = getFirebaseAuth();
-    if (!(window as any).recaptchaVerifier) {
-      (window as any).recaptchaVerifier = new RecaptchaVerifier(auth, "recaptcha-container", {
-        size: "invisible",
-      });
-    }
-  };
+  const disposeRecaptcha = useCallback(() => {
+    disposeRecaptchaRefs({
+      recaptchaHostRef,
+      verifierRef,
+      widgetElRef,
+    });
+  }, []);
 
-  // Store intended redirect URL before login flow
-  if (typeof window !== 'undefined' && !sessionStorage.getItem('loginRedirect')) {
-    const params = new URLSearchParams(window.location.search);
-    const redirect = params.get('redirect');
-    if (redirect) sessionStorage.setItem('loginRedirect', redirect);
-  }
+  const createRecaptchaVerifier = useCallback((auth: Auth) => {
+    return createRecaptchaVerifierInRefs(
+      {
+        recaptchaHostRef,
+        verifierRef,
+        widgetElRef,
+      },
+      auth
+    );
+  }, []);
 
-  
-
-  
+  // Store intended same-origin redirect URL safely inside an effect (never during render)
   useEffect(() => {
-    let timer: NodeJS.Timeout;
+    if (typeof window === "undefined") return;
+    persistSafeLoginRedirect(window.location.search, window.sessionStorage);
+  }, []);
+
+  // Component lifecycle & React StrictMode mount/unmount/remount cleanup
+  useEffect(() => {
+    mountedRef.current = true;
+    lifecycleGenerationRef.current += 1;
+
+    return () => {
+      mountedRef.current = false;
+      lifecycleGenerationRef.current += 1;
+      sendInFlightRef.current = false;
+      disposeRecaptcha();
+    };
+  }, [disposeRecaptcha]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
     if (resendCooldown > 0) {
       timer = setInterval(() => {
-        setResendCooldown((prev) => prev - 1);
+        setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
       }, 1000);
     }
-    return () => clearInterval(timer);
+    return () => {
+      if (timer) clearInterval(timer);
+    };
   }, [resendCooldown]);
 
   const sendOTP = async () => {
-    if (phone.length < 10) {
-      showToast("Please enter a valid phone number", "error");
-      return;
-    }
-    setLoading(true);
-    try {
-      const auth = getFirebaseAuth();
-      setupRecaptcha();
-      const formattedPhone = phone.startsWith("+") ? phone : `+91${phone}`;
-      const result = await signInWithPhoneNumber(auth, formattedPhone, (window as any).recaptchaVerifier);
-      setConfirmation(result);
-      setStep("otp");
-      showToast("OTP sent!", "success");
-      setResendCooldown(30);
-    } catch (err: any) {
-      showToast(err.message || "Failed to send OTP", "error");
-    } finally {
-      setLoading(false);
-    }
+    await executeSendOtpFlow({
+      phone,
+      mountedRef,
+      sendInFlightRef,
+      lifecycleGenerationRef,
+      getAuth: getFirebaseAuth,
+      createRecaptchaVerifier,
+      disposeRecaptcha,
+      signInWithPhone: signInWithPhoneNumber,
+      setLoading,
+      setConfirmation,
+      setStep,
+      setResendCooldown,
+      showToast,
+    });
+  };
+
+  const handleResendOTP = () => {
+    if (resendCooldown > 0 || loading || sendInFlightRef.current) return;
+    disposeRecaptcha();
+    void sendOTP();
+  };
+
+  const handleChangePhone = () => {
+    disposeRecaptcha();
+    setConfirmation(null);
+    setStep("phone");
+    setOtp(["", "", "", "", "", ""]);
+    setResendCooldown(0);
   };
 
   const verifyOTP = async () => {
-    const code = otp.join("");
-    if (code.length !== 6) {
-      showToast("Please enter all 6 digits", "error");
-      return;
-    }
-    setLoading(true);
-    try {
-      await confirmation!.confirm(code);
-      showToast("Login successful!", "success");
-      onSuccess?.();
-    } catch (err: any) {
-      showToast(err.message || "Invalid OTP", "error");
-      setOtp(["", "", "", "", "", ""]);
-      otpRefs.current[0]?.focus();
-    } finally {
-      setLoading(false);
-    }
+    await executeVerifyOtpFlow({
+      otp,
+      confirmation,
+      mountedRef,
+      lifecycleGenerationRef,
+      disposeRecaptcha,
+      setLoading,
+      setOtp,
+      focusFirstOtpInput: () => otpRefs.current[0]?.focus(),
+      showToast,
+      onSuccess,
+    });
   };
 
   const handleOtpChange = (index: number, value: string) => {
@@ -105,7 +148,11 @@ export function OTPLogin({ onSuccess }: { onSuccess?: () => void }) {
 
   return (
     <div className="w-full max-w-sm mx-auto">
-      <div id="recaptcha-container" ref={recaptchaRef} />
+      <div
+        ref={recaptchaHostRef}
+        className="sr-only"
+        aria-hidden="true"
+      />
 
       {step === "phone" ? (
         <div className="space-y-4">
@@ -185,7 +232,7 @@ export function OTPLogin({ onSuccess }: { onSuccess?: () => void }) {
 
           <div className="flex flex-col gap-3 mt-4">
             <button
-              onClick={() => { setStep("phone"); setOtp(["", "", "", "", "", ""]); }}
+              onClick={handleChangePhone}
               className="w-full text-sm font-medium text-center hover:opacity-80 transition-opacity"
               style={{ color: "var(--primary)" }}
             >
@@ -193,7 +240,7 @@ export function OTPLogin({ onSuccess }: { onSuccess?: () => void }) {
             </button>
 
             <button
-              onClick={sendOTP}
+              onClick={handleResendOTP}
               disabled={resendCooldown > 0 || loading}
               className="w-full text-sm font-medium text-center hover:opacity-80 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
               style={{ color: resendCooldown > 0 ? "var(--text-secondary)" : "var(--primary)" }}
