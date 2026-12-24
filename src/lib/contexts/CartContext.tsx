@@ -26,7 +26,24 @@ export interface CartItem {
   veg?: boolean;
 }
 
-export type MerchantSwitchSource = "single_item" | "craving_pair" | "reorder";
+export type MerchantSwitchSource =
+  | "single_item"
+  | "craving_pair"
+  | "reorder"
+  | "location_switch";
+
+export interface PendingSwitchRemovedItem {
+  itemId: string;
+  name: string;
+  reason: string;
+}
+
+export interface PendingSwitchPriceChange {
+  itemId: string;
+  name: string;
+  oldPrice: number;
+  newPrice: number;
+}
 
 export interface PendingMerchantSwitch {
   requestId: string;
@@ -38,6 +55,8 @@ export interface PendingMerchantSwitch {
   existingMerchantName: string;
   existingItemCount: number;
   createdAtMs: number;
+  removedItems?: PendingSwitchRemovedItem[];
+  priceChanges?: PendingSwitchPriceChange[];
 }
 
 export interface CartState {
@@ -61,6 +80,16 @@ export type CartAction =
       merchantId: string;
       merchantName: string;
       source: MerchantSwitchSource;
+      requestId: string;
+      nowMs: number;
+    }
+  | {
+      type: "QUEUE_LOCATION_BRANCH_SWITCH";
+      targetMerchantId: string;
+      targetMerchantName: string;
+      validItems: CartItem[];
+      removedItems: PendingSwitchRemovedItem[];
+      priceChanges: PendingSwitchPriceChange[];
       requestId: string;
       nowMs: number;
     }
@@ -223,6 +252,32 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
           existingMerchantName: state.merchantName || "your current restaurant",
           existingItemCount: countTotalItems(state.items),
           createdAtMs: action.nowMs,
+        },
+      };
+    }
+
+    case "QUEUE_LOCATION_BRANCH_SWITCH": {
+      if (state.items.length === 0 || !state.merchantId) {
+        return state;
+      }
+      if (state.merchantId === action.targetMerchantId) {
+        return { ...state, pendingSwitch: null };
+      }
+      const normalized = normalizeCartItems(action.validItems);
+      return {
+        ...state,
+        pendingSwitch: {
+          requestId: action.requestId,
+          source: "location_switch",
+          targetMerchantId: action.targetMerchantId,
+          targetMerchantName: action.targetMerchantName,
+          incomingItems: normalized,
+          existingMerchantId: state.merchantId,
+          existingMerchantName: state.merchantName || "your current branch",
+          existingItemCount: countTotalItems(state.items),
+          createdAtMs: action.nowMs,
+          removedItems: action.removedItems,
+          priceChanges: action.priceChanges,
         },
       };
     }
@@ -404,6 +459,13 @@ interface CartContextType {
     merchantName: string,
     source?: MerchantSwitchSource
   ) => AddItemsOutcome;
+  queueLocationBranchSwitch: (params: {
+    targetMerchantId: string;
+    targetMerchantName: string;
+    validItems: CartItem[];
+    removedItems: PendingSwitchRemovedItem[];
+    priceChanges: PendingSwitchPriceChange[];
+  }) => string | null;
   confirmMerchantSwitch: (requestId: string) => boolean;
   cancelMerchantSwitch: (requestId?: string) => void;
   removeItem: (itemId: string) => void;
@@ -522,6 +584,34 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [addItems]
   );
 
+  const queueLocationBranchSwitch = useCallback(
+    (params: {
+      targetMerchantId: string;
+      targetMerchantName: string;
+      validItems: CartItem[];
+      removedItems: PendingSwitchRemovedItem[];
+      priceChanges: PendingSwitchPriceChange[];
+    }): string | null => {
+      const requestId = createSwitchRequestId();
+      const nowMs = Date.now();
+      const { next } = dispatchSynced({
+        type: "QUEUE_LOCATION_BRANCH_SWITCH",
+        targetMerchantId: params.targetMerchantId,
+        targetMerchantName: params.targetMerchantName,
+        validItems: params.validItems,
+        removedItems: params.removedItems,
+        priceChanges: params.priceChanges,
+        requestId,
+        nowMs,
+      });
+      if (next.pendingSwitch && next.pendingSwitch.requestId === requestId) {
+        return requestId;
+      }
+      return null;
+    },
+    [dispatchSynced]
+  );
+
   const confirmMerchantSwitch = useCallback(
     (requestId: string): boolean => {
       const { prev, next } = dispatchSynced({
@@ -589,6 +679,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         pendingSwitch: state.pendingSwitch,
         addItem,
         addItems,
+        queueLocationBranchSwitch,
         confirmMerchantSwitch,
         cancelMerchantSwitch,
         removeItem,

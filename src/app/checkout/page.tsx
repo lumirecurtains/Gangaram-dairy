@@ -22,10 +22,15 @@ import {
   type SavedAddressInput,
 } from "@/lib/address/addressHelpers";
 import { getFirebaseFirestore } from "@/lib/firebase";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, setDoc } from "firebase/firestore";
 import { PaymentSummary } from "@/lib/components/order/PaymentSummary";
 import Link from "next/link";
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
+import {
+  evaluateCheckoutBranchEligibility,
+} from "@/lib/components/location/LocationPickerModal";
+import { revalidateOrderItemsForReorder } from "@/lib/components/order/CustomerOrderCard";
+import type { TogetherMenuItem } from "@/lib/together/togetherHelpers";
 import {
   MAX_ITEM_COOKING_NOTES_LENGTH,
   MAX_ORDER_NOTES_LENGTH,
@@ -38,7 +43,7 @@ import {
 
 export default function CheckoutPage() {
   const { user } = useAuth();
-  const { items, merchantId, merchantName, subTotal, clearCart } = useCart();
+  const { items, merchantId, merchantName, subTotal, clearCart, queueLocationBranchSwitch } = useCart();
   const {
     status: locationStatus,
     location: activeLocation,
@@ -47,6 +52,8 @@ export default function CheckoutPage() {
   } = useLocation();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [switchingBranch, setSwitchingBranch] = useState(false);
+  const branchSwitchSeqRef = useRef(0);
   const orderAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
@@ -267,9 +274,55 @@ export default function CheckoutPage() {
   const deliveryFee = PLATFORM_CONFIG.DELIVERY_FEE;
   const grandTotal = netSubTotal + deliveryFee;
 
+  const checkoutBranchEligibility = evaluateCheckoutBranchEligibility({
+    locationStatus,
+    resolvedBranch,
+    cartMerchantId: merchantId,
+    cartItemCount: items.length,
+  });
+
+  const handleCheckoutBranchSwitch = async () => {
+    if (!resolvedBranch || !merchantId || resolvedBranch.merchantId === merchantId || switchingBranch) {
+      return;
+    }
+    const mySeq = ++branchSwitchSeqRef.current;
+    setSwitchingBranch(true);
+    try {
+      const db = getFirebaseFirestore();
+      const menuSnap = await getDocs(
+        collection(db, `merchants/${resolvedBranch.merchantId}/menus`)
+      );
+      if (mySeq !== branchSwitchSeqRef.current) return;
+
+      const liveMenu: TogetherMenuItem[] = menuSnap.docs.map(
+        (d) => ({ id: d.id, ...(d.data() as Omit<TogetherMenuItem, "id">) }) as TogetherMenuItem
+      );
+      const revalidated = revalidateOrderItemsForReorder(items, liveMenu);
+      queueLocationBranchSwitch({
+        targetMerchantId: resolvedBranch.merchantId,
+        targetMerchantName: resolvedBranch.branchName,
+        validItems: revalidated.validItems,
+        removedItems: revalidated.removedItems,
+        priceChanges: revalidated.priceChanges,
+      });
+    } catch (err) {
+      console.error("Failed to revalidate cart for branch switch:", err);
+      showToast("Unable to check menu availability at the new branch. Please try again.", "error");
+    } finally {
+      if (mySeq === branchSwitchSeqRef.current) {
+        setSwitchingBranch(false);
+      }
+    }
+  };
+
   const handlePlaceOrder = async () => {
     if (!selectedAddress) {
       showToast("Please add and save a delivery address before placing your order.", "error");
+      return;
+    }
+
+    if (!checkoutBranchEligibility.allowed) {
+      showToast(checkoutBranchEligibility.message, "error");
       return;
     }
 
@@ -398,9 +451,9 @@ export default function CheckoutPage() {
           <div className="text-center">
             <CartIcon className="w-20 h-20 mx-auto mb-4 opacity-20" style={{ color: "var(--text-secondary)" }} />
             <h2 className="text-xl font-bold mb-2 heading-tight">Your cart is empty</h2>
-            <p className="mb-6" style={{ color: "var(--text-secondary)" }}>Add items from a restaurant to get started.</p>
+            <p className="mb-6" style={{ color: "var(--text-secondary)" }}>Add items from the menu to get started.</p>
             <Link href="/" className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]" style={{ background: "var(--primary)" }}>
-              Browse Restaurants
+              Browse Menu
             </Link>
           </div>
         </main>
@@ -464,10 +517,35 @@ export default function CheckoutPage() {
             resolvedBranch &&
             merchantId &&
             resolvedBranch.merchantId !== merchantId && (
-              <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--border)" }}>
-                <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
-                This address is served by {resolvedBranch.branchName}, which differs from your current cart branch ({merchantName || merchantId}).
-              </p>
+              <div
+                role="alert"
+                className="text-xs p-3 rounded-xl space-y-2 font-medium"
+                style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--warning)" }}
+              >
+                <p className="flex items-start gap-1.5" style={{ color: "var(--text)" }}>
+                  <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "var(--warning)" }} aria-hidden="true" />
+                  <span>
+                    This address is served by <strong>{resolvedBranch.branchName}</strong>, which
+                    differs from your current cart branch ({merchantName || merchantId}).
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  disabled={switchingBranch}
+                  onClick={() => void handleCheckoutBranchSwitch()}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl text-xs font-bold text-white disabled:opacity-50"
+                  style={{ background: "var(--primary)" }}
+                >
+                  {switchingBranch ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      Checking branch menu...
+                    </>
+                  ) : (
+                    `Switch Cart to ${resolvedBranch.branchName}`
+                  )}
+                </button>
+              </div>
             )}
         </div>
 
@@ -604,7 +682,7 @@ export default function CheckoutPage() {
         {/* Place Order */}
         <button
           onClick={handlePlaceOrder}
-          disabled={loading}
+          disabled={loading || !checkoutBranchEligibility.allowed}
           className="w-full flex items-center justify-center gap-2 py-4 rounded-xl text-white font-bold text-lg transition-all hover:scale-[1.02] hover:shadow-lg disabled:opacity-50 disabled:hover:scale-100 shadow-glow"
           style={{ background: "var(--primary)" }}
         >

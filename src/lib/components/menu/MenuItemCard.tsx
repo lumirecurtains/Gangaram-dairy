@@ -22,6 +22,8 @@ export interface MenuItemCardProps {
   isHighlighted?: boolean;
   badgeLabel?: string | null;
   variant?: DishCardVariant;
+  orderingDisabled?: boolean;
+  onBlockedAdd?: () => void;
 }
 
 export const MenuItemCard = memo(function MenuItemCard({
@@ -40,6 +42,8 @@ export const MenuItemCard = memo(function MenuItemCard({
   isHighlighted = false,
   badgeLabel = null,
   variant = "compact",
+  orderingDisabled = false,
+  onBlockedAdd,
 }: MenuItemCardProps) {
   const { items, addItem, removeItem, updateQty } = useCart();
   const cartItem = items.find((i) => i.itemId === itemId);
@@ -57,6 +61,10 @@ export const MenuItemCard = memo(function MenuItemCard({
 
   const handleAdd = useCallback(() => {
     if (!isAvailable) return;
+    if (orderingDisabled) {
+      onBlockedAdd?.();
+      return;
+    }
     setAnimating(true);
     addItem(
       { itemId, name, ourPrice, aggregatorPrice, baseCost, hotelProfit, qty: 1, imageUrl, veg },
@@ -72,6 +80,8 @@ export const MenuItemCard = memo(function MenuItemCard({
     }, 350);
   }, [
     isAvailable,
+    orderingDisabled,
+    onBlockedAdd,
     itemId,
     name,
     ourPrice,
@@ -86,7 +96,7 @@ export const MenuItemCard = memo(function MenuItemCard({
   ]);
 
   const actionSlot =
-    qty === 0 ? (
+    qty === 0 || orderingDisabled ? (
       <button
         type="button"
         onClick={handleAdd}
@@ -95,7 +105,11 @@ export const MenuItemCard = memo(function MenuItemCard({
           animating ? "animate-scale-bounce" : "hover:scale-105"
         } disabled:opacity-40 disabled:cursor-not-allowed`}
         style={{ background: "var(--primary)" }}
-        aria-label={`Add ${name} to cart`}
+        aria-label={
+          orderingDisabled
+            ? `Select delivery location to add ${name}`
+            : `Add ${name} to cart`
+        }
       >
         {!isAvailable ? "Unavailable" : "Add"}
       </button>

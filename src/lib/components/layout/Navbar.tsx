@@ -103,7 +103,7 @@ export function Navbar() {
               activeClassName="text-[var(--primary)]"
               inactiveClassName="text-[var(--text-secondary)] hover:text-[var(--text)]"
             >
-              Restaurants
+              Menu
             </NavLink>
 
             <NavLink

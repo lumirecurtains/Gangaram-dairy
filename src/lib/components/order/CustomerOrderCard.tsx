@@ -19,6 +19,11 @@ import {
 } from "lucide-react";
 import type { Order } from "@/lib/firestoreSchema";
 import { useCart, type CartItem } from "@/lib/contexts/CartContext";
+import { useLocation } from "@/lib/contexts";
+import type {
+  LocationResolutionStatus,
+  ResolvedBranchDTO,
+} from "@/lib/location/types";
 import {
   revalidateReplayItems,
   type PastOrderItemLike,
@@ -26,6 +31,31 @@ import {
   type TogetherMenuItem,
 } from "@/lib/together/togetherHelpers";
 import { showToast } from "../common/Toast";
+
+export function checkReorderBranchCompatibility(params: {
+  orderMerchantId: string;
+  locationStatus: LocationResolutionStatus;
+  resolvedBranch: ResolvedBranchDTO | null;
+}): { compatible: true } | { compatible: false; message: string } {
+  if (params.locationStatus === "unserviceable") {
+    return {
+      compatible: false,
+      message:
+        "Your current delivery location is not serviceable. Change your location before reordering.",
+    };
+  }
+  if (
+    params.locationStatus === "serviceable" &&
+    params.resolvedBranch &&
+    params.resolvedBranch.merchantId !== params.orderMerchantId
+  ) {
+    return {
+      compatible: false,
+      message: `This order was placed with a different branch than your active delivery branch (${params.resolvedBranch.branchName}). Update your location or browse your local branch menu to order.`,
+    };
+  }
+  return { compatible: true };
+}
 
 export interface ReorderValidationResult {
   validItems: CartItem[];
@@ -171,6 +201,7 @@ interface CustomerOrderCardProps {
 
 export function CustomerOrderCard({ order }: CustomerOrderCardProps) {
   const { addItems } = useCart();
+  const { status: locationStatus, resolvedBranch } = useLocation();
   const router = useRouter();
   const [reordering, setReordering] = useState(false);
 
@@ -184,6 +215,15 @@ export function CustomerOrderCard({ order }: CustomerOrderCardProps) {
 
   const handleReorder = async () => {
     if (reordering) return;
+    const branchCompatibility = checkReorderBranchCompatibility({
+      orderMerchantId: order.merchantId,
+      locationStatus,
+      resolvedBranch,
+    });
+    if (!branchCompatibility.compatible) {
+      showToast(branchCompatibility.message, "error");
+      return;
+    }
     setReordering(true);
     try {
       const db = getFirebaseFirestore();

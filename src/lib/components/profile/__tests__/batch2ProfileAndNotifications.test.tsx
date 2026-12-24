@@ -54,7 +54,32 @@ const mockAuthState: {
 vi.mock("@/lib/contexts", () => ({
   useAuth: () => mockAuthState,
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
-  useCart: () => ({ itemCount: 0, openCartDrawer: vi.fn() }),
+  useCart: () => ({
+    items: [],
+    merchantId: null,
+    merchantName: null,
+    itemCount: 0,
+    openCartDrawer: vi.fn(),
+    queueLocationBranchSwitch: vi.fn(),
+  }),
+  useLocation: () => ({
+    status: "unset",
+    location: null,
+    resolvedBranch: null,
+    reason: null,
+    errorMessage: null,
+    hydrated: true,
+    pendingBranchSwitch: null,
+    selectLocation: vi.fn(),
+    selectPincode: vi.fn(),
+    selectGpsLocation: vi.fn(),
+    selectSavedAddress: vi.fn(),
+    retryResolution: vi.fn(),
+    clearLocation: vi.fn(),
+    stageBranchSwitch: vi.fn(),
+    confirmBranchSwitch: vi.fn(),
+    cancelBranchSwitch: vi.fn(),
+  }),
   useNotification: () => ({ unreadCount: 0, loading: false }),
 }));
 
@@ -96,10 +121,6 @@ vi.mock("next/image", () => ({
       sizes,
       className,
     }),
-}));
-
-vi.mock("@/lib/components/restaurant/RestaurantList", () => ({
-  RestaurantList: () => React.createElement("div", null, "RestaurantList"),
 }));
 
 vi.mock("@/lib/components/cart/FloatingCartButton", () => ({
