@@ -29,18 +29,33 @@ export default function CartPage() {
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <main id="main-content" className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-3xl mx-auto w-full pb-24 focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
-            <Link href="/" className="p-2 rounded-lg hover:opacity-80 active:scale-[0.98]" style={{ color: "var(--text-secondary)" }}>
-              <ArrowLeft className="w-5 h-5" />
+            <Link
+              href="/"
+              aria-label="Back to restaurants"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ArrowLeft className="w-5 h-5" aria-hidden="true" />
             </Link>
             <h1 className="text-2xl font-bold heading-tight">Your Cart</h1>
           </div>
           {items.length > 0 && (
-            <button onClick={handleClearCart} className="flex items-center gap-1 text-sm font-medium px-3 py-1.5 rounded-lg transition-all hover:scale-[1.02] active:scale-[0.98]" style={{ color: "var(--error)", background: "rgba(244,67,54,0.1)" }}>
-              <Trash2 className="w-4 h-4" /> Clear
+            <button
+              type="button"
+              onClick={handleClearCart}
+              aria-label="Clear cart"
+              className="inline-flex items-center justify-center gap-1 min-h-[44px] text-sm font-medium px-3.5 rounded-lg transition-all hover:scale-[1.02] active:scale-[0.98]"
+              style={{ color: "var(--error)", background: "var(--error-light)" }}
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" /> Clear
             </button>
           )}
         </div>
@@ -68,7 +83,7 @@ export default function CartPage() {
             )}
 
             {/* Cart Items */}
-            <div className="rounded-xl p-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+            <div role="list" className="rounded-xl p-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
               {items.map((item) => (
                 <CartItemRow key={item.itemId} {...item} />
               ))}

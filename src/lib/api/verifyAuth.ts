@@ -45,6 +45,7 @@ export function getAuthErrorStatus(err: unknown): number {
 export interface AuthenticatedUser {
   uid: string;
   phoneNumber?: string;
+  displayName?: string;
   isSuperAdmin: boolean;
   isSupportAgent: boolean;
   isHotelAdmin: boolean;
@@ -109,10 +110,13 @@ export async function verifyAuth(request: NextRequest): Promise<AuthenticatedUse
     throw new AuthError("Forbidden: User is banned", 403);
   }
 
+  const displayName = typeof decoded.name === "string" ? decoded.name : undefined;
+
   if (decoded.super_admin || decoded.merchant_staff || decoded.hotel_admin || decoded.rider || decoded.support_agent) {
     return {
       uid: decoded.uid,
       phoneNumber: decoded.phone_number,
+      displayName,
       isSuperAdmin: !!decoded.super_admin,
       isSupportAgent: !!decoded.support_agent,
       isHotelAdmin: !!decoded.hotel_admin,
@@ -162,6 +166,7 @@ export async function verifyAuth(request: NextRequest): Promise<AuthenticatedUse
   return {
     uid: decoded.uid,
     phoneNumber: decoded.phone_number,
+    displayName,
     isSuperAdmin,
     isSupportAgent,
     isHotelAdmin,

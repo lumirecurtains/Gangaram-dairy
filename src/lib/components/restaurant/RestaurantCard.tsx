@@ -1,8 +1,8 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
-import { Store, Clock, IndianRupee, Star } from "lucide-react";
+import { Clock, IndianRupee, Star } from "lucide-react";
+import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
 
 interface RestaurantCardProps {
   id: string;
@@ -37,11 +37,13 @@ export function RestaurantCard({
         className="relative h-40 flex items-center justify-center overflow-hidden"
         style={{ background: brandColor || "var(--primary-light)" }}
       >
-        {promoBanner ? (
-          <Image src={promoBanner} alt={name} fill className="object-cover group-hover:scale-105 transition-transform duration-500" />
-        ) : (
-          <Store className="w-16 h-16 opacity-30" style={{ color: brandColor ? "#fff" : "var(--primary)" }} />
-        )}
+        <SafeFoodImage
+          src={promoBanner}
+          alt={name}
+          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1536px) 33vw, 25vw"
+          fallbackVariant="store"
+          className="object-cover group-hover:scale-105 transition-transform duration-500"
+        />
         {!isOnline && (
           <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-xs font-medium" style={{ background: "rgba(0,0,0,0.7)", color: "#fff" }}>
             Closed

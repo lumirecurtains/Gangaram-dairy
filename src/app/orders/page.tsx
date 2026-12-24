@@ -16,12 +16,11 @@ import { Loader2, PackageX, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { showToast } from "@/lib/components/common/Toast";
 
-type FilterStatus = "All" | "Active" | "Completed" | "Pending Payment" | "Cancelled";
+type FilterStatus = "Active" | "Completed" | "Pending Payment" | "Cancelled";
 
-const FILTER_OPTIONS: FilterStatus[] = ["All", "Active", "Completed", "Pending Payment", "Cancelled"];
+const FILTER_OPTIONS: FilterStatus[] = ["Active", "Completed", "Pending Payment", "Cancelled"];
 
 const STATUS_MAP: Record<FilterStatus, string[]> = {
-  "All": [],
   "Active": ["pending_payment", "paid", "preparing", "ready", "out_for_delivery"],
   "Completed": ["delivered"],
   "Pending Payment": ["pending_payment", "payment_failed"],
@@ -39,7 +38,7 @@ export default function MyOrdersPage() {
   const [hasMore, setHasMore] = useState(true);
 
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<FilterStatus>("All");
+  const [statusFilter, setStatusFilter] = useState<FilterStatus | null>(null);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -101,10 +100,12 @@ export default function MyOrdersPage() {
   const filteredOrders = useMemo(() => {
     let result = orders;
 
-    // Status filter
-    const allowedStatuses = STATUS_MAP[statusFilter];
-    if (allowedStatuses && allowedStatuses.length > 0) {
-      result = result.filter((o) => allowedStatuses.includes(o.status));
+    // Status filter (null = All)
+    if (statusFilter !== null) {
+      const allowedStatuses = STATUS_MAP[statusFilter];
+      if (allowedStatuses && allowedStatuses.length > 0) {
+        result = result.filter((o) => allowedStatuses.includes(o.status));
+      }
     }
 
     // Search filter — matches order ID (last 8 chars or full) and item names
@@ -131,11 +132,20 @@ export default function MyOrdersPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main id="main-content" className="flex-1 px-4 py-6 max-w-4xl mx-auto w-full pb-24">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-5xl mx-auto w-full pb-24 focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center gap-3 mb-6">
-          <Link href="/profile" className="p-2 rounded-lg hover:opacity-80 active:scale-[0.98]" style={{ color: "var(--text-secondary)" }}>
-            <ArrowLeft className="w-5 h-5" />
+          <Link
+            href="/profile"
+            aria-label="Back to profile"
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
           </Link>
           <h1 className="text-2xl font-bold heading-tight">My Orders</h1>
         </div>
@@ -149,12 +159,12 @@ export default function MyOrdersPage() {
           />
         </div>
 
-        {/* Filter chips */}
+        {/* Filter chips (FilterChips renders the single built-in "All" chip for null) */}
         <div className="mb-6">
           <FilterChips
             options={FILTER_OPTIONS}
             selected={statusFilter}
-            onSelect={(val) => setStatusFilter(val as FilterStatus)}
+            onSelect={(val) => setStatusFilter(val as FilterStatus | null)}
           />
         </div>
 
@@ -189,8 +199,12 @@ export default function MyOrdersPage() {
                   </Link>
                 ) : (
                   <button
-                    onClick={() => { setStatusFilter("All"); setSearch(""); }}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]"
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(null);
+                      setSearch("");
+                    }}
+                    className="inline-flex items-center justify-center min-h-[44px] gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]"
                     style={{ background: "var(--primary)" }}
                   >
                     Clear Filters
@@ -198,26 +212,29 @@ export default function MyOrdersPage() {
                 )}
               </div>
             ) : (
-              <div className="space-y-4">
-                {filteredOrders.map((order) => (
-                  <CustomerOrderCard key={order.id} order={order} />
-                ))}
+              <div>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {filteredOrders.map((order) => (
+                    <CustomerOrderCard key={order.id} order={order} />
+                  ))}
+                </div>
 
                 {/* Load More */}
                 {hasMore && (
-                  <div className="text-center pt-4">
+                  <div className="text-center pt-6">
                     <button
+                      type="button"
                       onClick={() => {
                         setLoadingMore(true);
                         fetchOrders(true);
                       }}
                       disabled={loadingMore}
-                      className="px-8 py-3 rounded-xl font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:hover:scale-100"
+                      className="inline-flex items-center justify-center min-h-[44px] px-8 py-3 rounded-xl font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:hover:scale-100"
                       style={{ background: "var(--surface)", color: "var(--text)", border: "1px solid var(--border)" }}
                     >
                       {loadingMore ? (
                         <span className="flex items-center gap-2">
-                          <Loader2 className="w-4 h-4 animate-spin" /> Loading...
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading...
                         </span>
                       ) : (
                         "Load More"

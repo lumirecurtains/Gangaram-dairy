@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { getFirebaseFirestore } from "@/lib/firebase";
-import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { collection, query, where, onSnapshot, getDocs, orderBy } from "firebase/firestore";
 import { useAuth, useCart } from "@/lib/contexts";
 import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
@@ -24,6 +24,14 @@ import { FeaturedSection } from "@/lib/components/storefront/FeaturedSection";
 import { RestaurantSearch } from "@/lib/components/storefront/RestaurantSearch";
 import { CustomerBanners, StorefrontBanner } from "@/lib/components/storefront/CustomerBanners";
 import { resolveCouponEligibility } from "@/lib/promotions/resolvers/couponResolver";
+import {
+  mergeLiveStorefrontSnapshot,
+  mergeStorefrontLayoutConfig,
+  resolveDishBadgeMap,
+  sortMenuItemsByOrder,
+  type FeaturedSectionRecord,
+  type PlatformLayoutDefaults,
+} from "@/lib/storefront/storefrontHelpers";
 
 interface StorefrontData {
   id?: string;
@@ -69,6 +77,7 @@ interface MenuItemData {
 interface RestaurantPageClientProps {
   initialStorefront: StorefrontData | null;
   initialError: string | null;
+  initialPlatformConfig?: PlatformLayoutDefaults | null;
 }
 
 function toTimestampMs(value: unknown): number | null {
@@ -83,6 +92,7 @@ function toTimestampMs(value: unknown): number | null {
 export default function RestaurantPageClient({
   initialStorefront,
   initialError,
+  initialPlatformConfig = null,
 }: RestaurantPageClientProps) {
   const { slug } = { slug: initialStorefront?.slug || "" };
   const { user } = useAuth();
@@ -90,17 +100,28 @@ export default function RestaurantPageClient({
   const [storefront, setStorefront] = useState<StorefrontData | null>(initialStorefront);
   const [menuItems, setMenuItems] = useState<MenuItemData[]>([]);
   const [menuLoading, setMenuLoading] = useState(true);
+  const [featuredSections, setFeaturedSections] = useState<FeaturedSectionRecord[]>([]);
+  const [featuredLoading, setFeaturedLoading] = useState(true);
   
   // Marketing State
   const [banners, setBanners] = useState<StorefrontBanner[]>([]);
   const [coupons, setCoupons] = useState<any[]>([]);
   const [highlightedProduct, setHighlightedProduct] = useState<string | null>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Navigation & Search State
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Real-time storefront listener
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current !== null) clearTimeout(scrollTimerRef.current);
+      if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  // Real-time storefront listener (preserves SSR platformConfig defaults)
   useEffect(() => {
     if (!slug) return;
     const db = getFirebaseFirestore();
@@ -111,11 +132,19 @@ export default function RestaurantPageClient({
     );
     const unsub = onSnapshot(q, (snap) => {
       if (!snap.empty) {
-        setStorefront({ id: snap.docs[0].id, ...snap.docs[0].data() } as StorefrontData);
+        const docSnap = snap.docs[0];
+        setStorefront((prev) =>
+          mergeLiveStorefrontSnapshot(
+            prev,
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>,
+            initialPlatformConfig
+          )
+        );
       }
     });
     return unsub;
-  }, [slug]);
+  }, [slug, initialPlatformConfig]);
 
   // Real-time menu listener
   useEffect(() => {
@@ -124,10 +153,44 @@ export default function RestaurantPageClient({
     const menuRef = collection(db, `merchants/${storefront.merchantId}/menus`);
     const unsub = onSnapshot(menuRef, (snap) => {
       const items = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() } as MenuItemData));
-      setMenuItems(items.sort((a, b) => a.sortOrder - b.sortOrder));
+      setMenuItems(sortMenuItemsByOrder(items));
       setMenuLoading(false);
     });
     return unsub;
+  }, [storefront?.merchantId]);
+
+  // Single one-shot featured sections load (shared between FeaturedSection & main menu badges)
+  useEffect(() => {
+    if (!storefront?.merchantId) return;
+    let active = true;
+    setFeaturedLoading(true);
+
+    const loadFeatured = async () => {
+      try {
+        const db = getFirebaseFirestore();
+        const q = query(
+          collection(db, `merchants/${storefront.merchantId}/featuredSections`),
+          where("isActive", "==", true),
+          orderBy("priority", "desc")
+        );
+        const snap = await getDocs(q);
+        if (!active) return;
+        const fetched = snap.docs.map(
+          (doc) => ({ id: doc.id, ...doc.data() }) as FeaturedSectionRecord
+        );
+        setFeaturedSections(fetched);
+      } catch (err) {
+        console.error("Failed to load featured sections", err);
+        if (active) setFeaturedSections([]);
+      } finally {
+        if (active) setFeaturedLoading(false);
+      }
+    };
+
+    void loadFeatured();
+    return () => {
+      active = false;
+    };
   }, [storefront?.merchantId]);
 
   // Real-time banners listener (merges Merchant and Global active banners)
@@ -220,15 +283,22 @@ export default function RestaurantPageClient({
       setSearchQuery("");
       setHighlightedProduct(banner.linkTarget);
       
-      setTimeout(() => {
-         const el = document.getElementById(`product-${banner.linkTarget}`);
-         if (el) {
-           const y = el.getBoundingClientRect().top + window.scrollY - 100; // offset for sticky headers
-           window.scrollTo({ top: y, behavior: 'smooth' });
-         }
+      if (scrollTimerRef.current !== null) clearTimeout(scrollTimerRef.current);
+      if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
+
+      scrollTimerRef.current = setTimeout(() => {
+        const el = document.getElementById(`product-${banner.linkTarget}`);
+        if (el) {
+          const y = el.getBoundingClientRect().top + window.scrollY - 100; // offset for sticky headers
+          window.scrollTo({ top: y, behavior: "smooth" });
+        }
+        scrollTimerRef.current = null;
       }, 150); // allow DOM to un-filter items first
 
-      setTimeout(() => setHighlightedProduct(null), 3000); // clear highlight
+      highlightTimerRef.current = setTimeout(() => {
+        setHighlightedProduct(null);
+        highlightTimerRef.current = null;
+      }, 3000); // clear highlight
       
     } else if (banner.linkType === "coupon" && banner.linkTarget) {
       const coupon = coupons.find(c => c.id === banner.linkTarget);
@@ -253,7 +323,12 @@ export default function RestaurantPageClient({
         showToast(`Offer ${banner.linkTarget}: ${result.reason || "Add participating items to your cart to unlock."}`, "info");
       }
     }
-  }, [coupons, user, cartItems]);
+  }, [coupons, user, cartItems, menuItems]);
+
+  const dishBadgeMap = useMemo(
+    () => resolveDishBadgeMap(featuredSections),
+    [featuredSections]
+  );
 
   // Derived state for Search & Categories (must run unconditionally before any early return)
   const categories = useMemo(() => [...new Set(menuItems.map((item) => item.category))], [menuItems]);
@@ -302,21 +377,20 @@ export default function RestaurantPageClient({
   const avgSavingsPercent = totalAggregatorPrice > 0 ? Math.round(((totalAggregatorPrice - totalOurPrice) / totalAggregatorPrice) * 100) : 0;
 
   // Resolve layout configuration defaults
-  const layoutConfig = {
-    showHeroBanner: storefront?.layoutConfig?.showHeroBanner ?? true,
-    showSearch: storefront?.layoutConfig?.showSearch ?? true,
-    showCouponSlot: storefront?.layoutConfig?.showCouponSlot ?? true,
-    showFeaturedSection: storefront?.layoutConfig?.showFeaturedSection ?? true,
-    showCategories: storefront?.layoutConfig?.showCategories ?? true,
-    showMenu: storefront?.layoutConfig?.showMenu ?? true,
-    showReviews: storefront?.layoutConfig?.showReviews ?? true,
-  };
+  const layoutConfig = mergeStorefrontLayoutConfig(
+    storefront?.layoutConfig,
+    initialPlatformConfig
+  );
 
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <main className="flex-1 max-w-4xl mx-auto w-full px-4 py-6 pb-24 md:pb-12">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 max-w-6xl mx-auto w-full px-4 py-6 pb-24 md:pb-12 focus:outline-none"
+      >
         {/* Back link */}
         <Link
           href="/"
@@ -365,9 +439,15 @@ export default function RestaurantPageClient({
               <CouponSlot merchantId={storefront.merchantId} menuItems={menuItems} />
             )}
 
-            {/* 4. Featured Section Slot (Placeholder) */}
+            {/* 4. Featured Section Slot */}
             {layoutConfig.showFeaturedSection && (
-              <FeaturedSection merchantId={storefront.merchantId} merchantName={storefront.name} menuItems={menuItems} />
+              <FeaturedSection
+                merchantId={storefront.merchantId}
+                merchantName={storefront.name}
+                menuItems={menuItems}
+                sections={featuredSections}
+                loading={featuredLoading}
+              />
             )}
 
             {/* 5. Category Navigation Slot */}
@@ -383,16 +463,19 @@ export default function RestaurantPageClient({
 
             {/* 6. Menu Items Slot */}
             {layoutConfig.showMenu && (
-              <div className="space-y-4 pt-2">
+              <div className="pt-2">
                 {menuLoading ? (
-                  Array.from({ length: 4 }).map((_, i) => <MenuItemSkeleton key={i} />)
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
+                    {Array.from({ length: 6 }).map((_, i) => <MenuItemSkeleton key={i} />)}
+                  </div>
                 ) : filteredItems.length === 0 ? (
                   <div className="text-center py-12">
                     <p className="font-medium">No items found</p>
                     {searchQuery && (
-                      <button 
-                        onClick={() => setSearchQuery("")} 
-                        className="text-sm mt-2 font-medium hover:underline" 
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        className="inline-flex items-center justify-center min-h-[44px] px-4 text-sm mt-2 font-medium hover:underline"
                         style={{ color: "var(--primary)" }}
                       >
                         Clear search
@@ -400,25 +483,29 @@ export default function RestaurantPageClient({
                     )}
                   </div>
                 ) : (
-                  filteredItems.map((item) => (
-                    <MenuItemCard
-                      key={item.id}
-                      itemId={item.id}
-                      name={item.name}
-                      description={item.description}
-                      ourPrice={item.ourPrice}
-                      aggregatorPrice={item.aggregatorPrice}
-                      category={item.category}
-                      imageUrl={item.imageUrl}
-                      veg={item.veg}
-                      merchantId={storefront.merchantId}
-                      merchantName={storefront.name}
-                      baseCost={item.baseCost}
-                      hotelProfit={item.hotelProfit}
-                      isAvailable={item.isAvailable === true}
-                      isHighlighted={highlightedProduct === item.id}
-                    />
-                  ))
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
+                    {filteredItems.map((item) => (
+                      <MenuItemCard
+                        key={item.id}
+                        itemId={item.id}
+                        name={item.name}
+                        description={item.description}
+                        ourPrice={item.ourPrice}
+                        aggregatorPrice={item.aggregatorPrice}
+                        category={item.category}
+                        imageUrl={item.imageUrl}
+                        veg={item.veg}
+                        merchantId={storefront.merchantId}
+                        merchantName={storefront.name}
+                        baseCost={item.baseCost}
+                        hotelProfit={item.hotelProfit}
+                        isAvailable={item.isAvailable === true}
+                        isHighlighted={highlightedProduct === item.id}
+                        badgeLabel={dishBadgeMap[item.id] ?? null}
+                        variant="vertical"
+                      />
+                    ))}
+                  </div>
                 )}
               </div>
             )}

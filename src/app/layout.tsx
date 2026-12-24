@@ -23,9 +23,20 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${inter.variable} h-full antialiased`} suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              'try{var t=window.localStorage.getItem("gangaram-theme");if(t==="dark"){document.documentElement.classList.add("dark");}else{document.documentElement.classList.remove("dark");}}catch(e){}',
+          }}
+        />
+      </head>
       <body className="min-h-full flex flex-col bg-[var(--bg)] text-[var(--text)]">
-        <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 z-[9999] bg-[var(--primary)] text-white px-4 py-2 rounded-lg font-bold">
-          Skip to content
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 z-[9999] inline-flex items-center min-h-[44px] bg-[var(--primary)] text-white px-4 py-2 rounded-xl font-bold shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Skip to main content
         </a>
         <Providers>
           <RazorpayScript />

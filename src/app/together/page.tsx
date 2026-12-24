@@ -17,6 +17,7 @@ import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { FloatingCartButton } from "@/lib/components/cart/FloatingCartButton";
+import { DishCardShell } from "@/lib/components/menu/DishCardShell";
 import { showToast } from "@/lib/components/common/Toast";
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
 import type { Order } from "@/lib/firestoreSchema";
@@ -71,7 +72,7 @@ const WHEEL_COLORS = [
 
 export default function TogetherPage() {
   const { user } = useAuth();
-  const { addItem, replaceCart, subTotal, itemCount } = useCart();
+  const { addItem, addItems, replaceCart, subTotal, itemCount } = useCart();
   const router = useRouter();
 
   // Storefronts & Live Menu (one-shot reads only — zero polling / zero listeners)
@@ -272,35 +273,56 @@ export default function TogetherPage() {
     [menuItems, personACraving, personBCraving]
   );
 
+  const toTogetherCartItem = useCallback((item: TogetherMenuItem) => {
+    const baseCost = Number(item.baseCost ?? 0);
+    return {
+      itemId: item.id,
+      name: item.name,
+      ourPrice: item.ourPrice,
+      aggregatorPrice: item.aggregatorPrice ?? null,
+      baseCost,
+      hotelProfit: Number(item.hotelProfit ?? item.ourPrice - baseCost),
+      qty: 1,
+      imageUrl: item.imageUrl,
+      veg: item.veg,
+    };
+  }, []);
+
   const handleAddMenuItem = useCallback(
     (item: TogetherMenuItem) => {
       if (!selectedStorefront) return;
-      const baseCost = Number(item.baseCost ?? 0);
-      addItem(
-        {
-          itemId: item.id,
-          name: item.name,
-          ourPrice: item.ourPrice,
-          aggregatorPrice: item.aggregatorPrice ?? null,
-          baseCost,
-          hotelProfit: Number(item.hotelProfit ?? item.ourPrice - baseCost),
-          qty: 1,
-          imageUrl: item.imageUrl,
-        },
+      const outcome = addItem(
+        toTogetherCartItem(item),
         selectedStorefront.merchantId,
         selectedStorefront.name
       );
-      showToast(`Added ${item.name} to cart`, "success");
+      if (outcome === "added") {
+        showToast(`Added ${item.name} to cart`, "success");
+      }
     },
-    [addItem, selectedStorefront]
+    [addItem, selectedStorefront, toTogetherCartItem]
   );
 
   const handleAddCravingPair = () => {
     if (!cravingMatches.suggestedPair || !selectedStorefront) return;
     const [a, b] = cravingMatches.suggestedPair;
-    handleAddMenuItem(a);
-    if (b.id !== a.id) {
-      handleAddMenuItem(b);
+    const pairItems =
+      b.id === a.id
+        ? [toTogetherCartItem(a)]
+        : [toTogetherCartItem(a), toTogetherCartItem(b)];
+    const outcome = addItems(
+      pairItems,
+      selectedStorefront.merchantId,
+      selectedStorefront.name,
+      "craving_pair"
+    );
+    if (outcome === "added") {
+      showToast(
+        pairItems.length === 1
+          ? `Added ${a.name} to cart`
+          : `Added ${a.name} + ${b.name} to cart`,
+        "success"
+      );
     }
   };
 
@@ -615,36 +637,29 @@ export default function TogetherPage() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {budgetDateBoxes.map((box) => (
-                <div
+                <DishCardShell
                   key={box.id}
-                  className="rounded-xl p-4 border flex flex-col justify-between gap-3"
-                  style={{ background: "var(--bg)", borderColor: "var(--border)" }}
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-pink-500/15 text-pink-600 dark:text-pink-400">
-                        ₹{box.ourPrice} Date Box
-                      </span>
-                      <span className="text-[11px] font-semibold" style={{ color: "var(--accent)" }}>
-                        In Stock
-                      </span>
-                    </div>
-                    <h3 className="font-bold text-base mt-2">{box.name}</h3>
-                    {box.description && (
-                      <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
-                        {box.description}
-                      </p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleAddMenuItem(box)}
-                    className="w-full py-2.5 rounded-xl font-bold text-sm text-white transition-all hover:opacity-90"
-                    style={{ background: "var(--primary)" }}
-                  >
-                    Add Date Box · ₹{box.ourPrice}
-                  </button>
-                </div>
+                  name={box.name}
+                  description={box.description}
+                  ourPrice={box.ourPrice}
+                  aggregatorPrice={box.aggregatorPrice ?? null}
+                  imageUrl={box.imageUrl}
+                  veg={box.veg ?? true}
+                  isAvailable={box.isAvailable}
+                  badgeLabel={`₹${box.ourPrice} Date Box`}
+                  metaLabel="In Stock"
+                  variant="vertical"
+                  actionSlot={
+                    <button
+                      type="button"
+                      onClick={() => handleAddMenuItem(box)}
+                      className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-xl font-bold text-sm text-white transition-all hover:opacity-90"
+                      style={{ background: "var(--primary)" }}
+                    >
+                      Add Date Box · ₹{box.ourPrice}
+                    </button>
+                  }
+                />
               ))}
             </div>
           )}
@@ -764,26 +779,27 @@ export default function TogetherPage() {
                   </p>
                 ) : (
                   col.list.map((item) => (
-                    <div
+                    <DishCardShell
                       key={item.id}
-                      className="flex items-center justify-between gap-2 p-3 rounded-xl border"
-                      style={{ background: "var(--bg)", borderColor: "var(--border)" }}
-                    >
-                      <div className="min-w-0">
-                        <p className="font-semibold text-sm truncate">{item.name}</p>
-                        <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                          {item.category} · ₹{item.ourPrice}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleAddMenuItem(item)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-white flex-shrink-0"
-                        style={{ background: "var(--primary)" }}
-                      >
-                        + Add
-                      </button>
-                    </div>
+                      name={item.name}
+                      ourPrice={item.ourPrice}
+                      aggregatorPrice={item.aggregatorPrice ?? null}
+                      imageUrl={item.imageUrl}
+                      veg={item.veg ?? true}
+                      isAvailable={item.isAvailable}
+                      metaLabel={item.category}
+                      variant="compact"
+                      actionSlot={
+                        <button
+                          type="button"
+                          onClick={() => handleAddMenuItem(item)}
+                          className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-xl text-xs font-bold text-white flex-shrink-0"
+                          style={{ background: "var(--primary)" }}
+                        >
+                          + Add
+                        </button>
+                      }
+                    />
                   ))
                 )}
               </div>

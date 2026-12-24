@@ -2,9 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { getFirebaseFirestore } from "@/lib/firebase";
-import { collection, query, where, orderBy, onSnapshot, limit, type DocumentData } from "firebase/firestore";
+import { collection, query, where, orderBy, onSnapshot, limit } from "firebase/firestore";
 import { RestaurantCard } from "./RestaurantCard";
-import { useAuth } from "@/lib/contexts";
 import { RestaurantCardSkeleton } from "@/lib/components/common/Skeleton";
 import { SearchBar } from "@/lib/components/common/SearchBar";
 import { Store, AlertCircle } from "lucide-react";
@@ -21,6 +20,8 @@ interface StorefrontDoc {
   priceForTwo?: number | null;
   promoBanner?: string | null;
   brandColor?: string | null;
+  averageRating?: number | null;
+  reviewCount?: number | null;
 }
 
 export function RestaurantList() {
@@ -94,7 +95,7 @@ export function RestaurantList() {
 
   if (loading) {
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6">
         {Array.from({ length: 6 }).map((_, i) => (
           <RestaurantCardSkeleton key={i} />
         ))}
@@ -105,14 +106,15 @@ export function RestaurantList() {
   if (error) {
     return (
       <div className="text-center py-16 border rounded-2xl" style={{ borderColor: "var(--border)", background: "var(--surface)" }}>
-        <AlertCircle className="w-16 h-16 mx-auto mb-4 text-red-500 opacity-80" />
+        <AlertCircle className="w-16 h-16 mx-auto mb-4 text-red-500 opacity-80" aria-hidden="true" />
         <h3 className="text-lg font-semibold mb-1">Something went wrong</h3>
         <p className="text-sm mb-6" style={{ color: "var(--text-secondary)" }}>
           {error}
         </p>
         <button
+          type="button"
           onClick={() => window.location.reload()}
-          className="px-6 py-2 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]"
+          className="inline-flex items-center justify-center min-h-[44px] px-6 py-2 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]"
           style={{ background: "var(--primary)" }}
         >
           Try Again
@@ -127,14 +129,14 @@ export function RestaurantList() {
 
       {filtered.length === 0 ? (
         <div className="text-center py-16">
-          <Store className="w-16 h-16 mx-auto mb-4 opacity-30" style={{ color: "var(--text-secondary)" }} />
+          <Store className="w-16 h-16 mx-auto mb-4 opacity-30" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
           <h3 className="text-lg font-semibold mb-1">No restaurants found</h3>
           <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
             {search ? "Try a different search term" : "No restaurants available yet"}
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6">
           {filtered.map((r) => (
             <RestaurantCard key={r.id} {...r} />
           ))}

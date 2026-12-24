@@ -1,0 +1,598 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import {
+  MAX_PROFILE_NAME_LENGTH,
+  getActiveStaffRoles,
+  reconcileAuthDisplayName,
+  resolveRazorpayPrefillName,
+  syncProfileName,
+  validateProfileName,
+} from "@/lib/profile/profileHelpers";
+import {
+  LoyaltyWalletCardView,
+  fetchLoyaltyWallet,
+} from "@/lib/components/profile/LoyaltyWalletCard";
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  applyOptimisticPreferenceToggle,
+  fetchNotificationPreferences,
+} from "@/lib/notifications/preferencesClient";
+import { NotificationSettingsView } from "@/lib/components/notification/NotificationSettingsView";
+import {
+  AddressSelector,
+  executeAddressSave,
+  isAddressComplete,
+} from "@/lib/components/address/AddressSelector";
+import { AddressForm, type AddressData } from "@/lib/components/address/AddressForm";
+
+const mockAuthState: {
+  user: {
+    uid: string;
+    displayName: string | null;
+    phoneNumber: string | null;
+    photoURL: string | null;
+    getIdToken: () => Promise<string>;
+  } | null;
+  claims: Record<string, unknown> | null;
+  loading: boolean;
+  logout: ReturnType<typeof vi.fn>;
+} = {
+  user: {
+    uid: "user-1",
+    displayName: "Rohan Sharma",
+    phoneNumber: "+919876543210",
+    photoURL: "https://lh3.googleusercontent.com/avatar.png",
+    getIdToken: async () => "mock-token",
+  },
+  claims: {},
+  loading: false,
+  logout: vi.fn(),
+};
+
+vi.mock("@/lib/contexts", () => ({
+  useAuth: () => mockAuthState,
+  useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
+  useCart: () => ({ itemCount: 0, openCartDrawer: vi.fn() }),
+  useNotification: () => ({ unreadCount: 0, loading: false }),
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/profile",
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+    [key: string]: unknown;
+  }) => React.createElement("a", { href, ...rest }, children),
+}));
+
+vi.mock("next/image", () => ({
+  default: ({
+    src,
+    alt,
+    fill,
+    sizes,
+    className,
+  }: {
+    src: string;
+    alt: string;
+    fill?: boolean;
+    sizes?: string;
+    className?: string;
+  }) =>
+    React.createElement("img", {
+      src,
+      alt,
+      "data-fill": fill ? "true" : undefined,
+      sizes,
+      className,
+    }),
+}));
+
+vi.mock("@/lib/components/restaurant/RestaurantList", () => ({
+  RestaurantList: () => React.createElement("div", null, "RestaurantList"),
+}));
+
+vi.mock("@/lib/components/cart/FloatingCartButton", () => ({
+  FloatingCartButton: () => null,
+}));
+
+function makeJsonResponse(body: Record<string, unknown>, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response;
+}
+
+describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notification Settings", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthState.user = {
+      uid: "user-1",
+      displayName: "Rohan Sharma",
+      phoneNumber: "+919876543210",
+      photoURL: "https://lh3.googleusercontent.com/avatar.png",
+      getIdToken: async () => "mock-token",
+    };
+    mockAuthState.claims = {};
+    mockAuthState.loading = false;
+  });
+
+  describe("Profile name validation, dual-store sync & Razorpay prefill", () => {
+    it("validates non-empty trimmed name and enforces 100-character max", () => {
+      expect(validateProfileName("")).toEqual({ ok: false, error: "Please enter your name." });
+      expect(validateProfileName("    ")).toEqual({ ok: false, error: "Please enter your name." });
+      expect(validateProfileName("  Asha   Devi  ")).toEqual({ ok: true, value: "Asha Devi" });
+      expect(validateProfileName("a".repeat(MAX_PROFILE_NAME_LENGTH)).ok).toBe(true);
+      expect(validateProfileName("a".repeat(MAX_PROFILE_NAME_LENGTH + 1)).ok).toBe(false);
+    });
+
+    it("persists to Firestore first, then updates Auth displayName and refreshes ID token", async () => {
+      const order: string[] = [];
+      const res = await syncProfileName({
+        rawName: "  Ananya  Roy ",
+        persistFirestoreName: async (name) => {
+          order.push(`firestore:${name}`);
+        },
+        updateAuthDisplayName: async (name) => {
+          order.push(`auth:${name}`);
+        },
+        refreshIdToken: async () => {
+          order.push("token-refresh");
+        },
+      });
+
+      expect(res).toEqual({ status: "synced", savedName: "Ananya Roy" });
+      expect(order).toEqual(["firestore:Ananya Roy", "auth:Ananya Roy", "token-refresh"]);
+    });
+
+    it("does NOT update Firebase Auth when Firestore write fails", async () => {
+      const updateAuth = vi.fn();
+      const res = await syncProfileName({
+        rawName: "Rohan",
+        persistFirestoreName: async () => {
+          throw new Error("Permission denied");
+        },
+        updateAuthDisplayName: updateAuth,
+      });
+
+      expect(res).toEqual({ status: "firestore_failed", error: "Permission denied" });
+      expect(updateAuth).not.toHaveBeenCalled();
+    });
+
+    it("preserves saved Firestore name on Auth partial failure and succeeds on retry", async () => {
+      let attempt = 0;
+      const updateAuth = vi.fn(async () => {
+        attempt += 1;
+        if (attempt === 1) throw new Error("Auth network timeout");
+      });
+      const persistFirestore = vi.fn(async () => {});
+
+      const first = await syncProfileName({
+        rawName: "Kabir Singh",
+        persistFirestoreName: persistFirestore,
+        updateAuthDisplayName: updateAuth,
+      });
+      expect(first).toEqual({
+        status: "partial_auth_failed",
+        savedName: "Kabir Singh",
+        error: "Auth network timeout",
+      });
+
+      const retry = await syncProfileName({
+        rawName: first.status === "partial_auth_failed" ? first.savedName : "",
+        persistFirestoreName: persistFirestore,
+        updateAuthDisplayName: updateAuth,
+      });
+      expect(retry).toEqual({ status: "synced", savedName: "Kabir Singh" });
+      expect(updateAuth).toHaveBeenCalledTimes(2);
+    });
+
+    it("performs best-effort background Auth reconciliation without throwing", async () => {
+      const updateAuth = vi.fn(async () => {});
+      const refreshToken = vi.fn(async () => {});
+
+      expect(
+        await reconcileAuthDisplayName({
+          firestoreName: "Meera",
+          authDisplayName: null,
+          updateAuthDisplayName: updateAuth,
+          refreshIdToken: refreshToken,
+        })
+      ).toBe("reconciled");
+      expect(updateAuth).toHaveBeenCalledWith("Meera");
+      expect(refreshToken).toHaveBeenCalledTimes(1);
+
+      expect(
+        await reconcileAuthDisplayName({
+          firestoreName: "Meera",
+          authDisplayName: "Meera",
+          updateAuthDisplayName: updateAuth,
+        })
+      ).toBe("skipped");
+
+      expect(
+        await reconcileAuthDisplayName({
+          firestoreName: "Meera",
+          authDisplayName: "Old Name",
+          updateAuthDisplayName: async () => {
+            throw new Error("offline");
+          },
+        })
+      ).toBe("failed");
+    });
+
+    it("resolves Razorpay prefill name as order.customerName -> user.displayName -> Customer", () => {
+      expect(
+        resolveRazorpayPrefillName({
+          orderCustomerName: "Order Snapshot Name",
+          authDisplayName: "Auth Name",
+        })
+      ).toBe("Order Snapshot Name");
+
+      expect(
+        resolveRazorpayPrefillName({
+          orderCustomerName: "   ",
+          authDisplayName: "Auth Name",
+        })
+      ).toBe("Auth Name");
+
+      expect(
+        resolveRazorpayPrefillName({
+          orderCustomerName: null,
+          authDisplayName: null,
+        })
+      ).toBe("Customer");
+    });
+
+    it("derives canonical staff roles and fails closed on stale claims.role", () => {
+      expect(getActiveStaffRoles({})).toEqual([]);
+      expect(getActiveStaffRoles({ role: "super_admin" })).toEqual([]);
+      expect(
+        getActiveStaffRoles({ hotel_admin: true, rider: true, support_agent: true })
+      ).toEqual(["support_agent", "hotel_admin", "rider"]);
+    });
+  });
+
+  describe("Shared AddressSelector / AddressForm & Checkout callback persistence contract", () => {
+    const validAddress: AddressData = {
+      flat: "12B",
+      street: "Station Road",
+      city: "Begusarai",
+      pincode: "851101",
+      landmark: "Near Clock Tower",
+    };
+
+    const emptyAddress: AddressData = {
+      flat: "",
+      street: "",
+      city: "",
+      pincode: "",
+      landmark: "",
+    };
+
+    it("closes edit mode only when async save resolves, and keeps form open on failure", async () => {
+      const okOutcome = await executeAddressSave(validAddress, async () => {});
+      expect(okOutcome).toEqual({ ok: true, editing: false, error: null });
+
+      const failOutcome = await executeAddressSave(validAddress, async () => {
+        throw new Error("Firestore unavailable");
+      });
+      expect(failOutcome).toEqual({
+        ok: false,
+        editing: true,
+        error: "Firestore unavailable",
+      });
+    });
+
+    it("preserves persisted state and prevents unsaved data on checkout/profile failure or !user", async () => {
+      let persistedState: AddressData = emptyAddress;
+      const setAddress = vi.fn((next: AddressData) => {
+        persistedState = next;
+      });
+
+      const makeCheckoutHandler = (
+        user: { uid: string } | null,
+        persistFn: (addr: AddressData) => Promise<void>
+      ) => {
+        return async (newAddr: AddressData) => {
+          if (!user) {
+            throw new Error("Please login to save your address.");
+          }
+          await persistFn(newAddr);
+          setAddress(newAddr);
+        };
+      };
+
+      // !user failure path
+      const unauthOutcome = await executeAddressSave(
+        validAddress,
+        makeCheckoutHandler(null, async () => {})
+      );
+      expect(unauthOutcome.ok).toBe(false);
+      expect(unauthOutcome.editing).toBe(true);
+      expect(setAddress).not.toHaveBeenCalled();
+      expect(persistedState).toEqual(emptyAddress);
+
+      // Firestore rejection path
+      const dbFailOutcome = await executeAddressSave(
+        validAddress,
+        makeCheckoutHandler({ uid: "u1" }, async () => {
+          throw new Error("Network failure");
+        })
+      );
+      expect(dbFailOutcome).toEqual({
+        ok: false,
+        editing: true,
+        error: "Network failure",
+      });
+      expect(setAddress).not.toHaveBeenCalled();
+      expect(persistedState).toEqual(emptyAddress);
+
+      // Success path
+      const successOutcome = await executeAddressSave(
+        validAddress,
+        makeCheckoutHandler({ uid: "u1" }, async () => {})
+      );
+      expect(successOutcome).toEqual({ ok: true, editing: false, error: null });
+      expect(setAddress).toHaveBeenCalledWith(validAddress);
+      expect(persistedState).toEqual(validAddress);
+    });
+
+    it("renders accessible AddressForm and hides Cancel when address is incomplete", () => {
+      expect(isAddressComplete(emptyAddress)).toBe(false);
+      expect(isAddressComplete(validAddress)).toBe(true);
+
+      const incompleteHtml = renderToStaticMarkup(
+        React.createElement(AddressSelector, {
+          defaultAddress: emptyAddress,
+          onChange: vi.fn(),
+        })
+      );
+      expect(incompleteHtml).toContain('for="address-flat"');
+      expect(incompleteHtml).toContain('for="address-street"');
+      expect(incompleteHtml).toContain('for="address-city"');
+      expect(incompleteHtml).toContain('for="address-pincode"');
+      expect(incompleteHtml).toContain('for="address-landmark"');
+      expect(incompleteHtml).not.toContain("outline-none");
+      expect(incompleteHtml).not.toContain(">Cancel<");
+      expect(incompleteHtml).toContain("min-h-[44px]");
+
+      const errorFormHtml = renderToStaticMarkup(
+        React.createElement(AddressForm, {
+          initial: validAddress,
+          onSave: vi.fn(),
+          onCancel: vi.fn(),
+          error: "Could not save address",
+        })
+      );
+      expect(errorFormHtml).toContain('role="alert"');
+      expect(errorFormHtml).toContain("Could not save address");
+      expect(errorFormHtml).toContain(">Cancel<");
+    });
+  });
+
+  describe("LoyaltyWalletCard — API fetch states, retry & read-only markup", () => {
+    it("handles populated, zero-points, 403, and retry flows via /api/v1/promotions/loyalty", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(makeJsonResponse({ error: "Forbidden: User is banned" }, 403))
+        .mockResolvedValueOnce(
+          makeJsonResponse({ userId: "u1", pointsBalance: 0, lifetimePoints: 0 }, 200)
+        )
+        .mockResolvedValueOnce(
+          makeJsonResponse({ userId: "u1", pointsBalance: 240, lifetimePoints: 640 }, 200)
+        );
+
+      const forbidden = await fetchLoyaltyWallet({
+        getIdToken: async () => "tok",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+      expect(forbidden.ok).toBe(false);
+      if (!forbidden.ok) expect(forbidden.httpStatus).toBe(403);
+
+      const zero = await fetchLoyaltyWallet({
+        getIdToken: async () => "tok",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+      expect(zero).toEqual({ ok: true, data: { pointsBalance: 0, lifetimePoints: 0 } });
+
+      const populated = await fetchLoyaltyWallet({
+        getIdToken: async () => "tok",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+      expect(populated).toEqual({
+        ok: true,
+        data: { pointsBalance: 240, lifetimePoints: 640 },
+      });
+    });
+
+    it("renders loading, error+Retry, zero-points, and populated read-only states", () => {
+      const loadingHtml = renderToStaticMarkup(
+        React.createElement(LoyaltyWalletCardView, { state: { status: "loading" } })
+      );
+      expect(loadingHtml).toContain('aria-busy="true"');
+      expect(loadingHtml).toContain("skeleton");
+
+      const errorHtml = renderToStaticMarkup(
+        React.createElement(LoyaltyWalletCardView, {
+          state: { status: "error", message: "Loyalty wallet unavailable", httpStatus: 500 },
+          onRetry: vi.fn(),
+        })
+      );
+      expect(errorHtml).toContain('role="alert"');
+      expect(errorHtml).toContain("Loyalty wallet unavailable");
+      expect(errorHtml).toContain(">Retry<");
+      expect(errorHtml).toContain("min-h-[44px]");
+
+      const zeroHtml = renderToStaticMarkup(
+        React.createElement(LoyaltyWalletCardView, {
+          state: { status: "ready", data: { pointsBalance: 0, lifetimePoints: 0 } },
+        })
+      );
+      expect(zeroHtml).toContain("0 pts");
+      expect(zeroHtml).toContain("No points yet");
+      expect(zeroHtml).not.toContain("Redeem");
+
+      const populatedHtml = renderToStaticMarkup(
+        React.createElement(LoyaltyWalletCardView, {
+          state: { status: "ready", data: { pointsBalance: 450, lifetimePoints: 1200 } },
+        })
+      );
+      expect(populatedHtml).toContain("450");
+      expect(populatedHtml).toContain("1,200");
+      expect(populatedHtml).toContain("Available Points");
+      expect(populatedHtml).toContain("Lifetime Earned");
+      expect(populatedHtml).not.toContain("Redeem");
+    });
+  });
+
+  describe("Notification Settings — API fetch, optimistic update/rollback & accessibility", () => {
+    it("supports fetch error -> retry -> optimistic toggle confirm and failure rollback", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(makeJsonResponse({ error: "Server error" }, 500))
+        .mockResolvedValueOnce(
+          makeJsonResponse({ userId: "u1", preferences: DEFAULT_NOTIFICATION_PREFERENCES }, 200)
+        )
+        .mockResolvedValueOnce(
+          makeJsonResponse(
+            {
+              success: true,
+              userId: "u1",
+              preferences: { ...DEFAULT_NOTIFICATION_PREFERENCES, marketingOptIn: true },
+            },
+            200
+          )
+        )
+        .mockResolvedValueOnce(makeJsonResponse({ error: "Forbidden: User is banned" }, 403));
+
+      const failedLoad = await fetchNotificationPreferences({
+        getIdToken: async () => "tok",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+      expect(failedLoad.ok).toBe(false);
+
+      const retriedLoad = await fetchNotificationPreferences({
+        getIdToken: async () => "tok",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+      expect(retriedLoad).toEqual({ ok: true, preferences: DEFAULT_NOTIFICATION_PREFERENCES });
+
+      const optimisticSnapshots: unknown[] = [];
+      const saved = await applyOptimisticPreferenceToggle({
+        current: DEFAULT_NOTIFICATION_PREFERENCES,
+        key: "marketingOptIn",
+        getIdToken: async () => "tok",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        onOptimistic: (next) => optimisticSnapshots.push(next),
+      });
+      expect(optimisticSnapshots[0]).toEqual({
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        marketingOptIn: true,
+      });
+      expect(saved).toEqual({
+        ok: true,
+        preferences: { ...DEFAULT_NOTIFICATION_PREFERENCES, marketingOptIn: true },
+      });
+
+      const rolledBack = await applyOptimisticPreferenceToggle({
+        current: saved.preferences,
+        key: "whatsappEnabled",
+        getIdToken: async () => "tok",
+        fetchImpl: fetchMock as unknown as typeof fetch,
+      });
+      expect(rolledBack.ok).toBe(false);
+      expect(rolledBack.preferences).toEqual(saved.preferences);
+    });
+
+    it("renders loading skeleton, error+Retry, and accessible 4-switch layout", () => {
+      const loadingHtml = renderToStaticMarkup(
+        React.createElement(NotificationSettingsView, { state: { status: "loading" } })
+      );
+      expect(loadingHtml).toContain('aria-busy="true"');
+
+      const errorHtml = renderToStaticMarkup(
+        React.createElement(NotificationSettingsView, {
+          state: { status: "error", message: "Network failure" },
+          onRetry: vi.fn(),
+        })
+      );
+      expect(errorHtml).toContain('role="alert"');
+      expect(errorHtml).toContain(">Retry<");
+
+      const readyHtml = renderToStaticMarkup(
+        React.createElement(NotificationSettingsView, {
+          state: {
+            status: "ready",
+            preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+            savingKey: null,
+          },
+        })
+      );
+      expect(readyHtml).toContain("WhatsApp Updates");
+      expect(readyHtml).toContain("SMS Alerts");
+      expect(readyHtml).toContain("Push Notifications");
+      expect(readyHtml).toContain("Offers &amp; Promotions");
+      expect(readyHtml).not.toContain("Order Updates");
+      expect(readyHtml).toContain('role="switch"');
+      expect(readyHtml).toContain('aria-labelledby="notif-pref-label-whatsappEnabled"');
+      expect(readyHtml).toContain("min-w-[44px] min-h-[44px]");
+    });
+  });
+
+  describe("Page-level Batch 2 accessibility & role visibility markup", () => {
+    it("renders ProfilePage with id=main-content, bounded avatar, Your Name editor, and real role links only for staff", async () => {
+      const { default: ProfilePage } = await import("@/app/profile/page");
+
+      // Customer with stale claims.role sees no dashboard shortcuts
+      mockAuthState.claims = { role: "super_admin" };
+      const customerHtml = renderToStaticMarkup(React.createElement(ProfilePage));
+      expect(customerHtml).toContain('id="main-content"');
+      expect(customerHtml).toContain("relative overflow-hidden w-20 h-20");
+      expect(customerHtml).toContain('sizes="80px"');
+      expect(customerHtml).toContain('id="profile-name"');
+      expect(customerHtml).toContain('maxLength="100"');
+      expect(customerHtml).not.toContain('href="/admin"');
+      expect(customerHtml).not.toContain('href="/kitchen"');
+
+      // Multi-role staff sees canonical badges & authorized dashboard links
+      mockAuthState.claims = { hotel_admin: true, rider: true };
+      const staffHtml = renderToStaticMarkup(React.createElement(ProfilePage));
+      expect(staffHtml).toContain("Hotel Admin");
+      expect(staffHtml).toContain("Delivery Rider");
+      expect(staffHtml).toContain('href="/hotel"');
+      expect(staffHtml).toContain('href="/kitchen"');
+      expect(staffHtml).toContain('href="/driver"');
+      expect(staffHtml).not.toContain('href="/admin"');
+    });
+
+    it("renders NotificationSettingsPage with id=main-content and accessible back link", async () => {
+      const { default: NotificationSettingsPage } = await import(
+        "@/app/settings/notifications/page"
+      );
+      const html = renderToStaticMarkup(React.createElement(NotificationSettingsPage));
+      expect(html).toContain('id="main-content"');
+      expect(html).toContain('aria-label="Back to profile"');
+      expect(html).toContain("min-w-[44px] min-h-[44px]");
+    });
+
+    it("renders homepage quick-action card labeled Notification Settings instead of Food Preferences", async () => {
+      const { default: HomePage } = await import("@/app/page");
+      const html = renderToStaticMarkup(React.createElement(HomePage));
+      expect(html).toContain('href="/settings/notifications"');
+      expect(html).toContain("Notification Settings");
+      expect(html).not.toContain("Food Preferences");
+    });
+  });
+});

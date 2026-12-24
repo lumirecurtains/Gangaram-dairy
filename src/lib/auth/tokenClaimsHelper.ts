@@ -22,20 +22,63 @@ export interface ParsedClaims {
   merchantId: string | null;
 }
 
-export function parseClaims(tokenResult: IdTokenResult | null): ParsedClaims {
-  if (!tokenResult?.claims) {
-    return { isSuperAdmin: false, isSupportAgent: false, isHotelAdmin: false, isMerchantStaff: false, isRider: false, merchantId: null };
+export interface DashboardShortcut {
+  id: "admin" | "hotel" | "kitchen" | "driver";
+  label: string;
+  shortLabel: string;
+  href: "/admin" | "/hotel" | "/kitchen" | "/driver";
+}
+
+const EMPTY_CLAIMS: ParsedClaims = {
+  isSuperAdmin: false,
+  isSupportAgent: false,
+  isHotelAdmin: false,
+  isMerchantStaff: false,
+  isRider: false,
+  merchantId: null,
+};
+
+function isParsedClaims(value: unknown): value is ParsedClaims {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.isSuperAdmin === "boolean" &&
+    typeof record.isSupportAgent === "boolean" &&
+    typeof record.isHotelAdmin === "boolean" &&
+    typeof record.isMerchantStaff === "boolean" &&
+    typeof record.isRider === "boolean"
+  );
+}
+
+/**
+ * Strictly parses raw Firebase custom claims into canonical boolean flags.
+ * Only strict boolean `true` values grant role access (fails closed on malformed/string claims).
+ */
+export function parseRawClaims(rawClaims: unknown): ParsedClaims {
+  if (!rawClaims || typeof rawClaims !== "object" || Array.isArray(rawClaims)) {
+    return { ...EMPTY_CLAIMS };
   }
 
-  const claims = tokenResult.claims;
+  const claims = rawClaims as Record<string, unknown>;
   return {
-    isSuperAdmin: !!claims.super_admin,
-    isSupportAgent: !!claims.support_agent,
-    isHotelAdmin: !!claims.hotel_admin,
-    isMerchantStaff: !!claims.merchant_staff,
-    isRider: !!claims.rider,
-    merchantId: typeof claims.merchantId === "string" ? claims.merchantId : null,
+    isSuperAdmin: claims.super_admin === true,
+    isSupportAgent: claims.support_agent === true,
+    isHotelAdmin: claims.hotel_admin === true,
+    isMerchantStaff: claims.merchant_staff === true,
+    isRider: claims.rider === true,
+    merchantId:
+      typeof claims.merchantId === "string" && claims.merchantId.trim().length > 0
+        ? claims.merchantId
+        : null,
   };
+}
+
+export function parseClaims(tokenResult: IdTokenResult | null): ParsedClaims {
+  if (!tokenResult?.claims) {
+    return { ...EMPTY_CLAIMS };
+  }
+
+  return parseRawClaims(tokenResult.claims);
 }
 
 /**
@@ -55,6 +98,57 @@ export function canAccessDriverDashboard(claims: ParsedClaims): boolean {
 
 export function canAccessAdmin(claims: ParsedClaims): boolean {
   return claims.isSuperAdmin || claims.isSupportAgent;
+}
+
+/**
+ * Derives the ordered, deduplicated list of dashboard portals authorized by
+ * canonical boolean role claims. Never reads a stale `claims.role` string and
+ * fails closed to `[]` for customers or malformed/unknown claims.
+ */
+export function getAccessibleDashboards(
+  claims: ParsedClaims | IdTokenResult["claims"] | Record<string, unknown> | null | undefined
+): DashboardShortcut[] {
+  if (!claims || typeof claims !== "object" || Array.isArray(claims)) {
+    return [];
+  }
+
+  const parsed = isParsedClaims(claims) ? claims : parseRawClaims(claims);
+  const dashboards: DashboardShortcut[] = [];
+
+  if (canAccessAdmin(parsed)) {
+    dashboards.push({
+      id: "admin",
+      label: "Admin Dashboard",
+      shortLabel: "Admin",
+      href: "/admin",
+    });
+  }
+  if (canAccessHotelAdmin(parsed)) {
+    dashboards.push({
+      id: "hotel",
+      label: "Hotel Dashboard",
+      shortLabel: "Hotel",
+      href: "/hotel",
+    });
+  }
+  if (canAccessKitchen(parsed)) {
+    dashboards.push({
+      id: "kitchen",
+      label: "Kitchen Dashboard",
+      shortLabel: "Kitchen",
+      href: "/kitchen",
+    });
+  }
+  if (canAccessDriverDashboard(parsed)) {
+    dashboards.push({
+      id: "driver",
+      label: "Driver Dashboard",
+      shortLabel: "Driver",
+      href: "/driver",
+    });
+  }
+
+  return dashboards;
 }
 
 /**

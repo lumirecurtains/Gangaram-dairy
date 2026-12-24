@@ -52,12 +52,23 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
           </div>
           <div className="flex items-center gap-2">
             {items.length > 0 && (
-              <button onClick={clearCart} className="text-xs font-medium px-2 py-1 rounded-lg" style={{ color: "var(--error)" }}>
+              <button
+                type="button"
+                onClick={clearCart}
+                className="inline-flex items-center justify-center min-h-[44px] text-xs font-medium px-3 rounded-lg"
+                style={{ color: "var(--error)" }}
+                aria-label="Clear cart"
+              >
                 Clear
               </button>
             )}
-            <button onClick={onClose} className="p-1 rounded-lg hover:opacity-80">
-              <X className="w-5 h-5" />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close cart"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -77,7 +88,7 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
               <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>Add items from a restaurant</p>
             </div>
           ) : (
-            <div>
+            <div role="list">
               {items.map((item) => (
                 <CartItemRow key={item.itemId} {...item} />
               ))}
@@ -97,7 +108,7 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
             <Link
               href="/checkout"
               onClick={onClose}
-              className="block w-full text-center py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02]"
+              className="inline-flex items-center justify-center w-full min-h-[44px] text-center py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02]"
               style={{ background: "var(--primary)" }}
             >
               Proceed to Checkout

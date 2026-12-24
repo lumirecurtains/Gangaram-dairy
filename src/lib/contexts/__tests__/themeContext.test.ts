@@ -1,0 +1,206 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import vm from "node:vm";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  THEME_STORAGE_KEY,
+  applyThemeToDocument,
+  initThemeFromStorage,
+  parseStoredTheme,
+  readStoredTheme,
+  writeStoredTheme,
+  ThemeProvider,
+  useTheme,
+} from "../ThemeContext";
+
+vi.mock("next/font/google", () => ({
+  Inter: () => ({ variable: "--font-inter" }),
+}));
+
+vi.mock("@/app/globals.css", () => ({}));
+
+vi.mock("@/app/providers", () => ({
+  Providers: ({ children }: { children: React.ReactNode }) =>
+    React.createElement(React.Fragment, null, children),
+}));
+
+vi.mock("@/lib/components/payment/RazorpayScript", () => ({
+  RazorpayScript: () => null,
+}));
+
+function createMockClassList(initial: string[] = []) {
+  const classes = new Set<string>(initial);
+  return {
+    classes,
+    add(token: string) {
+      classes.add(token);
+    },
+    remove(token: string) {
+      classes.delete(token);
+    },
+    contains(token: string) {
+      return classes.has(token);
+    },
+  };
+}
+
+function createMemoryStorage(initial: Record<string, string> = {}) {
+  const store = new Map<string, string>(Object.entries(initial));
+  return {
+    store,
+    getItem: vi.fn((key: string) => (store.has(key) ? store.get(key)! : null)),
+    setItem: vi.fn((key: string, value: string) => {
+      store.set(key, value);
+    }),
+  };
+}
+
+describe("ThemeContext — failure safety, storage contract & head init script", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("preserves the exact gangaram-theme storage key", () => {
+    expect(THEME_STORAGE_KEY).toBe("gangaram-theme");
+  });
+
+  it("strictly accepts only 'light' and 'dark' and defaults invalid values to 'light'", () => {
+    expect(parseStoredTheme("dark")).toBe("dark");
+    expect(parseStoredTheme("light")).toBe("light");
+    expect(parseStoredTheme(null)).toBe("light");
+    expect(parseStoredTheme(undefined)).toBe("light");
+    expect(parseStoredTheme("")).toBe("light");
+    expect(parseStoredTheme("auto")).toBe("light");
+    expect(parseStoredTheme("dark extra")).toBe("light");
+    expect(parseStoredTheme("evil-class")).toBe("light");
+  });
+
+  it("handles unavailable localStorage, throwing getItem, and throwing setItem without crashing", () => {
+    expect(readStoredTheme(null)).toBe("light");
+
+    const throwingGet = {
+      getItem: () => {
+        throw new Error("SecurityError: localStorage disabled");
+      },
+    };
+    expect(readStoredTheme(throwingGet)).toBe("light");
+
+    const throwingSet = {
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(writeStoredTheme("dark", throwingSet)).toBe(false);
+    expect(writeStoredTheme("dark", null)).toBe(false);
+  });
+
+  it("initializes dark/light themes cleanly and never injects invalid class names", () => {
+    const darkRoot = { classList: createMockClassList() };
+    const darkStorage = createMemoryStorage({ "gangaram-theme": "dark" });
+    expect(initThemeFromStorage(darkStorage, darkRoot)).toBe("dark");
+    expect(darkStorage.getItem).toHaveBeenCalledWith("gangaram-theme");
+    expect(Array.from(darkRoot.classList.classes)).toEqual(["dark"]);
+
+    const lightRoot = { classList: createMockClassList(["dark"]) };
+    const lightStorage = createMemoryStorage({ "gangaram-theme": "light" });
+    expect(initThemeFromStorage(lightStorage, lightRoot)).toBe("light");
+    expect(Array.from(lightRoot.classList.classes)).toEqual([]);
+
+    const invalidRoot = { classList: createMockClassList(["dark"]) };
+    const invalidStorage = createMemoryStorage({ "gangaram-theme": "dark extra" });
+    expect(initThemeFromStorage(invalidStorage, invalidRoot)).toBe("light");
+    expect(Array.from(invalidRoot.classList.classes)).toEqual([]);
+
+    // applyThemeToDocument rejects coerced invalid strings
+    applyThemeToDocument("arbitrary-class" as "light", invalidRoot);
+    expect(Array.from(invalidRoot.classList.classes)).toEqual([]);
+  });
+
+  it("updates document class even when storage write fails during manual toggle", () => {
+    const root = { classList: createMockClassList() };
+    const throwingStorage = {
+      setItem: vi.fn(() => {
+        throw new Error("Storage blocked");
+      }),
+    };
+
+    applyThemeToDocument("dark", root);
+    const persisted = writeStoredTheme("dark", throwingStorage);
+
+    expect(persisted).toBe(false);
+    expect(root.classList.contains("dark")).toBe(true);
+
+    applyThemeToDocument("light", root);
+    expect(root.classList.contains("dark")).toBe(false);
+  });
+
+  it("renders ThemeProvider children immediately without visibility:hidden wrapper", () => {
+    function Reader() {
+      const { theme } = useTheme();
+      return React.createElement("span", { "data-theme": theme }, "Ready");
+    }
+
+    const html = renderToStaticMarkup(
+      React.createElement(ThemeProvider, null, React.createElement(Reader))
+    );
+
+    expect(html).toContain("Ready");
+    expect(html).not.toContain("visibility:hidden");
+    expect(html).not.toContain("visibility: hidden");
+  });
+
+  it("executes the exact static inline <head> script from layout.tsx safely across all storage states", async () => {
+    const { default: RootLayout } = await import("@/app/layout");
+    const element = RootLayout({
+      children: React.createElement("div", null, "App Content"),
+    });
+
+    const html = renderToStaticMarkup(element);
+
+    // Verify Skip Link and no blank paint
+    expect(html).toContain('href="#main-content"');
+    expect(html).toContain("Skip to main content");
+    expect(html).toContain("App Content");
+
+    // Extract the inline <script> inside <head>
+    const scriptMatch = html.match(/<head>[\s\S]*?<script>([\s\S]*?)<\/script>[\s\S]*?<\/head>/);
+    expect(scriptMatch).not.toBeNull();
+    const inlineScript = scriptMatch![1];
+    expect(inlineScript).toContain("gangaram-theme");
+
+    const runScript = (
+      localStorageValue: unknown,
+      initialClasses: string[] = []
+    ) => {
+      const classList = createMockClassList(initialClasses);
+      const sandbox = {
+        window: { localStorage: localStorageValue },
+        document: { documentElement: { classList } },
+      };
+      vm.runInNewContext(inlineScript, sandbox);
+      return Array.from(classList.classes);
+    };
+
+    // 1. Saved dark
+    expect(runScript(createMemoryStorage({ "gangaram-theme": "dark" }))).toEqual(["dark"]);
+    // 2. Saved light
+    expect(runScript(createMemoryStorage({ "gangaram-theme": "light" }), ["dark"])).toEqual([]);
+    // 3. No saved theme
+    expect(runScript(createMemoryStorage({}), ["dark"])).toEqual([]);
+    // 4. Invalid saved values never add classes
+    expect(runScript(createMemoryStorage({ "gangaram-theme": "" }))).toEqual([]);
+    expect(runScript(createMemoryStorage({ "gangaram-theme": "auto" }))).toEqual([]);
+    expect(runScript(createMemoryStorage({ "gangaram-theme": "dark extra" }))).toEqual([]);
+    // 5. localStorage unavailable
+    expect(runScript(undefined)).toEqual([]);
+    expect(runScript(null)).toEqual([]);
+    // 6. localStorage.getItem throws
+    expect(
+      runScript({
+        getItem() {
+          throw new Error("Blocked");
+        },
+      })
+    ).toEqual([]);
+  });
+});
