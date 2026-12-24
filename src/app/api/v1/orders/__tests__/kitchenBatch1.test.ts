@@ -573,6 +573,18 @@ describe("Kitchen Phase 1 — Batch 1 Regression Suite", () => {
     beforeEach(() => {
       mockDocs["merchants/m-1"] = { onboardingStatus: "LIVE", isFrozen: false };
       mockDocs["storefronts/m-1"] = { onboardingStatus: "LIVE", isOnline: true };
+      mockDocs["deliveryZones/m-1-default"] = {
+        zoneId: "m-1-default",
+        merchantId: "m-1",
+        name: "M1 Default Zone",
+        city: "Begusarai",
+        isActive: true,
+        priority: 100,
+        geoFence: null,
+        serviceablePincodes: ["851101", "800001"],
+        configurationStatus: "CONFIGURED",
+        source: "admin",
+      };
       mockDocs["merchants/m-1/menus/item-1"] = {
         name: "Paneer Tikka",
         ourPrice: 200,

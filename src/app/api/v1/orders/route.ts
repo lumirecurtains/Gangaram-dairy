@@ -21,6 +21,20 @@ import {
   sanitizeCustomerPhone,
 } from "@/lib/kitchen/chefOwnership";
 import { sanitizeSurpriseNote } from "@/lib/together/trackingMagic";
+import {
+  isValidCoordinatePair,
+  isValidIndianPincode,
+  verifyDeliveryAddressForMerchantZones,
+} from "@/lib/location/zoneResolver";
+
+class OrderZoneValidationError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "OrderZoneValidationError";
+    this.code = code;
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -45,6 +59,20 @@ export async function POST(request: NextRequest) {
     }
     if (!deliveryAddress || !["flat", "street", "city", "pincode"].every(k => typeof deliveryAddress[k] === "string" && deliveryAddress[k].trim())) {
       return NextResponse.json({ error: "Complete delivery address is required" }, { status: 400 });
+    }
+    if (!isValidIndianPincode(deliveryAddress.pincode.trim())) {
+      return NextResponse.json(
+        { error: "A valid 6-digit delivery pincode is required", code: "INVALID_PINCODE" },
+        { status: 400 }
+      );
+    }
+    const hasDeliveryLat = deliveryAddress.lat !== undefined && deliveryAddress.lat !== null;
+    const hasDeliveryLng = deliveryAddress.lng !== undefined && deliveryAddress.lng !== null;
+    if ((hasDeliveryLat || hasDeliveryLng) && !isValidCoordinatePair(deliveryAddress.lat, deliveryAddress.lng)) {
+      return NextResponse.json(
+        { error: "Invalid delivery address coordinates", code: "INVALID_COORDINATES" },
+        { status: 400 }
+      );
     }
     if (couponCode !== undefined && (typeof couponCode !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(couponCode))) {
       return NextResponse.json({ error: "Invalid coupon code" }, { status: 400 });
@@ -119,6 +147,11 @@ export async function POST(request: NextRequest) {
       const userDoc = await tx.get(userRef);
       const merchantDoc = await tx.get(merchantRef);
       const storefrontDoc = await tx.get(storefrontRef);
+      const merchantZonesSnap = await tx.get(
+        db.collection("deliveryZones")
+          .where("merchantId", "==", merchantId)
+          .where("isActive", "==", true)
+      );
       const menuDocs = await Promise.all(menuRefs.map(ref => tx.get(ref)));
       const couponDoc = couponRef ? await tx.get(couponRef) : null;
       const redemptionDoc = userRedemptionRef ? await tx.get(userRedemptionRef) : null;
@@ -131,6 +164,26 @@ export async function POST(request: NextRequest) {
       }
       if (!merchantDoc.exists || merchantDoc.data()?.onboardingStatus !== "LIVE" || merchantDoc.data()?.isFrozen || merchantDoc.data()?.deletedAt) throw new Error("Merchant is not eligible to receive orders");
       if (!storefrontDoc.exists || storefrontDoc.data()?.isOnline !== true || storefrontDoc.data()?.onboardingStatus !== "LIVE") throw new Error("Storefront is currently unavailable");
+      const merchantZones = merchantZonesSnap.docs.map(d => {
+        const z = d.data() ?? {};
+        return {
+          zoneId: d.id,
+          isActive: z.isActive === true,
+          geoFence: z.geoFence ?? null,
+          serviceablePincodes: Array.isArray(z.serviceablePincodes) ? z.serviceablePincodes : [],
+        };
+      });
+      const zoneCheck = verifyDeliveryAddressForMerchantZones({
+        merchantZones,
+        deliveryAddress: {
+          pincode: deliveryAddress.pincode.trim(),
+          lat: hasDeliveryLat ? deliveryAddress.lat : undefined,
+          lng: hasDeliveryLng ? deliveryAddress.lng : undefined,
+        },
+      });
+      if (!zoneCheck.serviceable) {
+        throw new OrderZoneValidationError(zoneCheck.code, zoneCheck.reason);
+      }
       const freshItems = menuDocs.map((d, idx) => {
         if (!d.exists || d.data()?.isAvailable !== true) throw new Error(`Item ${items[idx].itemId} is currently unavailable`);
         const m = d.data()!;
@@ -235,6 +288,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(committed);
   } catch (err: unknown) {
     console.error("Order creation error:", err);
+    if (err instanceof OrderZoneValidationError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 400 });
+    }
     if (err instanceof Error) {
       if (err.message === "IDEMPOTENCY_CONFLICT") return NextResponse.json({ error: "Idempotency key was used for a different request" }, { status: 409 });
       if (err.message === "IDEMPOTENCY_BUSY") return NextResponse.json({ error: "Request already processing" }, { status: 429 });

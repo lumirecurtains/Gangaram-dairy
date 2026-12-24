@@ -31,6 +31,7 @@ import {
   type LegacyMerchantInput,
   type LegacyStorefrontInput,
 } from "@/lib/location/zoneMigration";
+import { invalidateZoneCache } from "@/lib/location/zoneServer";
 
 export const dynamic = "force-dynamic";
 
@@ -313,6 +314,8 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      invalidateZoneCache();
+
       await writeAuditLog({
         actorUid: admin.uid,
         action: txResult.created ? "admin.delivery-zones.create" : "admin.delivery-zones.update",
@@ -400,6 +403,8 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      invalidateZoneCache();
+
       await writeAuditLog({
         actorUid: admin.uid,
         action: "admin.delivery-zones.toggle-active",
@@ -443,6 +448,8 @@ export async function POST(request: NextRequest) {
       if (txResult.kind === "not_found") {
         return NextResponse.json({ error: "Delivery zone not found" }, { status: 404 });
       }
+
+      invalidateZoneCache();
 
       await writeAuditLog({
         actorUid: admin.uid,
@@ -553,6 +560,9 @@ export async function POST(request: NextRequest) {
       };
 
       if (!dryRun) {
+        if (createdCount > 0) {
+          invalidateZoneCache();
+        }
         await writeAuditLog({
           actorUid: admin.uid,
           action: "admin.delivery-zones.migrate-legacy",
