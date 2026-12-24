@@ -25,6 +25,15 @@ import { Skeleton } from "@/lib/components/common/Skeleton";
 import { showToast } from "@/lib/components/common/Toast";
 import { AddressSelector } from "@/lib/components/address/AddressSelector";
 import type { AddressData } from "@/lib/components/address/AddressForm";
+import {
+  extractLegacyAddressDraft,
+  normalizeSavedAddresses,
+  removeSavedAddress,
+  setDefaultSavedAddress,
+  upsertSavedAddress,
+  type SavedAddress,
+  type SavedAddressInput,
+} from "@/lib/address/addressHelpers";
 import { LoyaltyWalletCard } from "@/lib/components/profile/LoyaltyWalletCard";
 import {
   User,
@@ -41,14 +50,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-const EMPTY_ADDRESS: AddressData = {
-  flat: "",
-  street: "",
-  city: "",
-  pincode: "",
-  landmark: "",
-};
-
 export default function ProfilePage() {
   const { user, claims, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
@@ -56,7 +57,9 @@ export default function ProfilePage() {
   const [savedName, setSavedName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
   const [authSyncPending, setAuthSyncPending] = useState(false);
-  const [address, setAddress] = useState<AddressData>(EMPTY_ADDRESS);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [legacyAddressDraft, setLegacyAddressDraft] = useState<SavedAddressInput | null>(null);
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
@@ -73,23 +76,17 @@ export default function ProfilePage() {
 
         let firestoreName = "";
         if (snap.exists()) {
-          const data = snap.data();
+          const data = snap.data() as Record<string, unknown>;
           firestoreName = typeof data.name === "string" ? data.name.trim() : "";
 
-          if (Array.isArray(data.addresses) && data.addresses.length > 0) {
-            const first = data.addresses[0] as Partial<AddressData>;
-            setAddress({
-              flat: first.flat || "",
-              street: first.street || "",
-              city: first.city || "",
-              pincode: first.pincode || "",
-              landmark: first.landmark || "",
-            });
-          } else if (typeof data.address === "string" && data.address.trim()) {
-            setAddress({ ...EMPTY_ADDRESS, street: data.address.trim() });
-          } else {
-            setAddress(EMPTY_ADDRESS);
-          }
+          const normalized = normalizeSavedAddresses(data.addresses);
+          setSavedAddresses(normalized);
+          setSelectedAddressId(normalized[0]?.id ?? null);
+          setLegacyAddressDraft(extractLegacyAddressDraft(data));
+        } else {
+          setSavedAddresses([]);
+          setSelectedAddressId(null);
+          setLegacyAddressDraft(null);
         }
 
         const initialName = firestoreName || user.displayName?.trim() || "";
@@ -177,20 +174,75 @@ export default function ProfilePage() {
     }
   };
 
-  const handleAddressSave = async (newAddr: AddressData) => {
+  const handleAddressSave = async (
+    newAddr: AddressData,
+    options?: { makeDefault?: boolean }
+  ) => {
     if (!user) {
       const err = new Error("Please sign in to save your address.");
       showToast(err.message, "error");
       throw err;
     }
+    const result = upsertSavedAddress(savedAddresses, newAddr, {
+      makeDefault: options?.makeDefault,
+    });
+    if (!result.ok) {
+      showToast(result.error, "error");
+      throw new Error(result.error);
+    }
     try {
       const db = getFirebaseFirestore();
-      await setDoc(doc(db, "users", user.uid), { addresses: [newAddr] }, { merge: true });
-      setAddress(newAddr);
+      // Merge only `addresses`; legacy `user.address` and all other profile fields stay untouched.
+      await setDoc(doc(db, "users", user.uid), { addresses: result.addresses }, { merge: true });
+      setSavedAddresses(result.addresses);
+      setSelectedAddressId(result.saved.id);
+      setLegacyAddressDraft(null);
       showToast("Address saved!", "success");
     } catch (err) {
       console.error("Failed to save address:", err);
       showToast("Failed to save address. Please try again.", "error");
+      throw err;
+    }
+  };
+
+  const handleAddressDelete = async (addressId: string) => {
+    if (!user) {
+      const err = new Error("Please sign in to manage your addresses.");
+      showToast(err.message, "error");
+      throw err;
+    }
+    const nextAddresses = removeSavedAddress(savedAddresses, addressId);
+    try {
+      const db = getFirebaseFirestore();
+      await setDoc(doc(db, "users", user.uid), { addresses: nextAddresses }, { merge: true });
+      setSavedAddresses(nextAddresses);
+      setSelectedAddressId((prev) =>
+        prev === addressId ? (nextAddresses[0]?.id ?? null) : prev
+      );
+      showToast("Address removed", "success");
+    } catch (err) {
+      console.error("Failed to delete address:", err);
+      showToast("Failed to remove address. Please try again.", "error");
+      throw err;
+    }
+  };
+
+  const handleSetDefaultAddress = async (addressId: string) => {
+    if (!user) {
+      const err = new Error("Please sign in to manage your addresses.");
+      showToast(err.message, "error");
+      throw err;
+    }
+    const nextAddresses = setDefaultSavedAddress(savedAddresses, addressId);
+    try {
+      const db = getFirebaseFirestore();
+      await setDoc(doc(db, "users", user.uid), { addresses: nextAddresses }, { merge: true });
+      setSavedAddresses(nextAddresses);
+      setSelectedAddressId(addressId);
+      showToast("Default address updated", "success");
+    } catch (err) {
+      console.error("Failed to set default address:", err);
+      showToast("Failed to update default address. Please try again.", "error");
       throw err;
     }
   };
@@ -347,8 +399,13 @@ export default function ProfilePage() {
             </div>
           ) : (
             <AddressSelector
-              defaultAddress={address}
-              onChange={handleAddressSave}
+              addresses={savedAddresses}
+              selectedAddressId={selectedAddressId}
+              legacyDraft={legacyAddressDraft}
+              onSelect={(addr) => setSelectedAddressId(addr.id)}
+              onSaveAddress={handleAddressSave}
+              onDeleteAddress={handleAddressDelete}
+              onSetDefault={handleSetDefaultAddress}
             />
           )}
         </div>

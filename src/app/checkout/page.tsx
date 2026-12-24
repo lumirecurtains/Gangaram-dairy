@@ -2,13 +2,25 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth, useCart } from "@/lib/contexts";
+import { useAuth, useCart, useLocation } from "@/lib/contexts";
 import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { showToast } from "@/lib/components/common/Toast";
-import { IndianRupee, ArrowLeft, MapPin, Loader2, CreditCard, CheckCircle, AlertCircle, ShoppingCart as CartIcon } from "lucide-react";
+import { IndianRupee, ArrowLeft, Loader2, CreditCard, CheckCircle, AlertCircle, ShoppingCart as CartIcon } from "lucide-react";
 import { AddressSelector } from "@/lib/components/address/AddressSelector";
+import type { AddressData } from "@/lib/components/address/AddressForm";
+import {
+  extractLegacyAddressDraft,
+  isValidAddressPincode,
+  normalizeSavedAddresses,
+  removeSavedAddress,
+  setDefaultSavedAddress,
+  toOrderDeliveryAddress,
+  upsertSavedAddress,
+  type SavedAddress,
+  type SavedAddressInput,
+} from "@/lib/address/addressHelpers";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { PaymentSummary } from "@/lib/components/order/PaymentSummary";
@@ -24,77 +36,183 @@ import {
   SURPRISE_NOTE_PRESETS,
 } from "@/lib/together/trackingMagic";
 
-interface AddressFields {
-  flat: string;
-  street: string;
-  city: string;
-  pincode: string;
-  landmark: string;
-}
-
-type TouchedFields = Record<keyof AddressFields, boolean>;
-
-const REQUIRED_FIELDS: (keyof AddressFields)[] = ["flat", "street", "city", "pincode"];
-const FIELD_LABELS: Record<keyof AddressFields, string> = {
-  flat: "Flat / House / Apt",
-  street: "Street / Area",
-  city: "City",
-  pincode: "Pincode",
-  landmark: "Landmark",
-};
-
 export default function CheckoutPage() {
   const { user } = useAuth();
   const { items, merchantId, merchantName, subTotal, clearCart } = useCart();
+  const {
+    status: locationStatus,
+    location: activeLocation,
+    resolvedBranch,
+    selectSavedAddress,
+  } = useLocation();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const orderAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
 
-  const [address, setAddress] = useState<AddressFields>({
-    flat: "", street: "", city: "", pincode: "", landmark: "",
-  });
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [legacyDraft, setLegacyDraft] = useState<SavedAddressInput | null>(null);
   const [addressLoading, setAddressLoading] = useState(true);
+
+  const lastSyncedLocationKeyRef = useRef<string | null>(null);
+  const activeLocationRef = useRef(activeLocation);
+  activeLocationRef.current = activeLocation;
 
   useEffect(() => {
     if (!user) return;
+    let active = true;
     const fetchAddr = async () => {
       try {
         const db = getFirebaseFirestore();
         const snap = await getDoc(doc(db, "users", user.uid));
+        if (!active) return;
+
         if (snap.exists()) {
-          const data = snap.data();
-          if (data.addresses && data.addresses.length > 0) {
-            setAddress(data.addresses[0]);
-          } else if (data.address && typeof data.address === 'string') {
-            // Legacy fallback
-            setAddress(prev => ({ ...prev, street: data.address }));
+          const data = snap.data() as Record<string, unknown>;
+          const normalized = normalizeSavedAddresses(data.addresses);
+          setSavedAddresses(normalized);
+
+          if (normalized.length > 0) {
+            const preferredId = activeLocationRef.current?.savedAddressId;
+            const matched = preferredId
+              ? normalized.find((a) => a.id === preferredId)
+              : undefined;
+            setSelectedAddressId((matched ?? normalized[0]).id);
+            setLegacyDraft(null);
+          } else {
+            setSelectedAddressId(null);
+            const legacy = extractLegacyAddressDraft(data);
+            if (legacy) {
+              setLegacyDraft(legacy);
+            } else if (activeLocationRef.current) {
+              const loc = activeLocationRef.current;
+              setLegacyDraft({
+                label: "Home",
+                flat: "",
+                street: loc.area ?? "",
+                city: loc.city ?? "",
+                pincode: loc.pincode ?? "",
+                landmark: "",
+                lat: loc.lat,
+                lng: loc.lng,
+              });
+            }
+          }
+        } else {
+          setSavedAddresses([]);
+          setSelectedAddressId(null);
+          if (activeLocationRef.current) {
+            const loc = activeLocationRef.current;
+            setLegacyDraft({
+              label: "Home",
+              flat: "",
+              street: loc.area ?? "",
+              city: loc.city ?? "",
+              pincode: loc.pincode ?? "",
+              landmark: "",
+              lat: loc.lat,
+              lng: loc.lng,
+            });
           }
         }
       } catch (err) {
         console.error("Failed to load address:", err);
       } finally {
-        setAddressLoading(false);
+        if (active) setAddressLoading(false);
       }
     };
-    fetchAddr();
+    void fetchAddr();
+    return () => {
+      active = false;
+    };
   }, [user]);
 
-  const handleAddressChange = async (newAddr: AddressFields) => {
+  const selectedAddress: SavedAddress | null =
+    savedAddresses.find((a) => a.id === selectedAddressId) ?? savedAddresses[0] ?? null;
+
+  // Synchronize selected checkout address with Batch 3's LocationContext
+  // (LocationContext's monotonic activeRequestId prevents stale async resolutions from overwriting newer selections)
+  useEffect(() => {
+    if (addressLoading || !selectedAddress) return;
+    const syncKey = `${selectedAddress.id}|${selectedAddress.pincode}|${selectedAddress.lat ?? ""}|${selectedAddress.lng ?? ""}|${selectedAddress.street}|${selectedAddress.city}`;
+    if (lastSyncedLocationKeyRef.current === syncKey) return;
+    lastSyncedLocationKeyRef.current = syncKey;
+
+    const idx = savedAddresses.findIndex((a) => a.id === selectedAddress.id);
+    void selectSavedAddress(selectedAddress, idx >= 0 ? idx : 0);
+  }, [addressLoading, selectedAddress, savedAddresses, selectSavedAddress]);
+
+  const handleSaveAddress = async (
+    newAddr: AddressData,
+    options?: { makeDefault?: boolean }
+  ) => {
     if (!user) {
       const err = new Error("Please login to save your address.");
       showToast(err.message, "error");
       throw err;
     }
+    const result = upsertSavedAddress(savedAddresses, newAddr, {
+      makeDefault: options?.makeDefault,
+    });
+    if (!result.ok) {
+      showToast(result.error, "error");
+      throw new Error(result.error);
+    }
     try {
       const db = getFirebaseFirestore();
+      // Merge only `addresses`; legacy `user.address` and all other profile fields stay untouched.
       await setDoc(doc(db, "users", user.uid), {
-        addresses: [newAddr] // Overwrite or prepend to addresses
+        addresses: result.addresses,
       }, { merge: true });
-      setAddress(newAddr);
+      setSavedAddresses(result.addresses);
+      setSelectedAddressId(result.saved.id);
+      setLegacyDraft(null);
       showToast("Address saved!", "success");
     } catch (err) {
       console.error("Failed to save address:", err);
       showToast("Failed to save address. Please try again.", "error");
+      throw err;
+    }
+  };
+
+  const handleDeleteAddress = async (addressId: string) => {
+    if (!user) {
+      const err = new Error("Please login to manage your addresses.");
+      showToast(err.message, "error");
+      throw err;
+    }
+    const nextAddresses = removeSavedAddress(savedAddresses, addressId);
+    try {
+      const db = getFirebaseFirestore();
+      await setDoc(doc(db, "users", user.uid), { addresses: nextAddresses }, { merge: true });
+      setSavedAddresses(nextAddresses);
+      setSelectedAddressId((prev) =>
+        prev === addressId ? (nextAddresses[0]?.id ?? null) : prev
+      );
+      showToast("Address removed", "success");
+    } catch (err) {
+      console.error("Failed to delete address:", err);
+      showToast("Failed to remove address. Please try again.", "error");
+      throw err;
+    }
+  };
+
+  const handleSetDefaultAddress = async (addressId: string) => {
+    if (!user) {
+      const err = new Error("Please login to manage your addresses.");
+      showToast(err.message, "error");
+      throw err;
+    }
+    const nextAddresses = setDefaultSavedAddress(savedAddresses, addressId);
+    try {
+      const db = getFirebaseFirestore();
+      await setDoc(doc(db, "users", user.uid), { addresses: nextAddresses }, { merge: true });
+      setSavedAddresses(nextAddresses);
+      setSelectedAddressId(addressId);
+      showToast("Default address updated", "success");
+    } catch (err) {
+      console.error("Failed to set default address:", err);
+      showToast("Failed to update default address. Please try again.", "error");
       throw err;
     }
   };
@@ -150,10 +268,25 @@ export default function CheckoutPage() {
   const grandTotal = netSubTotal + deliveryFee;
 
   const handlePlaceOrder = async () => {
-    // Validate required fields
-    const emptyFields = REQUIRED_FIELDS.filter((f) => !address[f]?.trim());
-    if (emptyFields.length > 0) {
-      showToast(`Please fill in: ${emptyFields.map((f) => FIELD_LABELS[f]).join(", ")}`, "error");
+    if (!selectedAddress) {
+      showToast("Please add and save a delivery address before placing your order.", "error");
+      return;
+    }
+
+    // Validate required fields & strict 6-digit Indian pincode
+    const requiredCheck: Array<[string, string]> = [
+      ["Flat / House / Apt", selectedAddress.flat],
+      ["Street / Area", selectedAddress.street],
+      ["City", selectedAddress.city],
+      ["Pincode", selectedAddress.pincode],
+    ];
+    const missing = requiredCheck.filter(([, v]) => !v?.trim()).map(([label]) => label);
+    if (missing.length > 0) {
+      showToast(`Please fill in: ${missing.join(", ")}`, "error");
+      return;
+    }
+    if (!isValidAddressPincode(selectedAddress.pincode)) {
+      showToast("Please enter a valid 6-digit Indian delivery pincode.", "error");
       return;
     }
 
@@ -167,6 +300,9 @@ export default function CheckoutPage() {
       showToast("Cart is empty", "error");
       return;
     }
+
+    // Strip UI-only metadata (id, label, isDefault, updatedAtMs) before order submission
+    const orderDeliveryAddress = toOrderDeliveryAddress(selectedAddress);
 
     setLoading(true);
     try {
@@ -184,7 +320,7 @@ export default function CheckoutPage() {
           };
         }),
         merchantId,
-        deliveryAddress: address,
+        deliveryAddress: orderDeliveryAddress,
         couponCode: discountPercent > 0 ? couponCode.trim().toUpperCase() : null,
         orderNotes: normalizedOrderNotes,
         surpriseNote: surpriseNote.trim() || null,
@@ -210,7 +346,7 @@ export default function CheckoutPage() {
         body: JSON.stringify({
           items: payload.items,
           merchantId,
-          deliveryAddress: address,
+          deliveryAddress: orderDeliveryAddress,
           couponCode: payload.couponCode ?? undefined,
           orderNotes: payload.orderNotes ?? undefined,
           surpriseNote: payload.surpriseNote ?? undefined,
@@ -289,17 +425,50 @@ export default function CheckoutPage() {
         </div>
 
         {/* Delivery Address */}
-        <div className="mb-4">
+        <div className="mb-4 space-y-2">
           {addressLoading ? (
              <div className="rounded-xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
                <Loader2 className="w-6 h-6 animate-spin" style={{ color: "var(--primary)" }} />
              </div>
           ) : (
-            <AddressSelector 
-              defaultAddress={address}
-              onChange={handleAddressChange}
+            <AddressSelector
+              addresses={savedAddresses}
+              selectedAddressId={selectedAddressId}
+              legacyDraft={legacyDraft}
+              onSelect={(addr) => setSelectedAddressId(addr.id)}
+              onSaveAddress={handleSaveAddress}
+              onDeleteAddress={handleDeleteAddress}
+              onSetDefault={handleSetDefaultAddress}
             />
           )}
+          {selectedAddress && locationStatus === "resolving" && (
+            <p role="status" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5" style={{ background: "var(--surface)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              Checking delivery availability for pincode {selectedAddress.pincode}...
+            </p>
+          )}
+          {selectedAddress && locationStatus === "unserviceable" && (
+            <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--error-light, var(--surface))", color: "var(--error)", border: "1px solid var(--error)" }}>
+              <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+              We don&apos;t deliver to pincode {selectedAddress.pincode} yet. Please select or add another delivery address.
+            </p>
+          )}
+          {selectedAddress && locationStatus === "branch_offline" && (
+            <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--border)" }}>
+              <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+              The branch serving pincode {selectedAddress.pincode} is currently offline.
+            </p>
+          )}
+          {selectedAddress &&
+            locationStatus === "serviceable" &&
+            resolvedBranch &&
+            merchantId &&
+            resolvedBranch.merchantId !== merchantId && (
+              <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--border)" }}>
+                <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                This address is served by {resolvedBranch.branchName}, which differs from your current cart branch ({merchantName || merchantId}).
+              </p>
+            )}
         </div>
 
         {/* Order Summary */}

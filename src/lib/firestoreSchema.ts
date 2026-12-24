@@ -242,14 +242,20 @@ export interface OrderItem {
   cookingNotes?: string | null;
 }
 
-// --- Delivery Address (embedded in Order) ---
+// --- Delivery Address (embedded in Order & users/{uid}.addresses) ---
 
 export interface DeliveryAddress {
+  id?: string;
+  label?: string;
   flat: string;
   street: string;
   city: string;
   pincode: string;
   landmark?: string;
+  lat?: number | null;
+  lng?: number | null;
+  isDefault?: boolean;
+  updatedAtMs?: number;
 }
 
 // --- Order ---

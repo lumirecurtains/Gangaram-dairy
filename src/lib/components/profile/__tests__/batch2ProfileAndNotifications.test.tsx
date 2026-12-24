@@ -594,5 +594,41 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(html).toContain("Notification Settings");
       expect(html).not.toContain("Food Preferences");
     });
+
+    it("preserves sibling addresses and renders multi-address AddressSelector on Profile without breaking legacy mode", async () => {
+      const { upsertSavedAddress } = await import("@/lib/address/addressHelpers");
+      const first = upsertSavedAddress(
+        [],
+        { label: "Home", flat: "12A", street: "Station Road", city: "Begusarai", pincode: "851101" },
+        { generateId: () => "addr-home" }
+      );
+      expect(first.ok).toBe(true);
+      if (!first.ok) return;
+
+      const second = upsertSavedAddress(
+        first.addresses,
+        { label: "Work", flat: "402", street: "Boring Road", city: "Patna", pincode: "800001" },
+        { generateId: () => "addr-work" }
+      );
+      expect(second.ok).toBe(true);
+      if (!second.ok) return;
+      expect(second.addresses).toHaveLength(2);
+      expect(second.addresses[0].id).toBe("addr-home");
+      expect(second.addresses[0].isDefault).toBe(true);
+
+      const multiHtml = renderToStaticMarkup(
+        React.createElement(AddressSelector, {
+          addresses: second.addresses,
+          selectedAddressId: "addr-home",
+          onSelect: vi.fn(),
+          onSaveAddress: vi.fn(),
+          onDeleteAddress: vi.fn(),
+          onSetDefault: vi.fn(),
+        })
+      );
+      expect(multiHtml).toContain("Delivery Addresses (2/10)");
+      expect(multiHtml).toContain("Station Road");
+      expect(multiHtml).toContain("Boring Road");
+    });
   });
 });
