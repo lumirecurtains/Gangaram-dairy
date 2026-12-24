@@ -1130,4 +1130,41 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       }
     });
   });
+
+  describe("Step 2 Batch 3 — locationGeocodeCache Lockdown", () => {
+    it("denies ALL client reads and writes (create/update/delete) across every role including super_admin", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "locationGeocodeCache", "25.4182_86.1272"), {
+          address: { street: "Station Road", city: "Begusarai", state: "Bihar", pincode: "851101" },
+        });
+      });
+
+      const anon = testEnv.unauthenticatedContext().firestore();
+      const customer = testEnv.authenticatedContext("cust-1", {}).firestore();
+      const rider = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelAdmin = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const superAdmin = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+
+      for (const db of [anon, customer, rider, hotelAdmin, superAdmin]) {
+        await assertFails(getDoc(doc(db, "locationGeocodeCache", "25.4182_86.1272")));
+        await assertFails(
+          setDoc(doc(db, "locationGeocodeCache", "25.0000_86.0000"), {
+            address: { city: "Spoof" },
+          })
+        );
+        await assertFails(
+          updateDoc(doc(db, "locationGeocodeCache", "25.4182_86.1272"), {
+            address: { city: "Tampered" },
+          })
+        );
+        await assertFails(deleteDoc(doc(db, "locationGeocodeCache", "25.4182_86.1272")));
+      }
+    });
+  });
 });

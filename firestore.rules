@@ -135,6 +135,10 @@ service cloud.firestore {
       allow create, update, delete: if false; // Strictly server-side Admin SDK (/api/v1/admin/delivery-zones)
     }
 
+    match /locationGeocodeCache/{cacheKey} {
+      allow read, write: if false; // Strictly server-side Admin SDK L2 geocoding cache
+    }
+
     match /dispatchEvents/{eventId} {
       allow read: if request.auth != null
                   && (request.auth.token.super_admin == true

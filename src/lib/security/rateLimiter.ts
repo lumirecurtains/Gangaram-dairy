@@ -22,6 +22,8 @@ const DEFAULT_LIMITS: Record<string, RateLimitConfig> = {
   "payments:create-order": { maxRequests: 5, windowMinutes: 60 },
   "search:menus:ip": { maxRequests: 100, windowMinutes: 60 },
   "location:resolve:ip": { maxRequests: 120, windowMinutes: 60 },
+  "location:reverse-geocode:ip": { maxRequests: 30, windowMinutes: 60 },
+  "location:pincode:ip": { maxRequests: 60, windowMinutes: 60 },
   "admin:role-change": { maxRequests: 1, windowMinutes: 60 },
 };
 
