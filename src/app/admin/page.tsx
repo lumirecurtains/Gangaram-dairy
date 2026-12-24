@@ -14,6 +14,7 @@ import {
   Clock,
   Store,
   Bike,
+  MapPin,
   Star,
   Megaphone,
   BarChart3,
@@ -42,6 +43,12 @@ const adminLinks: AdminLink[] = [
     label: "Merchants",
     description: "Approve, suspend, and manage all restaurants",
     icon: <Store className="w-5 h-5" />,
+  },
+  {
+    href: "/admin/zones",
+    label: "Delivery Zones",
+    description: "Configure branch GeoFence & serviceable pincodes and audit unconfigured branches",
+    icon: <MapPin className="w-5 h-5" />,
   },
   {
     href: "/admin/orders",

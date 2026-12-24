@@ -127,6 +127,14 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /deliveryZones/{zoneId} {
+      allow read: if request.auth != null
+                  && (request.auth.token.super_admin == true
+                      || ((request.auth.token.hotel_admin == true || request.auth.token.merchant_staff == true)
+                          && hasValidMerchantScope(resource.data.merchantId)));
+      allow create, update, delete: if false; // Strictly server-side Admin SDK (/api/v1/admin/delivery-zones)
+    }
+
     match /dispatchEvents/{eventId} {
       allow read: if request.auth != null
                   && (request.auth.token.super_admin == true

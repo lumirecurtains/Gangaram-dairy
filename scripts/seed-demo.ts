@@ -112,10 +112,44 @@ async function seed() {
     updatedCount++;
   }
 
+  // Idempotent local-dev delivery zone seed (only when demo-merchant-1 has no existing zone)
+  const existingZonesSnap = await db
+    .collection("deliveryZones")
+    .where("merchantId", "==", merchantId)
+    .limit(1)
+    .get();
+
+  let zoneStatus = "skipped (existing zone preserved)";
+  if (existingZonesSnap.empty) {
+    const defaultZoneId = `${merchantId}-default`;
+    await db.collection("deliveryZones").doc(defaultZoneId).set({
+      zoneId: defaultZoneId,
+      merchantId,
+      name: "Gangaram Patna Central",
+      city: "Patna",
+      isActive: true,
+      priority: 100,
+      geoFence: {
+        lat: 25.5941,
+        lng: 85.1376,
+        radiusKm: 8,
+      },
+      serviceablePincodes: ["800001"],
+      configurationStatus: "CONFIGURED",
+      source: "seed",
+      createdAt: now,
+      createdBy: "seed-demo",
+      updatedAt: now,
+      updatedBy: "seed-demo",
+    });
+    zoneStatus = `created (${defaultZoneId})`;
+  }
+
   console.log(`✅ Demo data seeded/updated!`);
   console.log(`   Merchant ID: ${merchantId}`);
   console.log(`   Storefront slug: gangaram-restaurant`);
   console.log(`   Menu items upserted: ${updatedCount}`);
+  console.log(`   Delivery zone: ${zoneStatus}`);
   process.exit(0);
 }
 

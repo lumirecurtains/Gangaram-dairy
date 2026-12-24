@@ -1048,4 +1048,86 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       }
     });
   });
+
+  describe("Step 2 Batch 1 — deliveryZones Isolation & Write Lockdown", () => {
+    it("allows super_admin and same-merchant hotel_admin/merchant_staff reads, denies cross-merchant/customer/rider/anon reads, and denies ALL client writes", async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "deliveryZones", "patna-central"), {
+          zoneId: "patna-central",
+          merchantId: "demo-merchant-1",
+          name: "Patna Central",
+          city: "Patna",
+          isActive: true,
+          priority: 100,
+          geoFence: { lat: 25.5941, lng: 85.1376, radiusKm: 8 },
+          serviceablePincodes: ["800001"],
+          configurationStatus: "CONFIGURED",
+          source: "admin",
+        });
+      });
+
+      const anon = testEnv.unauthenticatedContext().firestore();
+      const customer = testEnv.authenticatedContext("cust-1", {}).firestore();
+      const support = testEnv
+        .authenticatedContext("support-1", { support_agent: true })
+        .firestore();
+      const rider = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const sameStaff = testEnv
+        .authenticatedContext("staff-1", {
+          merchant_staff: true,
+          merchantId: "demo-merchant-1",
+        })
+        .firestore();
+      const sameHotelAdmin = testEnv
+        .authenticatedContext("hotel-1", {
+          hotel_admin: true,
+          merchantId: "demo-merchant-1",
+        })
+        .firestore();
+      const otherHotelAdmin = testEnv
+        .authenticatedContext("hotel-2", {
+          hotel_admin: true,
+          merchantId: "other-merchant-2",
+        })
+        .firestore();
+      const paddedHotelAdmin = testEnv
+        .authenticatedContext("hotel-pad", {
+          hotel_admin: true,
+          merchantId: " demo-merchant-1 ",
+        })
+        .firestore();
+      const superAdmin = testEnv
+        .authenticatedContext("super-1", { super_admin: true })
+        .firestore();
+
+      // Allowed reads: super_admin + valid same-merchant hotel_admin & merchant_staff
+      await assertSucceeds(getDoc(doc(superAdmin, "deliveryZones", "patna-central")));
+      await assertSucceeds(getDoc(doc(sameHotelAdmin, "deliveryZones", "patna-central")));
+      await assertSucceeds(getDoc(doc(sameStaff, "deliveryZones", "patna-central")));
+
+      // Denied reads: anon, customer, support_agent, rider, cross-merchant, padded claim
+      for (const db of [anon, customer, support, rider, otherHotelAdmin, paddedHotelAdmin]) {
+        await assertFails(getDoc(doc(db, "deliveryZones", "patna-central")));
+      }
+
+      // Denied writes (create, update, delete): ALL roles including super_admin & hotel_admin
+      for (const db of [anon, customer, rider, sameStaff, sameHotelAdmin, superAdmin]) {
+        await assertFails(
+          setDoc(doc(db, "deliveryZones", "new-zone-1"), {
+            zoneId: "new-zone-1",
+            merchantId: "demo-merchant-1",
+            isActive: true,
+          })
+        );
+        await assertFails(
+          updateDoc(doc(db, "deliveryZones", "patna-central"), {
+            isActive: false,
+          })
+        );
+        await assertFails(deleteDoc(doc(db, "deliveryZones", "patna-central")));
+      }
+    });
+  });
 });

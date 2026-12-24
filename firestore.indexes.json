@@ -233,6 +233,30 @@
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "nextRetryAt", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "deliveryZones",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "isActive", "order": "ASCENDING" },
+        { "fieldPath": "priority", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "deliveryZones",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "merchantId", "order": "ASCENDING" },
+        { "fieldPath": "isActive", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "deliveryZones",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "serviceablePincodes", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "isActive", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

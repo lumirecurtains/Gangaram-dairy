@@ -98,6 +98,27 @@ export interface GeoFence {
   radiusKm: number;
 }
 
+export type DeliveryZoneConfigStatus = "CONFIGURED" | "NEEDS_CONFIGURATION";
+export type DeliveryZoneSource = "admin" | "legacy_migration" | "seed";
+
+export interface DeliveryZone {
+  zoneId: string;
+  merchantId: string;
+  name: string;
+  city: string;
+  isActive: boolean;
+  priority: number;
+  geoFence: GeoFence | null;
+  serviceablePincodes: string[];
+  configurationStatus: DeliveryZoneConfigStatus;
+  source: DeliveryZoneSource;
+  migrationNotes?: string[];
+  createdAt: FirebaseTimestamp;
+  createdBy: string;
+  updatedAt: FirebaseTimestamp;
+  updatedBy: string;
+}
+
 export interface BillingInfo {
   address: string;
   addresses?: DeliveryAddress[];
