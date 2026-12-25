@@ -251,7 +251,11 @@ export default function ProfilePage() {
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar />
-        <main id="main-content" className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 flex items-center justify-center">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 flex items-center justify-center focus:outline-none"
+        >
           <div className="text-center">
             <User className="w-20 h-20 mx-auto mb-4 opacity-20" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
             <h1 className="text-xl font-bold mb-2 heading-tight">Sign in to view profile</h1>
@@ -277,260 +281,273 @@ export default function ProfilePage() {
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <main id="main-content" className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
-        {/* Profile Header */}
-        <div className="text-center mb-8">
-          <div
-            className="relative overflow-hidden w-20 h-20 rounded-2xl flex items-center justify-center mx-auto mb-4"
-            style={{ background: "var(--primary-light)", color: "var(--primary)" }}
-          >
-            {user.photoURL ? (
-              <Image
-                src={user.photoURL}
-                alt=""
-                fill
-                sizes="80px"
-                className="object-cover rounded-2xl"
-              />
-            ) : (
-              <span className="text-2xl font-bold">{avatarInitial}</span>
-            )}
-          </div>
-          <h1 className="text-2xl font-bold heading-tight">{displayNameHeading}</h1>
-          <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>{user.phoneNumber}</p>
-        </div>
-
-        {/* Your Name Editor */}
-        <section
-          aria-label="Your Name"
-          className="rounded-xl p-4 mb-4"
-          style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
-        >
-          <form onSubmit={handleSaveName} className="space-y-3" noValidate>
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="profile-name" className="text-sm font-bold heading-tight">
-                Your Name
-              </label>
-              <span className="text-xs tabular-nums" style={{ color: "var(--text-secondary)" }}>
-                {name.length}/{MAX_PROFILE_NAME_LENGTH}
-              </span>
-            </div>
-            <input
-              id="profile-name"
-              type="text"
-              maxLength={MAX_PROFILE_NAME_LENGTH}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (nameError) setNameError(null);
-              }}
-              placeholder="Enter your full name"
-              disabled={!loaded || saving}
-              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm"
-              style={{
-                background: "var(--bg)",
-                color: "var(--text)",
-                border: `1px solid ${nameError ? "var(--error)" : "var(--border)"}`,
-              }}
-              aria-invalid={Boolean(nameError)}
-              aria-describedby={nameError ? "profile-name-error profile-name-hint" : "profile-name-hint"}
-            />
-            <p id="profile-name-hint" className="text-xs" style={{ color: "var(--text-secondary)" }}>
-              Signed in with phone OTP? Add your name so kitchen tickets, delivery updates, and checkout show it clearly.
-            </p>
-            {nameError && (
-              <p id="profile-name-error" role="alert" className="text-xs font-medium" style={{ color: "var(--error)" }}>
-                {nameError}
-              </p>
-            )}
-            {authSyncPending && (
-              <div
-                role="status"
-                className="flex items-center justify-between gap-2 p-3 rounded-xl text-xs"
-                style={{ background: "var(--warning-light)", color: "var(--warning)" }}
-              >
-                <span>Name saved for orders, but account display sync is pending.</span>
-                <button
-                  type="button"
-                  onClick={() => void handleSaveName()}
-                  disabled={saving}
-                  className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg font-semibold underline flex-shrink-0"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Retry Sync
-                </button>
-              </div>
-            )}
-            <button
-              type="submit"
-              disabled={!loaded || saving}
-              className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] py-2.5 px-4 rounded-xl text-white font-semibold text-sm transition-all hover:opacity-95 disabled:opacity-50"
-              style={{ background: "var(--primary)" }}
-            >
-              {saving ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Saving...
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" aria-hidden="true" /> Save Name
-                </>
-              )}
-            </button>
-          </form>
-        </section>
-
-        {/* Read-only Loyalty Wallet */}
-        <div className="mb-4">
-          <LoyaltyWalletCard />
-        </div>
-
-        {/* Saved Addresses */}
-        <div className="mb-4">
-          {!loaded ? (
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-5xl mx-auto w-full pb-24 focus:outline-none"
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column (lg+): Identity, Name Editor, Loyalty Wallet, Role Access */}
+          <div className="lg:col-span-5 space-y-4">
+            {/* Profile Header */}
             <div
-              aria-label="Loading saved address"
-              aria-busy="true"
-              className="rounded-xl p-4 space-y-2"
+              className="text-center rounded-2xl p-6"
               style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
             >
-              <Skeleton className="w-36 h-4 rounded" />
-              <Skeleton className="w-3/4 h-4 rounded" />
+              <div
+                className="relative overflow-hidden w-20 h-20 rounded-2xl flex items-center justify-center mx-auto mb-4"
+                style={{ background: "var(--primary-light)", color: "var(--primary)" }}
+              >
+                {user.photoURL ? (
+                  <Image
+                    src={user.photoURL}
+                    alt=""
+                    fill
+                    sizes="80px"
+                    className="object-cover rounded-2xl"
+                  />
+                ) : (
+                  <span className="text-2xl font-bold">{avatarInitial}</span>
+                )}
+              </div>
+              <h1 className="text-2xl font-bold heading-tight">{displayNameHeading}</h1>
+              <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>{user.phoneNumber}</p>
             </div>
-          ) : (
-            <AddressSelector
-              addresses={savedAddresses}
-              selectedAddressId={selectedAddressId}
-              legacyDraft={legacyAddressDraft}
-              onSelect={(addr) => setSelectedAddressId(addr.id)}
-              onSaveAddress={handleAddressSave}
-              onDeleteAddress={handleAddressDelete}
-              onSetDefault={handleSetDefaultAddress}
-            />
-          )}
-        </div>
 
-        {/* Quick Links */}
-        <div className="space-y-2 mb-4">
-          <Link
-            href="/orders"
-            className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
-            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--primary-light)" }}>
-                <Package className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
-              </div>
-              <span className="text-sm font-medium">My Orders</span>
-            </div>
-            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
-          </Link>
-          <Link
-            href="/notifications"
-            className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
-            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--accent-light)" }}>
-                <Bell className="w-4 h-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
-              </div>
-              <span className="text-sm font-medium">Notifications</span>
-            </div>
-            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
-          </Link>
-          <Link
-            href="/settings/notifications"
-            className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
-            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--warning-light)" }}>
-                <Bell className="w-4 h-4" style={{ color: "var(--warning)" }} aria-hidden="true" />
-              </div>
-              <span className="text-sm font-medium">Notification Settings</span>
-            </div>
-            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
-          </Link>
-        </div>
-
-        {/* Theme Toggle */}
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all mb-4"
-          style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
-        >
-          <div className="flex items-center gap-3">
-            <div
-              className="w-8 h-8 rounded-lg flex items-center justify-center"
-              style={{ background: theme === "dark" ? "var(--warning-light)" : "var(--surface-muted)" }}
+            {/* Your Name Editor */}
+            <section
+              aria-label="Your Name"
+              className="rounded-xl p-4"
+              style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
             >
-              {theme === "dark" ? (
-                <Sun className="w-4 h-4" style={{ color: "var(--warning)" }} aria-hidden="true" />
-              ) : (
-                <Moon className="w-4 h-4" style={{ color: "var(--secondary)" }} aria-hidden="true" />
-              )}
-            </div>
-            <span className="text-sm font-medium">{theme === "dark" ? "Enable Light Mode" : "Enable Dark Mode"}</span>
-          </div>
-          <span className="text-xs" style={{ color: "var(--text-secondary)" }}>{theme === "dark" ? "Light" : "Dark"}</span>
-        </button>
-
-        {/* Canonical Role Badges & Authorized Dashboards */}
-        {(activeStaffRoles.length > 0 || accessibleDashboards.length > 0) && (
-          <section
-            aria-label="Authorized Dashboards"
-            className="rounded-xl p-4 mb-4 space-y-3"
-            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
-          >
-            <div className="flex items-center flex-wrap gap-2">
-              {activeStaffRoles.map((role) => (
-                <span
-                  key={role}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
+              <form onSubmit={handleSaveName} className="space-y-3" noValidate>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="profile-name" className="text-sm font-bold heading-tight">
+                    Your Name
+                  </label>
+                  <span className="text-xs tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                    {name.length}/{MAX_PROFILE_NAME_LENGTH}
+                  </span>
+                </div>
+                <input
+                  id="profile-name"
+                  type="text"
+                  maxLength={MAX_PROFILE_NAME_LENGTH}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (nameError) setNameError(null);
+                  }}
+                  placeholder="Enter your full name"
+                  disabled={!loaded || saving}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm"
                   style={{
                     background: "var(--bg)",
-                    border: "1px solid var(--border)",
-                    color: getRoleBadgeColor(role),
+                    color: "var(--text)",
+                    border: `1px solid ${nameError ? "var(--error)" : "var(--border)"}`,
                   }}
+                  aria-invalid={Boolean(nameError)}
+                  aria-describedby={nameError ? "profile-name-error profile-name-hint" : "profile-name-hint"}
+                />
+                <p id="profile-name-hint" className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                  Signed in with phone OTP? Add your name so kitchen tickets, delivery updates, and checkout show it clearly.
+                </p>
+                {nameError && (
+                  <p id="profile-name-error" role="alert" className="text-xs font-medium" style={{ color: "var(--error)" }}>
+                    {nameError}
+                  </p>
+                )}
+                {authSyncPending && (
+                  <div
+                    role="status"
+                    className="flex items-center justify-between gap-2 p-3 rounded-xl text-xs"
+                    style={{ background: "var(--warning-light)", color: "var(--warning)" }}
+                  >
+                    <span>Name saved for orders, but account display sync is pending.</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveName()}
+                      disabled={saving}
+                      className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg font-semibold underline flex-shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                      Retry Sync
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={!loaded || saving}
+                  className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] py-2.5 px-4 rounded-xl text-white font-semibold text-sm transition-all hover:opacity-95 disabled:opacity-50"
+                  style={{ background: "var(--primary)" }}
                 >
-                  <span
-                    className="w-2 h-2 rounded-full"
-                    style={{ background: getRoleBadgeColor(role) }}
-                    aria-hidden="true"
-                  />
-                  {getRoleLabel(role)}
-                </span>
-              ))}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {accessibleDashboards.map((dashboard) => (
-                <Link
-                  key={dashboard.id}
-                  href={dashboard.href}
-                  className="inline-flex items-center justify-between gap-2 min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all hover:opacity-85"
-                  style={{ background: "var(--primary-light)", color: "var(--primary)" }}
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
-                    {dashboard.label}
-                  </span>
-                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                </Link>
-              ))}
-            </div>
-          </section>
-        )}
+                  {saving ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Saving...
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4" aria-hidden="true" /> Save Name
+                    </>
+                  )}
+                </button>
+              </form>
+            </section>
 
-        {/* Logout */}
-        <button
-          type="button"
-          onClick={logout}
-          className="flex items-center justify-center gap-2 w-full min-h-[44px] py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02] active:scale-[0.98]"
-          style={{ background: "var(--error)" }}
-        >
-          <LogOut className="w-5 h-5" aria-hidden="true" /> Logout
-        </button>
+            {/* Read-only Loyalty Wallet */}
+            <LoyaltyWalletCard />
+
+            {/* Canonical Role Badges & Authorized Dashboards */}
+            {(activeStaffRoles.length > 0 || accessibleDashboards.length > 0) && (
+              <section
+                aria-label="Authorized Dashboards"
+                className="rounded-xl p-4 space-y-3"
+                style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+              >
+                <div className="flex items-center flex-wrap gap-2">
+                  {activeStaffRoles.map((role) => (
+                    <span
+                      key={role}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold"
+                      style={{
+                        background: "var(--bg)",
+                        border: "1px solid var(--border)",
+                        color: getRoleBadgeColor(role),
+                      }}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ background: getRoleBadgeColor(role) }}
+                        aria-hidden="true"
+                      />
+                      {getRoleLabel(role)}
+                    </span>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {accessibleDashboards.map((dashboard) => (
+                    <Link
+                      key={dashboard.id}
+                      href={dashboard.href}
+                      className="inline-flex items-center justify-between gap-2 min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all hover:opacity-85"
+                      style={{ background: "var(--primary-light)", color: "var(--primary)" }}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
+                        {dashboard.label}
+                      </span>
+                      <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+
+          {/* Right Column (lg+): Saved Addresses, Quick Links, Theme Toggle, Logout */}
+          <div className="lg:col-span-7 space-y-4">
+            {/* Saved Addresses */}
+            <div>
+              {!loaded ? (
+                <div
+                  aria-label="Loading saved address"
+                  aria-busy="true"
+                  className="rounded-xl p-4 space-y-2"
+                  style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+                >
+                  <Skeleton className="w-36 h-4 rounded" />
+                  <Skeleton className="w-3/4 h-4 rounded" />
+                </div>
+              ) : (
+                <AddressSelector
+                  addresses={savedAddresses}
+                  selectedAddressId={selectedAddressId}
+                  legacyDraft={legacyAddressDraft}
+                  onSelect={(addr) => setSelectedAddressId(addr.id)}
+                  onSaveAddress={handleAddressSave}
+                  onDeleteAddress={handleAddressDelete}
+                  onSetDefault={handleSetDefaultAddress}
+                />
+              )}
+            </div>
+
+            {/* Quick Links */}
+            <div className="space-y-2">
+              <Link
+                href="/orders"
+                className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
+                style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--primary-light)" }}>
+                    <Package className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
+                  </div>
+                  <span className="text-sm font-medium">My Orders</span>
+                </div>
+                <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              </Link>
+              <Link
+                href="/notifications"
+                className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
+                style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--accent-light)" }}>
+                    <Bell className="w-4 h-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                  </div>
+                  <span className="text-sm font-medium">Notifications</span>
+                </div>
+                <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              </Link>
+              <Link
+                href="/settings/notifications"
+                className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
+                style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "var(--warning-light)" }}>
+                    <Bell className="w-4 h-4" style={{ color: "var(--warning)" }} aria-hidden="true" />
+                  </div>
+                  <span className="text-sm font-medium">Notification Settings</span>
+                </div>
+                <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              </Link>
+            </div>
+
+            {/* Theme Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="flex items-center justify-between w-full min-h-[44px] py-3 px-4 rounded-xl hover:opacity-85 transition-all"
+              style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+            >
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-8 h-8 rounded-lg flex items-center justify-center"
+                  style={{ background: theme === "dark" ? "var(--warning-light)" : "var(--surface-muted)" }}
+                >
+                  {theme === "dark" ? (
+                    <Sun className="w-4 h-4" style={{ color: "var(--warning)" }} aria-hidden="true" />
+                  ) : (
+                    <Moon className="w-4 h-4" style={{ color: "var(--secondary)" }} aria-hidden="true" />
+                  )}
+                </div>
+                <span className="text-sm font-medium">{theme === "dark" ? "Enable Light Mode" : "Enable Dark Mode"}</span>
+              </div>
+              <span className="text-xs" style={{ color: "var(--text-secondary)" }}>{theme === "dark" ? "Light" : "Dark"}</span>
+            </button>
+
+            {/* Logout */}
+            <button
+              type="button"
+              onClick={logout}
+              className="flex items-center justify-center gap-2 w-full min-h-[44px] py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02] active:scale-[0.98]"
+              style={{ background: "var(--error)" }}
+            >
+              <LogOut className="w-5 h-5" aria-hidden="true" /> Logout
+            </button>
+          </div>
+        </div>
       </main>
 
       <Footer />

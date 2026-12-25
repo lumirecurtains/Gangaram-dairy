@@ -458,7 +458,8 @@ export default function TogetherPage() {
 
       <main
         id="main-content"
-        className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full pb-28 md:pb-14 space-y-8"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full pb-28 md:pb-14 space-y-8 focus:outline-none"
       >
         {/* Hero */}
         <section

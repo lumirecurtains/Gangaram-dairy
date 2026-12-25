@@ -27,7 +27,11 @@ export default function RestaurantPageClient({
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar />
-        <main id="main-content" className="flex-1 flex items-center justify-center px-4">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
           <div className="text-center">
             <AlertCircle
               className="w-16 h-16 mx-auto mb-4 opacity-30"

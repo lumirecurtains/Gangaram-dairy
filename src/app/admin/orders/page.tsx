@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { Navbar } from "@/lib/components/layout/Navbar";
-import { Loader2, Bike, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { useAuth } from "@/lib/contexts";
+import { Loader2, Bike, RefreshCw, SlidersHorizontal, ShieldAlert, Ban } from "lucide-react";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { collection, query, limit, getDocs, orderBy, startAfter } from "firebase/firestore";
 import { showToast } from "@/lib/components/common/Toast";
@@ -19,7 +20,24 @@ import {
   computeDispatchPriorityScore,
 } from "@/lib/dispatch/priority";
 
+const OVERRIDE_STATUS_OPTIONS = [
+  "pending_payment",
+  "placed",
+  "confirmed",
+  "preparing",
+  "ready",
+  "out_for_delivery",
+  "delivered",
+  "cancelled",
+  "refunded",
+] as const;
+
+type InlineOrderAction =
+  | { kind: "override"; orderId: string; currentStatus: string; targetStatus: string }
+  | { kind: "force_cancel"; orderId: string; currentStatus: string; reason: string };
+
 export default function AdminOrdersPage() {
+  const { user } = useAuth();
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastDoc, setLastDoc] = useState<any>(null);
@@ -34,6 +52,8 @@ export default function AdminOrdersPage() {
   const [targetMerchantId, setTargetMerchantId] = useState("");
   const [targetGroupId, setTargetGroupId] = useState("");
   const [savingGroup, setSavingGroup] = useState(false);
+  const [inlineAction, setInlineAction] = useState<InlineOrderAction | null>(null);
+  const [submittingAction, setSubmittingAction] = useState(false);
 
   const loadOrders = useCallback(async (cursor: any = null) => {
     try {
@@ -111,6 +131,65 @@ export default function AdminOrdersPage() {
       showToast(err instanceof Error ? err.message : "Failed to update dispatch group", "error");
     } finally {
       setSavingGroup(false);
+    }
+  };
+
+  const handleConfirmInlineAction = async () => {
+    if (!inlineAction || submittingAction) return;
+    if (!user) {
+      showToast("Admin session required", "error");
+      return;
+    }
+
+    setSubmittingAction(true);
+    try {
+      const token = await user.getIdToken();
+      if (inlineAction.kind === "override") {
+        if (inlineAction.targetStatus === inlineAction.currentStatus) {
+          showToast("Choose a different target status", "info");
+          setSubmittingAction(false);
+          return;
+        }
+        const res = await fetch("/api/v1/admin/orders/override-status", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            orderId: inlineAction.orderId,
+            newStatus: inlineAction.targetStatus,
+          }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || "Failed to override status");
+        showToast(
+          `Order #${inlineAction.orderId.slice(-8)} overridden to ${inlineAction.targetStatus}`,
+          "success"
+        );
+      } else {
+        const res = await fetch("/api/v1/admin/orders/force-cancel", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            orderId: inlineAction.orderId,
+            reason: inlineAction.reason.trim() || undefined,
+          }),
+        });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error || "Failed to force-cancel order");
+        showToast(`Order #${inlineAction.orderId.slice(-8)} force-cancelled`, "success");
+      }
+
+      setInlineAction(null);
+      await loadOrders();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : "Order action failed", "error");
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -239,7 +318,7 @@ export default function AdminOrdersPage() {
                     <th className="p-4 font-semibold text-sm">Rider / Custody</th>
                     <th className="p-4 font-semibold text-sm">Grand Total</th>
                     <th className="p-4 font-semibold text-sm">Date</th>
-                    <th className="p-4 font-semibold text-sm text-right">Dispatch</th>
+                    <th className="p-4 font-semibold text-sm text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -251,9 +330,12 @@ export default function AdminOrdersPage() {
                   ).map((o) => {
                     const custody = resolveOrderCustodyState(o);
                     const canDispatch = o.status === "ready" || o.status === "out_for_delivery";
+                    const canForceCancel = o.status !== "cancelled" && o.status !== "delivered";
                     const score = computeDispatchPriorityScore(o, Date.now(), DEFAULT_PRIORITY_WEIGHTS);
+                    const isInlineOpen = inlineAction?.orderId === o.id;
                     return (
-                    <tr key={o.id} className="border-b last:border-0" style={{ borderColor: "var(--border)" }}>
+                    <Fragment key={o.id}>
+                    <tr className="border-b last:border-0" style={{ borderColor: "var(--border)" }}>
                       <td className="p-4 font-mono text-sm">{o.id.slice(-8)}</td>
                       <td className="p-4 font-mono text-xs">{o.merchantId ?? "—"}</td>
                       <td className="p-4">
@@ -314,19 +396,174 @@ export default function AdminOrdersPage() {
                         {o.createdAt?.toDate?.()?.toLocaleString()}
                       </td>
                       <td className="p-4 text-right">
-                        {canDispatch && o.merchantId ? (
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {canDispatch && o.merchantId && (
+                            <button
+                              type="button"
+                              onClick={() => setDispatchOrder(o)}
+                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white inline-flex items-center gap-1"
+                              style={{ background: "var(--primary)" }}
+                            >
+                              <Bike className="w-3.5 h-3.5" aria-hidden="true" /> Dispatch
+                            </button>
+                          )}
                           <button
-                            onClick={() => setDispatchOrder(o)}
-                            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white inline-flex items-center gap-1"
-                            style={{ background: "var(--primary)" }}
+                            type="button"
+                            onClick={() =>
+                              setInlineAction({
+                                kind: "override",
+                                orderId: o.id,
+                                currentStatus: String(o.status || ""),
+                                targetStatus: String(o.status || "ready"),
+                              })
+                            }
+                            aria-label={`Override status for order ${o.id.slice(-8)}`}
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 hover:opacity-85"
+                            style={{
+                              background: "var(--bg)",
+                              borderColor: "var(--border)",
+                              color: "var(--text)",
+                            }}
                           >
-                            <Bike className="w-3.5 h-3.5" /> Dispatch
+                            <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" /> Override
                           </button>
-                        ) : (
-                          <span className="text-xs text-gray-400">—</span>
-                        )}
+                          {canForceCancel && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInlineAction({
+                                  kind: "force_cancel",
+                                  orderId: o.id,
+                                  currentStatus: String(o.status || ""),
+                                  reason: "",
+                                })
+                              }
+                              aria-label={`Force cancel order ${o.id.slice(-8)}`}
+                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 hover:opacity-85"
+                              style={{
+                                background: "var(--error-light)",
+                                borderColor: "var(--error)",
+                                color: "var(--error)",
+                              }}
+                            >
+                              <Ban className="w-3.5 h-3.5" aria-hidden="true" /> Force Cancel
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
+                    {isInlineOpen && inlineAction && (
+                      <tr className="border-b" style={{ borderColor: "var(--border)", background: "var(--bg)" }}>
+                        <td colSpan={7} className="p-4">
+                          {inlineAction.kind === "override" ? (
+                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                              <div className="space-y-1">
+                                <p className="text-xs font-bold">
+                                  Confirm Status Override — Order #{o.id.slice(-8)}
+                                </p>
+                                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                                  Current status: <strong>{inlineAction.currentStatus}</strong>. Overriding from active delivery releases rider capacity atomically.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label className="sr-only" htmlFor={`override-status-${o.id}`}>
+                                  New order status
+                                </label>
+                                <select
+                                  id={`override-status-${o.id}`}
+                                  value={inlineAction.targetStatus}
+                                  disabled={submittingAction}
+                                  onChange={(e) =>
+                                    setInlineAction({
+                                      ...inlineAction,
+                                      targetStatus: e.target.value,
+                                    })
+                                  }
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-semibold"
+                                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                                >
+                                  {OVERRIDE_STATUS_OPTIONS.map((st) => (
+                                    <option key={st} value={st}>
+                                      {st}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={submittingAction}
+                                  onClick={() => setInlineAction(null)}
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border"
+                                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    submittingAction ||
+                                    inlineAction.targetStatus === inlineAction.currentStatus
+                                  }
+                                  onClick={() => void handleConfirmInlineAction()}
+                                  className="min-h-[40px] px-4 py-1.5 rounded-lg text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  style={{ background: "var(--primary)" }}
+                                >
+                                  {submittingAction && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                                  Confirm Override
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                              <div className="space-y-1 flex-1">
+                                <p className="text-xs font-bold" style={{ color: "var(--error)" }}>
+                                  Confirm Force Cancellation — Order #{o.id.slice(-8)}
+                                </p>
+                                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                                  Cancels the order immediately, releases any assigned rider capacity, rolls back coupon usage, and notifies the customer.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={inlineAction.reason}
+                                  disabled={submittingAction}
+                                  onChange={(e) =>
+                                    setInlineAction({
+                                      ...inlineAction,
+                                      reason: e.target.value,
+                                    })
+                                  }
+                                  placeholder="Cancellation reason (optional)"
+                                  aria-label="Cancellation reason"
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg border text-xs w-56"
+                                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={submittingAction}
+                                  onClick={() => setInlineAction(null)}
+                                  className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border"
+                                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={submittingAction}
+                                  onClick={() => void handleConfirmInlineAction()}
+                                  className="min-h-[40px] px-4 py-1.5 rounded-lg text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  style={{ background: "var(--error)" }}
+                                >
+                                  {submittingAction && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                                  Confirm Force Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                   })}
                 </tbody>

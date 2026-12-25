@@ -119,8 +119,8 @@ function HotelAdminShell({ children }: { children: React.ReactNode }) {
       {/* Sidebar */}
       <aside
         className={`${
-          mobileMenuOpen ? "fixed inset-0 z-40 pt-16" : "hidden"
-        } md:block md:w-64 flex-shrink-0 border-r border-[var(--border)] bg-[var(--surface)] flex flex-col`}
+          mobileMenuOpen ? "fixed inset-0 z-40 pt-16 flex flex-col" : "hidden"
+        } md:flex md:flex-col md:w-64 flex-shrink-0 border-r border-[var(--border)] bg-[var(--surface)]`}
       >
         {/* Desktop Logo */}
         <div className="hidden md:flex items-center gap-3 p-6 border-b border-[var(--border)]">

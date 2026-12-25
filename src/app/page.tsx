@@ -105,7 +105,8 @@ export default function HomePage() {
 
       <main
         id="main-content"
-        className="flex-1 px-4 py-6 max-w-7xl mx-auto w-full pb-24 md:pb-12 space-y-6"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-7xl mx-auto w-full pb-24 md:pb-12 space-y-6 focus:outline-none"
       >
         {/* Global Delivery Location Bar */}
         <LocationPickerBar

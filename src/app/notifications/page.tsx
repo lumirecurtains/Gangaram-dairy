@@ -187,26 +187,36 @@ export default function NotificationCenterPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-3xl mx-auto w-full pb-24 focus:outline-none"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between gap-3 mb-6">
           <div className="flex items-center gap-3">
-            <Link href="/" className="p-2 rounded-lg hover:opacity-80 active:scale-[0.98]" style={{ color: "var(--text-secondary)" }}>
-              <ArrowLeft className="w-5 h-5" />
+            <Link
+              href="/"
+              aria-label="Back to home"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ArrowLeft className="w-5 h-5" aria-hidden="true" />
             </Link>
             <h1 className="text-2xl font-bold heading-tight">Notifications</h1>
           </div>
           {unreadCount > 0 && (
             <button
+              type="button"
               onClick={handleMarkAllRead}
               disabled={markingAll}
-              className="flex items-center gap-1 text-sm font-medium px-3 py-1.5 rounded-lg transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] text-sm font-medium px-3.5 py-2 rounded-lg transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
               style={{ background: "var(--accent-light)", color: "var(--accent)" }}
             >
               {markingAll ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               ) : (
-                <CheckCheck className="w-4 h-4" />
+                <CheckCheck className="w-4 h-4" aria-hidden="true" />
               )}
               Mark all read
             </button>

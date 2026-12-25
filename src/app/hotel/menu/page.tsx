@@ -7,7 +7,7 @@ import { showToast } from "@/lib/components/common/Toast";
 import { Modal } from "@/lib/components/common/Modal";
 import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
 import { validateMenuImageUrl } from "@/lib/hotel/menuValidation";
-import { Loader2, MenuSquare, Plus, Edit2, Trash2, Tag, ArrowRight, IndianRupee, Gift } from "lucide-react";
+import { Loader2, MenuSquare, Plus, Edit2, Trash2, Tag, ArrowRight, IndianRupee, Gift, Search, X } from "lucide-react";
 import { DATE_BOX_PRESETS } from "@/lib/together/togetherHelpers";
 
 interface MenuItem {
@@ -33,6 +33,13 @@ export default function MenuEditorPage() {
   const [saving, setSaving] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState<
+    | { kind: "item"; item: MenuItem }
+    | { kind: "category"; categoryName: string; count: number }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
 
   const [isItemModalOpen, setItemModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Partial<MenuItem> | null>(null);
@@ -152,21 +159,45 @@ export default function MenuEditorPage() {
     }
   };
 
-  const handleDeleteItem = async (itemId: string) => {
-    if (!confirm("Are you sure you want to delete this item?")) return;
+  const executeConfirmDelete = async () => {
+    if (!confirmDelete || deleting) return;
+    setDeleting(true);
     try {
       const token = await user?.getIdToken();
-      const res = await fetch("/api/v1/hotel/menu", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action: "delete_item", merchantId, itemId }),
-      });
-      if (!res.ok) throw new Error((await res.json()).error);
-      
-      showToast("Item deleted", "success");
+      if (confirmDelete.kind === "item") {
+        const res = await fetch("/api/v1/hotel/menu", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            action: "delete_item",
+            merchantId,
+            itemId: confirmDelete.item.id,
+          }),
+        });
+        if (!res.ok) throw new Error((await res.json()).error);
+        showToast("Item deleted", "success");
+      } else {
+        const res = await fetch("/api/v1/hotel/menu", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            action: "delete_category",
+            merchantId,
+            categoryName: confirmDelete.categoryName,
+          }),
+        });
+        if (!res.ok) throw new Error((await res.json()).error);
+        showToast("Category and items deleted", "success");
+        if (activeCategory === confirmDelete.categoryName) {
+          setActiveCategory(null);
+        }
+      }
+      setConfirmDelete(null);
       loadMenu();
     } catch (err: any) {
-      showToast(err.message, "error");
+      showToast(err.message || "Delete failed", "error");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -199,22 +230,9 @@ export default function MenuEditorPage() {
     }
   };
 
-  const handleDeleteCategory = async (catName: string) => {
-    if (!confirm(`Are you sure you want to delete the category "${catName}" and ALL its items?`)) return;
-    try {
-      const token = await user?.getIdToken();
-      const res = await fetch("/api/v1/hotel/menu", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action: "delete_category", merchantId, categoryName: catName }),
-      });
-      if (!res.ok) throw new Error((await res.json()).error);
-      
-      showToast("Category and items deleted", "success");
-      loadMenu();
-    } catch (err: any) {
-      showToast(err.message, "error");
-    }
+  const requestDeleteCategory = (catName: string) => {
+    const count = items.filter((i) => i.category === catName).length;
+    setConfirmDelete({ kind: "category", categoryName: catName, count });
   };
 
   const toggleAvailability = async (itemId: string, current: boolean) => {
@@ -272,9 +290,17 @@ export default function MenuEditorPage() {
     );
   }
 
-  const activeItems = items
-    .filter((i) => i.category === activeCategory)
-    .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
+  const trimmedSearch = searchQuery.trim().toLowerCase();
+  const activeItems = (
+    trimmedSearch
+      ? items.filter(
+          (i) =>
+            i.name.toLowerCase().includes(trimmedSearch) ||
+            (i.description || "").toLowerCase().includes(trimmedSearch) ||
+            i.category.toLowerCase().includes(trimmedSearch)
+        )
+      : items.filter((i) => i.category === activeCategory)
+  ).sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
 
   return (
     <div className="p-4 md:p-6 max-w-6xl mx-auto w-full pb-24">
@@ -356,7 +382,40 @@ export default function MenuEditorPage() {
 
         {/* Items List */}
         <div className="flex-1">
-          {activeCategory && (
+          {/* Item Search Bar (UX-001) */}
+          <div className="mb-4 relative">
+            <Search
+              className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: "var(--text-secondary)" }}
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search menu items by name, description, or category..."
+              aria-label="Search menu items"
+              className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl border text-sm outline-none focus:border-[var(--primary)]"
+              style={{
+                background: "var(--surface)",
+                borderColor: "var(--border)",
+                color: "var(--text)",
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear menu search"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center min-w-[36px] min-h-[36px] rounded-lg hover:opacity-80"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          {!trimmedSearch && activeCategory && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 bg-[var(--surface)] p-4 rounded-xl border border-[var(--border)]">
               <h2 className="text-xl font-bold flex items-center gap-2">
                 <Tag className="w-5 h-5 text-[var(--accent)]" /> {activeCategory}
@@ -365,6 +424,7 @@ export default function MenuEditorPage() {
               {/* Category Bulk Stock Toggle Controls (Module C3 Refinement) */}
               <div className="flex items-center gap-2 flex-wrap">
                 <button
+                  type="button"
                   onClick={() => handleBulkToggleCategoryAvailability(activeCategory, true)}
                   disabled={saving}
                   className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20 transition-all disabled:opacity-50"
@@ -374,6 +434,7 @@ export default function MenuEditorPage() {
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => handleBulkToggleCategoryAvailability(activeCategory, false)}
                   disabled={saving}
                   className="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30 hover:bg-rose-500/20 transition-all disabled:opacity-50"
@@ -384,22 +445,42 @@ export default function MenuEditorPage() {
 
                 <div className="h-4 w-px bg-border mx-1" />
 
-                <button onClick={() => { setEditingCategory({ oldName: activeCategory, newName: activeCategory }); setCategoryModalOpen(true); }} className="p-2 rounded-lg hover:bg-gray-100 text-gray-600 transition-colors">
-                  <Edit2 className="w-4 h-4" />
+                <button
+                  type="button"
+                  onClick={() => { setEditingCategory({ oldName: activeCategory, newName: activeCategory }); setCategoryModalOpen(true); }}
+                  aria-label={`Rename category ${activeCategory}`}
+                  title={`Rename category ${activeCategory}`}
+                  className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-lg hover:bg-gray-100 text-gray-600 transition-colors"
+                >
+                  <Edit2 className="w-4 h-4" aria-hidden="true" />
                 </button>
-                <button onClick={() => handleDeleteCategory(activeCategory)} className="p-2 rounded-lg hover:bg-red-50 text-red-600 transition-colors">
-                  <Trash2 className="w-4 h-4" />
+                <button
+                  type="button"
+                  onClick={() => requestDeleteCategory(activeCategory)}
+                  aria-label={`Delete category ${activeCategory}`}
+                  title={`Delete category ${activeCategory}`}
+                  className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] rounded-lg hover:bg-red-50 text-red-600 transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
           )}
 
+          {trimmedSearch && (
+            <p className="text-xs font-semibold mb-3 px-1" style={{ color: "var(--text-secondary)" }}>
+              Showing {activeItems.length} matching {activeItems.length === 1 ? "item" : "items"} across all categories
+            </p>
+          )}
+
           {activeItems.length === 0 ? (
             <div className="text-center py-16 bg-[var(--surface)] rounded-xl border border-[var(--border)]">
               <MenuSquare className="w-12 h-12 mx-auto mb-3 opacity-30" style={{ color: "var(--text-secondary)" }} />
-              <p className="font-medium text-lg">No items in this category</p>
+              <p className="font-medium text-lg">
+                {trimmedSearch ? `No items matching "${searchQuery.trim()}"` : "No items in this category"}
+              </p>
               <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
-                Click "Add New Item" to create one.
+                {trimmedSearch ? "Try another search term or clear the search box." : 'Click "Add New Item" to create one.'}
               </p>
             </div>
           ) : (
@@ -442,8 +523,24 @@ export default function MenuEditorPage() {
                         {item.isAvailable ? "In Stock (Click to Disable)" : "Out of Stock (Click to Enable)"}
                       </button>
                       <div className="flex gap-1">
-                        <button onClick={() => { setEditingItem(item); setItemModalOpen(true); }} className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-lg"><Edit2 className="w-4 h-4"/></button>
-                        <button onClick={() => handleDeleteItem(item.id)} className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"><Trash2 className="w-4 h-4"/></button>
+                        <button
+                          type="button"
+                          onClick={() => { setEditingItem(item); setItemModalOpen(true); }}
+                          aria-label={`Edit ${item.name}`}
+                          title={`Edit ${item.name}`}
+                          className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] text-gray-500 hover:bg-gray-100 rounded-lg"
+                        >
+                          <Edit2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete({ kind: "item", item })}
+                          aria-label={`Delete ${item.name}`}
+                          title={`Delete ${item.name}`}
+                          className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] text-red-500 hover:bg-red-50 rounded-lg"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -540,7 +637,7 @@ export default function MenuEditorPage() {
         <Modal isOpen={true} onClose={() => setCategoryModalOpen(false)} title="Rename Category">
           <form onSubmit={handleSaveCategory} className="space-y-4">
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-              This will update the category name across all items currently in "{editingCategory.oldName}".
+              This will update the category name across all items currently in &quot;{editingCategory.oldName}&quot;.
             </p>
             <div>
               <label className="block text-xs font-semibold mb-1">New Category Name *</label>
@@ -550,6 +647,44 @@ export default function MenuEditorPage() {
               {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : "Rename Category"}
             </button>
           </form>
+        </Modal>
+      )}
+
+      {/* Accessible Delete Confirmation Modal */}
+      {confirmDelete && (
+        <Modal
+          isOpen={true}
+          onClose={() => { if (!deleting) setConfirmDelete(null); }}
+          title={confirmDelete.kind === "item" ? "Delete Menu Item" : "Delete Category"}
+        >
+          <div className="space-y-4">
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {confirmDelete.kind === "item"
+                ? `Are you sure you want to permanently delete "${confirmDelete.item.name}" from your menu?`
+                : `Are you sure you want to delete category "${confirmDelete.categoryName}" and all ${confirmDelete.count} item${confirmDelete.count === 1 ? "" : "s"} inside it?`}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDelete(null)}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold border disabled:opacity-50"
+                style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void executeConfirmDelete()}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2 rounded-xl text-sm font-bold text-white disabled:opacity-50"
+                style={{ background: "var(--error)" }}
+              >
+                {deleting ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Trash2 className="w-4 h-4" aria-hidden="true" />}
+                {deleting ? "Deleting..." : "Confirm Delete"}
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>
