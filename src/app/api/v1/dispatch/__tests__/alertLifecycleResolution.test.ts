@@ -26,6 +26,7 @@ vi.mock("@/lib/api/verifyAuth", async () => {
 
 vi.mock("@/lib/notify/createNotification", () => ({
   createNotification: (...args: unknown[]) => mockCreateNotification(...args),
+  createNotificationOrThrow: (...args: unknown[]) => mockCreateNotification(...args),
 }));
 
 vi.mock("@/lib/admin/auditLogger", () => ({
@@ -116,6 +117,11 @@ vi.mock("firebase-admin/firestore", () => ({
           if (!docId) return { exists: false, id: "", data: () => undefined };
           const d = mockCollections[colName]?.[docId];
           return { exists: Boolean(d), id: docId, data: () => (d ? cloneDeep(d) : undefined) };
+        },
+        update: async (payload: Record<string, unknown>) => {
+          if (docId && mockCollections[colName]?.[docId]) {
+            applyUpdatePayload(mockCollections[colName][docId]!, payload);
+          }
         },
         delete: async () => {
           if (docId && mockCollections[colName]) delete mockCollections[colName][docId];
@@ -359,6 +365,8 @@ describe("Batch 5 Auto-Resolution Lifecycle Coverage Across Order & Presence Rou
       riderId: "rider-a",
       paymentId: "pay_ref_1",
       grandTotal: 100,
+      capturedAmountPaise: 10000,
+      capturedCurrency: "INR",
     };
     const rOff = seedAlertLock("rider_offline", "ord-ref");
     process.env.RAZORPAY_KEY_ID = "rzp_test";
@@ -368,7 +376,14 @@ describe("Batch 5 Auto-Resolution Lifecycle Coverage Across Order & Presence Rou
     try {
       global.fetch = vi.fn(async () => ({
         status: 200,
-        text: async () => JSON.stringify({ id: "rfnd_1", payment_id: "pay_ref_1", status: "pending" }),
+        text: async () =>
+          JSON.stringify({
+            id: "rfnd_1",
+            payment_id: "pay_ref_1",
+            status: "pending",
+            amount: 10000,
+            currency: "INR",
+          }),
       })) as unknown as typeof fetch;
 
       const pendRes = await triggerRefundPOST(
@@ -379,7 +394,14 @@ describe("Batch 5 Auto-Resolution Lifecycle Coverage Across Order & Presence Rou
 
       global.fetch = vi.fn(async () => ({
         status: 200,
-        text: async () => JSON.stringify({ id: "rfnd_1", payment_id: "pay_ref_1", status: "processed" }),
+        text: async () =>
+          JSON.stringify({
+            id: "rfnd_1",
+            payment_id: "pay_ref_1",
+            status: "processed",
+            amount: 10000,
+            currency: "INR",
+          }),
       })) as unknown as typeof fetch;
 
       const procRes = await triggerRefundPOST(
@@ -398,7 +420,7 @@ describe("Batch 5 Auto-Resolution Lifecycle Coverage Across Order & Presence Rou
     const lOff = seedAlertLock("rider_offline", "ord-transit");
     const lHandoff = seedAlertLock("handoff_stuck", "ord-transit");
 
-    // Override out_for_delivery -> ready: clears rider_offline & handoff_stuck, keeps ready_unclaimed
+    // Override out_for_delivery -> ready: clears rider_offline & handoff_stuck, keeps ready_unclaimed, and clears riderId
     const toReady = await overrideStatusPOST(
       makeReq("/api/v1/admin/orders/override-status", { orderId: "ord-transit", newStatus: "ready" }, "ov-1")
     );
@@ -406,9 +428,20 @@ describe("Batch 5 Auto-Resolution Lifecycle Coverage Across Order & Presence Rou
     expect(mockCollections.activeAlertLocks[lOff.key]?.status).toBe("resolved");
     expect(mockCollections.activeAlertLocks[lHandoff.key]?.status).toBe("resolved");
     expect(mockCollections.activeAlertLocks[lReady.key]?.status).toBe("active");
+    expect(mockCollections.orders["ord-transit"]?.riderId).toBeNull();
 
-    // Override ready -> out_for_delivery: clears ready_unclaimed ONLY, keeps new rider_offline active
+    // F-003 policy intentionally rejects riderless ready -> out_for_delivery (keeps alert locks untouched)
     const lOff2 = seedAlertLock("rider_offline", "ord-transit");
+    const riderlessTransit = await overrideStatusPOST(
+      makeReq("/api/v1/admin/orders/override-status", { orderId: "ord-transit", newStatus: "out_for_delivery" }, "ov-2a")
+    );
+    expect(riderlessTransit.status).toBe(400);
+    expect((await riderlessTransit.json()).code).toBe("INVALID_STATUS_TRANSITION");
+    expect(mockCollections.activeAlertLocks[lReady.key]?.status).toBe("active");
+    expect(mockCollections.activeAlertLocks[lOff2.key]?.status).toBe("active");
+
+    // Once a rider is assigned on the ready order, ready -> out_for_delivery clears ready_unclaimed ONLY
+    mockCollections.orders["ord-transit"]!.riderId = "rider-a";
     const toTransit = await overrideStatusPOST(
       makeReq("/api/v1/admin/orders/override-status", { orderId: "ord-transit", newStatus: "out_for_delivery" }, "ov-2")
     );

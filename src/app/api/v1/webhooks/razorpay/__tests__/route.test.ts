@@ -5,11 +5,13 @@ import { NextRequest } from "next/server";
 const {
   INCREMENT_SYMBOL,
   DELETE_SYMBOL,
+  SERVER_TS_SYMBOL,
   MockTimestamp,
   notifyMerchantMock,
 } = vi.hoisted(() => {
   const incSym = Symbol("FieldValue.increment");
   const delSym = Symbol("FieldValue.delete");
+  const srvSym = Symbol("FieldValue.serverTimestamp");
   class HoistedTimestamp {
     private ms: number;
     constructor(ms: number) {
@@ -28,6 +30,7 @@ const {
   return {
     INCREMENT_SYMBOL: incSym,
     DELETE_SYMBOL: delSym,
+    SERVER_TS_SYMBOL: srvSym,
     MockTimestamp: HoistedTimestamp,
     notifyMerchantMock: vi.fn(),
   };
@@ -73,7 +76,7 @@ function structuredCloneCompat<T>(value: T): T {
   if (value === null || typeof value !== "object") return value;
   if (value instanceof MockTimestamp) return new MockTimestamp(value.toMillis()) as unknown as T;
   if (Array.isArray(value)) return value.map((item) => structuredCloneCompat(item)) as unknown as T;
-  if (INCREMENT_SYMBOL in value || DELETE_SYMBOL in value) return value;
+  if (INCREMENT_SYMBOL in value || DELETE_SYMBOL in value || SERVER_TS_SYMBOL in value) return value;
   const out: DocData = {};
   for (const [k, v] of Object.entries(value as DocData)) {
     out[k] = structuredCloneCompat(v);
@@ -128,6 +131,13 @@ class DocRef {
   async get() {
     const data = this.db.docs.get(this.path);
     return new DocSnapshot(this, data);
+  }
+
+  async update(updates: DocData) {
+    const current = this.db.docs.get(this.path);
+    if (current) {
+      this.db.docs.set(this.path, applyFieldMutation(current, updates));
+    }
   }
 }
 
@@ -271,6 +281,7 @@ vi.mock("firebase-admin/firestore", () => ({
   FieldValue: {
     increment: (n: number) => ({ [INCREMENT_SYMBOL]: n }),
     delete: () => ({ [DELETE_SYMBOL]: true }),
+    serverTimestamp: () => ({ [SERVER_TS_SYMBOL]: true }),
   },
 }));
 
@@ -280,6 +291,7 @@ vi.mock("@/lib/notify/merchantNotifier", () => ({
 
 vi.mock("@/lib/notify/createNotification", () => ({
   createNotification: vi.fn(async () => undefined),
+  createNotificationOrThrow: vi.fn(async () => undefined),
 }));
 
 import { POST } from "../route";
@@ -567,5 +579,354 @@ describe("POST /api/v1/webhooks/razorpay — payment.captured regression suite",
     expect(res.status).toBe(400);
     expect(json.error).toBe("Amount mismatch");
     expect(mockDb.getDocData("orders/order_1")?.status).toBe("pending_payment");
+  });
+
+  describe("F-003 Hardening — RT-NEW-01, RT-NEW-02 & RT-NEW-03", () => {
+    it("RT-NEW-02: fails closed with HTTP 500 across development/test/production when RAZORPAY_WEBHOOK_SECRET is missing or blank (0 Firestore ops)", async () => {
+      seedPendingOrder();
+      const txSpy = vi.spyOn(mockDb, "runTransaction");
+
+      for (const secretVal of [undefined, "", "   "]) {
+        if (secretVal === undefined) {
+          delete process.env.RAZORPAY_WEBHOOK_SECRET;
+        } else {
+          process.env.RAZORPAY_WEBHOOK_SECRET = secretVal;
+        }
+        const res = await POST(makeWebhookRequest(buildCapturedPayload(), { signature: null }));
+        expect(res.status).toBe(500);
+        expect(res.headers.get("cache-control")).toBe("private, no-store");
+        expect(await res.json()).toEqual({ error: "Webhook secret not configured" });
+      }
+
+      expect(txSpy).not.toHaveBeenCalled();
+      expect(mockDb.getDocData("orders/order_1")?.status).toBe("pending_payment");
+    });
+
+    it("RT-NEW-01: late payment.captured on cancelled order never resurrects status, records evidence + CRITICAL incident, handles mismatch & duplicates, and allows subsequent refund.processed", async () => {
+      seedPendingOrder({ status: "cancelled" });
+
+      // 1. Mismatch on late capture -> 400 + CRITICAL incident
+      const mismatchRes = await POST(
+        makeWebhookRequest(buildCapturedPayload({ id: "pay_late_bad", amount: 5000 }))
+      );
+      expect(mismatchRes.status).toBe(400);
+      expect((await mismatchRes.json()).code).toBe("LATE_CAPTURE_AMOUNT_OR_CURRENCY_MISMATCH");
+      expect(mockDb.getDocData("incidents/late_capture_mismatch_order_1_pay_late_bad")).toMatchObject({
+        severity: "CRITICAL",
+        code: "LATE_CAPTURE_AMOUNT_OR_CURRENCY_MISMATCH",
+      });
+      expect(mockDb.getDocData("orders/order_1")?.status).toBe("cancelled");
+
+      // 2. Valid late capture -> stays cancelled, records evidence & CRITICAL incident
+      const lateRes = await POST(
+        makeWebhookRequest(buildCapturedPayload({ id: "pay_late_1", amount: 7000 }))
+      );
+      expect(lateRes.status).toBe(200);
+      expect(await lateRes.json()).toMatchObject({
+        status: "reconciliation_required",
+        code: "PAYMENT_CAPTURED_ON_CANCELLED_ORDER",
+        orderId: "order_1",
+        paymentId: "pay_late_1",
+      });
+      const afterLate = mockDb.getDocData("orders/order_1")!;
+      expect(afterLate.status).toBe("cancelled");
+      expect(afterLate.paymentId).toBe("pay_late_1");
+      expect(afterLate.capturedAmountPaise).toBe(7000);
+      expect(afterLate.capturedCurrency).toBe("INR");
+      expect(afterLate.lateCaptureReconciliationRequired).toBe(true);
+      expect(mockDb.getDocData("auditLogs/late_capture_order_1_pay_late_1")).toBeDefined();
+      expect(mockDb.getDocData("incidents/late_capture_order_1_pay_late_1")).toMatchObject({
+        severity: "CRITICAL",
+        code: "PAYMENT_CAPTURED_ON_CANCELLED_ORDER",
+      });
+
+      // 3. Duplicate delivery -> 200 already_recorded
+      const dupRes = await POST(
+        makeWebhookRequest(buildCapturedPayload({ id: "pay_late_1", amount: 7000 }))
+      );
+      expect(dupRes.status).toBe(200);
+      expect(await dupRes.json()).toEqual({ status: "already_recorded" });
+
+      // 4. Subsequent refund.processed (without notes!) finalizes cancelled -> refunded atomically
+      const refundRes = await POST(
+        makeWebhookRequest({
+          event: "refund.processed",
+          payload: {
+            refund: {
+              entity: {
+                id: "rfnd_late_1",
+                payment_id: "pay_late_1",
+                amount: 7000,
+                currency: "INR",
+                status: "processed",
+              },
+            },
+          },
+        })
+      );
+      expect(refundRes.status).toBe(200);
+      expect(mockDb.getDocData("orders/order_1")?.status).toBe("refunded");
+      expect(mockDb.getDocData("orders/order_1")?.lateCaptureReconciliationRequired).toBe(false);
+      expect(mockDb.getDocData("dispatchEvents/refund_finalized:order_1:rfnd_late_1")).toBeDefined();
+      expect(mockDb.getDocData("auditLogs/refund_finalized_order_1_rfnd_late_1")).toBeDefined();
+      expect(mockDb.getDocData("dispatchOutbox/refund_notify_order_1_rfnd_late_1")).toBeDefined();
+      expect(mockDb.getDocData("dispatchOutbox/refund_alerts_order_1_rfnd_late_1")).toBeDefined();
+
+      // 5. Duplicate refund.processed -> 200 already_processed
+      const dupRefundRes = await POST(
+        makeWebhookRequest({
+          event: "refund.processed",
+          payload: {
+            refund: {
+              entity: {
+                id: "rfnd_late_1",
+                payment_id: "pay_late_1",
+                amount: 7000,
+                currency: "INR",
+                status: "processed",
+              },
+            },
+          },
+        })
+      );
+      expect(dupRefundRes.status).toBe(200);
+      expect(await dupRefundRes.json()).toEqual({ status: "already_processed" });
+    });
+
+    it("RT-NEW-03: handles duplicate paymentId mapping (409), unknown payment (200), unpaid note (409), and notes.orderId mismatch (0 business mutations)", async () => {
+      // 1. Duplicate paymentId mapping across 2 orders -> 409 DUPLICATE_PAYMENT_ID_MAPPING
+      seedPendingOrder({ status: "paid", paymentId: "pay_dup", capturedAmountPaise: 7000, capturedCurrency: "INR" });
+      mockDb.seed("orders/order_2", {
+        merchantId: "demo-merchant-1",
+        userId: "user_2",
+        status: "paid",
+        paymentId: "pay_dup",
+        grandTotal: 70,
+        capturedAmountPaise: 7000,
+        capturedCurrency: "INR",
+      });
+
+      const dupMapRes = await POST(
+        makeWebhookRequest({
+          event: "refund.processed",
+          payload: {
+            refund: {
+              entity: { id: "rfnd_dup", payment_id: "pay_dup", amount: 7000, currency: "INR", status: "processed" },
+            },
+          },
+        })
+      );
+      expect(dupMapRes.status).toBe(409);
+      expect((await dupMapRes.json()).code).toBe("DUPLICATE_PAYMENT_ID_MAPPING");
+      expect(mockDb.getDocData("orders/order_1")?.status).toBe("paid");
+      expect(mockDb.getDocData("orders/order_2")?.status).toBe("paid");
+      expect(mockDb.getDocData("incidents/dup_payment_pay_dup_rfnd_dup")).toBeDefined();
+
+      // 2. Unknown paymentId -> 200 ignored_unknown_payment
+      const unknownRes = await POST(
+        makeWebhookRequest({
+          event: "refund.processed",
+          payload: {
+            refund: {
+              entity: { id: "rfnd_unk", payment_id: "pay_never_seen", amount: 5000, currency: "INR", status: "processed" },
+            },
+          },
+        })
+      );
+      expect(unknownRes.status).toBe(200);
+      expect(await unknownRes.json()).toEqual({ status: "ignored_unknown_payment" });
+
+      // 3. Unknown paymentId with notes.orderId pointing to unpaid order -> 409 CANNOT_REFUND_UNPAID_ORDER
+      mockDb.seed("orders/order_unpaid", {
+        merchantId: "demo-merchant-1",
+        userId: "user_3",
+        status: "pending_payment",
+        paymentId: null,
+        grandTotal: 100,
+      });
+      const unpaidNoteRes = await POST(
+        makeWebhookRequest({
+          event: "refund.processed",
+          payload: {
+            refund: {
+              entity: {
+                id: "rfnd_unp",
+                payment_id: "pay_unknown_2",
+                amount: 10000,
+                currency: "INR",
+                status: "processed",
+                notes: { orderId: "order_unpaid" },
+              },
+            },
+          },
+        })
+      );
+      expect(unpaidNoteRes.status).toBe(409);
+      expect((await unpaidNoteRes.json()).code).toBe("CANNOT_REFUND_UNPAID_ORDER");
+
+      // 4. notes.orderId mismatch on matched order -> reconciliation_required, 0 status/coupon/rider/outbox mutations
+      mockDb.seed("orders/order_match", {
+        merchantId: "demo-merchant-1",
+        userId: "user_4",
+        status: "paid",
+        paymentId: "pay_match_1",
+        grandTotal: 70,
+        capturedAmountPaise: 7000,
+        capturedCurrency: "INR",
+      });
+      const noteMismatchRes = await POST(
+        makeWebhookRequest({
+          event: "refund.processed",
+          payload: {
+            refund: {
+              entity: {
+                id: "rfnd_nm",
+                payment_id: "pay_match_1",
+                amount: 7000,
+                currency: "INR",
+                status: "processed",
+                notes: { orderId: "order_different" },
+              },
+            },
+          },
+        })
+      );
+      expect(noteMismatchRes.status).toBe(200);
+      expect(await noteMismatchRes.json()).toEqual({
+        status: "reconciliation_required",
+        code: "REFUND_ORDER_NOTE_MISMATCH",
+      });
+      expect(mockDb.getDocData("orders/order_match")?.status).toBe("paid");
+      expect(mockDb.getDocData("dispatchOutbox/refund_notify_order_match_rfnd_nm")).toBeUndefined();
+      expect(mockDb.getDocData("incidents/refund_note_mismatch_order_match_rfnd_nm")).toMatchObject({
+        severity: "CRITICAL",
+        code: "REFUND_ORDER_NOTE_MISMATCH",
+      });
+    });
+
+    it("ignores stale refund.failed without overwriting active pending or processed refund attempts and rejects refund.processed on unpaid pending_payment orders", async () => {
+      // 1. Stale refund.failed against an active pending refund attempt with a different refundId
+      mockDb.seed("orders/order_pending_rfnd", {
+        merchantId: "demo-merchant-1",
+        userId: "user_5",
+        status: "paid",
+        paymentId: "pay_active_1",
+        grandTotal: 100,
+        capturedAmountPaise: 10000,
+        capturedCurrency: "INR",
+        refundAttempt: {
+          idempotencyKey: "idem-active",
+          paymentId: "pay_active_1",
+          providerStatus: "pending",
+          razorpayRefundId: "rfnd_new_2",
+          providerAmountPaise: 10000,
+          providerCurrency: "INR",
+          providerCoverage: "full",
+          lease: null,
+        },
+      });
+
+      const stalePendingRes = await POST(
+        makeWebhookRequest({
+          event: "refund.failed",
+          payload: {
+            refund: {
+              entity: {
+                id: "rfnd_old_1",
+                payment_id: "pay_active_1",
+                amount: 10000,
+                currency: "INR",
+                status: "failed",
+              },
+            },
+          },
+        })
+      );
+      expect(stalePendingRes.status).toBe(200);
+      expect(await stalePendingRes.json()).toEqual({ status: "already_processed" });
+      expect(
+        (mockDb.getDocData("orders/order_pending_rfnd")?.refundAttempt as Record<string, unknown>)
+          ?.providerStatus
+      ).toBe("pending");
+      expect(
+        (mockDb.getDocData("orders/order_pending_rfnd")?.refundAttempt as Record<string, unknown>)
+          ?.razorpayRefundId
+      ).toBe("rfnd_new_2");
+
+      // 2. Stale refund.failed against a processed refund attempt (even same or different refundId)
+      mockDb.seed("orders/order_proc_rfnd", {
+        merchantId: "demo-merchant-1",
+        userId: "user_6",
+        status: "paid",
+        paymentId: "pay_proc_1",
+        grandTotal: 100,
+        capturedAmountPaise: 10000,
+        capturedCurrency: "INR",
+        refundAttempt: {
+          idempotencyKey: "idem-proc",
+          paymentId: "pay_proc_1",
+          providerStatus: "processed",
+          razorpayRefundId: "rfnd_proc_2",
+          providerAmountPaise: 10000,
+          providerCurrency: "INR",
+          providerCoverage: "full",
+          lease: null,
+        },
+      });
+
+      const staleProcRes = await POST(
+        makeWebhookRequest({
+          event: "refund.failed",
+          payload: {
+            refund: {
+              entity: {
+                id: "rfnd_old_0",
+                payment_id: "pay_proc_1",
+                amount: 10000,
+                currency: "INR",
+                status: "failed",
+              },
+            },
+          },
+        })
+      );
+      expect(staleProcRes.status).toBe(200);
+      expect(await staleProcRes.json()).toEqual({ status: "already_processed" });
+      expect(
+        (mockDb.getDocData("orders/order_proc_rfnd")?.refundAttempt as Record<string, unknown>)
+          ?.providerStatus
+      ).toBe("processed");
+
+      // 3. Defense-in-depth: refund.processed on a pending_payment order returns 409 CANNOT_REFUND_UNPAID_ORDER
+      mockDb.seed("orders/order_unpaid_matched", {
+        merchantId: "demo-merchant-1",
+        userId: "user_7",
+        status: "pending_payment",
+        paymentId: "pay_unpaid_1",
+        grandTotal: 100,
+        capturedAmountPaise: 10000,
+        capturedCurrency: "INR",
+      });
+
+      const unpaidProcRes = await POST(
+        makeWebhookRequest({
+          event: "refund.processed",
+          payload: {
+            refund: {
+              entity: {
+                id: "rfnd_unpaid_1",
+                payment_id: "pay_unpaid_1",
+                amount: 10000,
+                currency: "INR",
+                status: "processed",
+              },
+            },
+          },
+        })
+      );
+      expect(unpaidProcRes.status).toBe(409);
+      expect((await unpaidProcRes.json()).code).toBe("CANNOT_REFUND_UNPAID_ORDER");
+      expect(mockDb.getDocData("orders/order_unpaid_matched")?.status).toBe("pending_payment");
+    });
   });
 });

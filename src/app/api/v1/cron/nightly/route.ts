@@ -8,21 +8,30 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { buildSitemapEntry } from "@/lib/seo/ogTagBuilder";
+import { verifyCronSecret } from "@/lib/security/cronAuth";
+import { resolveAlertLock, upsertAlertLockAndIncidentTx } from "@/lib/dispatch/alerts";
+import {
+  evaluateOutboxWorkerHeartbeat,
+  sweepDispatchOutboxRetries,
+  WORKER_HEARTBEAT_DEDUP_KEY,
+} from "@/lib/dispatch/outbox";
+
+function jsonNoStore(body: unknown, init?: { status?: number }) {
+  return NextResponse.json(body, {
+    status: init?.status ?? 200,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
 
 export async function POST(request: NextRequest) {
   try {
-    // Verify cron secret
-    const authHeader = request.headers.get("authorization");
-    const cronSecret = process.env.CRON_SECRET;
-
-    if (!cronSecret) {
-      console.error("Nightly cron: CRON_SECRET is not configured");
-      return NextResponse.json({ error: "Server configuration error" }, { status: 500 });
-    }
-
-    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : "";
-    if (token !== cronSecret) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    // Constant-time cron secret verification (RT-NEW-04)
+    const auth = verifyCronSecret(request.headers.get("authorization"));
+    if (!auth.ok) {
+      if (auth.status === 500) {
+        console.error("Nightly cron: CRON_SECRET is not configured");
+      }
+      return jsonNoStore({ error: auth.error }, { status: auth.status });
     }
 
     getAdminApp();
@@ -129,10 +138,34 @@ ${urls.join("\n")}
       cachedAt: Timestamp.now(),
     });
 
-    // ---- 5. Backup placeholder ----
-    // In production, this would trigger a Firestore export via GCS
+    // ---- 5. Outbox worker heartbeat staleness check & 24h secondary backstop sweep (AUD-07, AUD-11) ----
+    const nowMs = Date.now();
+    const heartbeat = await evaluateOutboxWorkerHeartbeat(db, nowMs);
+    if (!heartbeat.outboxWorkerHealthy) {
+      await upsertAlertLockAndIncidentTx(db, {
+        dedupKey: WORKER_HEARTBEAT_DEDUP_KEY,
+        failureId: "OUTBOX_DELIVERY_DEGRADED",
+        severity: "CRITICAL",
+        merchantId: null,
+        orderId: null,
+        description:
+          heartbeat.heartbeatAgeMs === null
+            ? "Dispatch outbox worker heartbeat is missing."
+            : `Dispatch outbox worker heartbeat is stale (${Math.round(heartbeat.heartbeatAgeMs / 60_000)}m old).`,
+        nowMs,
+      });
+    } else {
+      await resolveAlertLock(
+        db,
+        WORKER_HEARTBEAT_DEDUP_KEY,
+        "system:cron:nightly",
+        "Dispatch worker heartbeat is healthy"
+      ).catch(() => false);
+    }
 
-    return NextResponse.json({
+    const outboxBackstop = await sweepDispatchOutboxRetries(db, nowMs);
+
+    return jsonNoStore({
       status: "ok",
       date: today,
       metrics: {
@@ -145,10 +178,12 @@ ${urls.join("\n")}
         generated: true,
         urlCount: urls.length,
       },
+      heartbeat,
+      outboxBackstop,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal server error";
     console.error("Nightly cron error:", err);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return jsonNoStore({ error: message }, { status: 500 });
   }
 }

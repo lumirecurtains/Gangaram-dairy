@@ -310,6 +310,50 @@ export interface Order {
   // Module 3 — payment failure metadata
   paymentFailure?: PaymentFailure | null;
   fulfillmentEffects?: { paymentId: string; createdAt: number; notification: string; coupon: string; analytics: string; loyalty: string; merchantNotification: string };
+  // F-003 — authoritative payment capture & refund integrity metadata
+  capturedAmountPaise?: number | null;
+  capturedCurrency?: string | null;
+  capturedEvidenceSource?:
+    | "payment_captured_webhook"
+    | "provider_payment_lookup"
+    | "webhook_payment_entity";
+  lateCaptureOnTerminalStatusAt?: FirebaseTimestamp | null;
+  lateCaptureReconciliationRequired?: boolean;
+  refundAttempt?: OrderRefundAttempt | null;
+}
+
+export type RefundProviderStatus =
+  | "initiating"
+  | "pending"
+  | "processed"
+  | "failed"
+  | "ambiguous"
+  | "reconciliation_required"
+  | "rejected";
+
+export type RefundProviderCoverage = "full" | "partial" | "mismatch" | "unknown";
+
+export interface OrderRefundAttempt {
+  idempotencyKey: string;
+  paymentId: string;
+  requestPayload: {
+    speed: "normal";
+    notes: {
+      orderId: string;
+      initiatedBy: string;
+    };
+  };
+  providerStatus: RefundProviderStatus;
+  razorpayRefundId: string | null;
+  providerAmountPaise?: number | null;
+  providerCurrency?: string | null;
+  providerCoverage?: RefundProviderCoverage | null;
+  lease: { id: string; expiresAt: number } | null;
+  lastError?: string | null;
+  lastErrorCode?: string | null;
+  initiatedBy: string;
+  initiatedAt: FirebaseTimestamp;
+  updatedAt: FirebaseTimestamp;
 }
 
 export interface PaymentFailure {
@@ -604,7 +648,7 @@ export interface DispatchEvent {
 
 export interface DispatchOutboxRecord {
   eventId: string;
-  type: "notification";
+  type: "notification" | "alert_lock_resolution";
   status: "pending" | "sent" | "dead_letter";
   attempts: number;
   notificationPayload: {
@@ -614,10 +658,22 @@ export interface DispatchOutboxRecord {
     body: string;
     link: string;
     metadata?: Record<string, unknown>;
+    docId?: string;
   } | null;
+  notificationDocId?: string | null;
+  alertResolutionPayload?: {
+    orderId: string;
+    actorUid: string;
+    prefixes: Array<"ready_unclaimed" | "rider_offline" | "handoff_stuck">;
+    reason: string;
+  } | null;
+  leaseId?: string | null;
+  leaseVersion?: number;
+  processingUntil?: FirebaseTimestamp | null;
   lastError?: string | null;
   nextRetryAt?: FirebaseTimestamp | null;
   sentAt?: FirebaseTimestamp | null;
+  deadLetteredAt?: FirebaseTimestamp | null;
   createdAt: FirebaseTimestamp;
   updatedAt: FirebaseTimestamp;
 }

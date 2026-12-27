@@ -23,7 +23,7 @@ export const BACKLOG_FETCH_LIMIT = BACKLOG_EVAL_LIMIT + 1;
 const DEFAULT_COOLDOWN_MS = 15 * 60 * 1000;
 const HANDOFF_STUCK_MIN = 10;
 
-async function upsertAlertLockAndIncidentTx(
+export async function upsertAlertLockAndIncidentTx(
   db: Firestore,
   params: {
     dedupKey: string;

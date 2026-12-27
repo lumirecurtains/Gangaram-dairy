@@ -19,18 +19,7 @@ import {
   compareDispatchPriority,
   computeDispatchPriorityScore,
 } from "@/lib/dispatch/priority";
-
-const OVERRIDE_STATUS_OPTIONS = [
-  "pending_payment",
-  "placed",
-  "confirmed",
-  "preparing",
-  "ready",
-  "out_for_delivery",
-  "delivered",
-  "cancelled",
-  "refunded",
-] as const;
+import { getAllowedAdminOverrideTargets } from "@/lib/orders/statusTransitions";
 
 type InlineOrderAction =
   | { kind: "override"; orderId: string; currentStatus: string; targetStatus: string }
@@ -330,7 +319,16 @@ export default function AdminOrdersPage() {
                   ).map((o) => {
                     const custody = resolveOrderCustodyState(o);
                     const canDispatch = o.status === "ready" || o.status === "out_for_delivery";
-                    const canForceCancel = o.status !== "cancelled" && o.status !== "delivered";
+                    const canForceCancel = o.status !== "cancelled" && o.status !== "delivered" && o.status !== "refunded";
+                    const allowedOverrideTargets = getAllowedAdminOverrideTargets(o);
+                    const refundAttempt =
+                      o.refundAttempt && typeof o.refundAttempt === "object"
+                        ? (o.refundAttempt as { providerStatus?: string; providerCoverage?: string })
+                        : null;
+                    const isPartialRefund = refundAttempt?.providerCoverage === "partial";
+                    const isRefundReconcileRequired =
+                      !isPartialRefund && refundAttempt?.providerStatus === "reconciliation_required";
+                    const isLateCaptureRequired = o.lateCaptureReconciliationRequired === true;
                     const score = computeDispatchPriorityScore(o, Date.now(), DEFAULT_PRIORITY_WEIGHTS);
                     const isInlineOpen = inlineAction?.orderId === o.id;
                     return (
@@ -375,6 +373,21 @@ export default function AdminOrdersPage() {
                                 Ready {score.metrics.readyWaitMin}m
                               </span>
                             )}
+                          {isPartialRefund && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
+                              Partial refund — manual accounting required
+                            </span>
+                          )}
+                          {isRefundReconcileRequired && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800">
+                              Refund reconciliation required
+                            </span>
+                          )}
+                          {isLateCaptureRequired && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800">
+                              Late capture — reconciliation required
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="p-4 text-xs">
@@ -407,26 +420,28 @@ export default function AdminOrdersPage() {
                               <Bike className="w-3.5 h-3.5" aria-hidden="true" /> Dispatch
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setInlineAction({
-                                kind: "override",
-                                orderId: o.id,
-                                currentStatus: String(o.status || ""),
-                                targetStatus: String(o.status || "ready"),
-                              })
-                            }
-                            aria-label={`Override status for order ${o.id.slice(-8)}`}
-                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 hover:opacity-85"
-                            style={{
-                              background: "var(--bg)",
-                              borderColor: "var(--border)",
-                              color: "var(--text)",
-                            }}
-                          >
-                            <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" /> Override
-                          </button>
+                          {allowedOverrideTargets.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInlineAction({
+                                  kind: "override",
+                                  orderId: o.id,
+                                  currentStatus: String(o.status || ""),
+                                  targetStatus: allowedOverrideTargets[0],
+                                })
+                              }
+                              aria-label={`Override status for order ${o.id.slice(-8)}`}
+                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 hover:opacity-85"
+                              style={{
+                                background: "var(--bg)",
+                                borderColor: "var(--border)",
+                                color: "var(--text)",
+                              }}
+                            >
+                              <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" /> Override
+                            </button>
+                          )}
                           {canForceCancel && (
                             <button
                               type="button"
@@ -482,7 +497,7 @@ export default function AdminOrdersPage() {
                                   className="min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-semibold"
                                   style={{ background: "var(--surface)", borderColor: "var(--border)" }}
                                 >
-                                  {OVERRIDE_STATUS_OPTIONS.map((st) => (
+                                  {allowedOverrideTargets.map((st) => (
                                     <option key={st} value={st}>
                                       {st}
                                     </option>
