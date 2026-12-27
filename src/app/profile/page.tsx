@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { updateProfile } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
@@ -36,7 +37,6 @@ import {
 } from "@/lib/address/addressHelpers";
 import { LoyaltyWalletCard } from "@/lib/components/profile/LoyaltyWalletCard";
 import {
-  User,
   LogOut,
   Moon,
   Sun,
@@ -51,8 +51,9 @@ import {
 import Link from "next/link";
 
 export default function ProfilePage() {
-  const { user, claims, logout } = useAuth();
+  const { user, claims, loading: authLoading, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const router = useRouter();
   const [name, setName] = useState("");
   const [savedName, setSavedName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
@@ -64,7 +65,13 @@ export default function ProfilePage() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    if (!user) return;
+    if (!authLoading && !user) {
+      router.replace("/login?redirect=" + encodeURIComponent("/profile"));
+    }
+  }, [authLoading, user, router]);
+
+  useEffect(() => {
+    if (authLoading || !user) return;
     let active = true;
     setLoaded(false);
 
@@ -122,7 +129,7 @@ export default function ProfilePage() {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [authLoading, user]);
 
   const handleSaveName = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -247,7 +254,7 @@ export default function ProfilePage() {
     }
   };
 
-  if (!user) {
+  if (authLoading || !user) {
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar />
@@ -256,16 +263,11 @@ export default function ProfilePage() {
           tabIndex={-1}
           className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 flex items-center justify-center focus:outline-none"
         >
-          <div className="text-center">
-            <User className="w-20 h-20 mx-auto mb-4 opacity-20" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
-            <h1 className="text-xl font-bold mb-2 heading-tight">Sign in to view profile</h1>
-            <Link
-              href="/login?redirect=/profile"
-              className="inline-flex items-center justify-center min-h-[44px] gap-2 px-6 py-3 rounded-xl text-white font-semibold transition-all hover:scale-105 active:scale-[0.98] mt-4"
-              style={{ background: "var(--primary)" }}
-            >
-              Login
-            </Link>
+          <div className="flex flex-col items-center gap-3" role="status">
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {authLoading ? "Checking your session..." : "Redirecting to login..."}
+            </p>
           </div>
         </main>
       </div>

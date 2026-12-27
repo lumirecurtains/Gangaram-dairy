@@ -41,7 +41,7 @@ export default function NotificationCenterPage() {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      router.push("/login?redirect=/notifications");
+      router.replace("/login?redirect=" + encodeURIComponent("/notifications"));
     }
   }, [user, authLoading, router]);
 
@@ -81,7 +81,7 @@ export default function NotificationCenterPage() {
 
   // Real-time listener for new notifications (re-fetches on any change)
   useEffect(() => {
-    if (!user) return;
+    if (authLoading || !user) return;
     const db = getFirebaseFirestore();
     const q = query(
       collection(db, "notifications", user.uid, "items"),
@@ -92,17 +92,17 @@ export default function NotificationCenterPage() {
       setRefreshKey((k) => k + 1);
     });
     return unsub;
-  }, [user]);
+  }, [authLoading, user]);
 
   useEffect(() => {
-    if (user) {
+    if (!authLoading && user) {
       setLoading(true);
       setNotifications([]);
       setLastDoc(null);
       setHasMore(true);
       fetchNotifications();
     }
-  }, [user, refreshKey]);
+  }, [authLoading, user, refreshKey]);
 
   const handleMarkRead = useCallback(async (id: string) => {
     if (!user) return;
@@ -183,6 +183,26 @@ export default function NotificationCenterPage() {
   })();
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
+          <div className="flex flex-col items-center gap-3" role="status">
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {authLoading ? "Checking your session..." : "Redirecting to login..."}
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col">

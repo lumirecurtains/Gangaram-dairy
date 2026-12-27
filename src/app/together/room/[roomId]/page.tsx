@@ -3,14 +3,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { collection, getDocs, limit, query } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, query } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
-import { useCart } from "@/lib/contexts";
+import { useCart, useLocation } from "@/lib/contexts";
 import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { showToast } from "@/lib/components/common/Toast";
-import type { TogetherMenuItem } from "@/lib/together/togetherHelpers";
+import {
+  checkReorderBranchCompatibility,
+  revalidateOrderItemsForReorder,
+} from "@/lib/components/order/CustomerOrderCard";
+import {
+  aggregateRoomItemsForRevalidation,
+  type TogetherMenuItem,
+} from "@/lib/together/togetherHelpers";
 import {
   Heart,
   Users,
@@ -85,10 +92,36 @@ function getSessionKey(roomId: string): string {
   return `together_room_session_${roomId}`;
 }
 
+function parseLiveMenuDoc(id: string, data: Record<string, unknown>): TogetherMenuItem {
+  return {
+    id,
+    name: String(data.name || "Dish"),
+    description: typeof data.description === "string" ? data.description : undefined,
+    ourPrice: typeof data.ourPrice === "number" ? data.ourPrice : Number(data.ourPrice),
+    baseCost:
+      typeof data.baseCost === "number" && Number.isFinite(data.baseCost)
+        ? data.baseCost
+        : undefined,
+    hotelProfit:
+      typeof data.hotelProfit === "number" && Number.isFinite(data.hotelProfit)
+        ? data.hotelProfit
+        : undefined,
+    aggregatorPrice:
+      typeof data.aggregatorPrice === "number" && Number.isFinite(data.aggregatorPrice)
+        ? data.aggregatorPrice
+        : null,
+    isAvailable: data.isAvailable === true,
+    category: String(data.category || "Menu"),
+    imageUrl: typeof data.imageUrl === "string" ? data.imageUrl : undefined,
+    veg: typeof data.veg === "boolean" ? data.veg : undefined,
+  };
+}
+
 export default function TogetherRoomPage() {
   const { roomId } = useParams<{ roomId: string }>();
   const router = useRouter();
-  const { replaceCart } = useCart();
+  const { addItems } = useCart();
+  const { status: locationStatus, resolvedBranch } = useLocation();
 
   const [session, setSession] = useState<StoredGuestSession | null>(null);
   const [joinTokenFromUrl, setJoinTokenFromUrl] = useState<string>("");
@@ -101,11 +134,22 @@ export default function TogetherRoomPage() {
   const [roomError, setRoomError] = useState<string | null>(null);
   const [roomExpired, setRoomExpired] = useState(false);
 
-  const [menuItems, setMenuItems] = useState<TogetherMenuItem[]>([]);
+  const [allMenuItems, setAllMenuItems] = useState<TogetherMenuItem[]>([]);
   const [loadingMenu, setLoadingMenu] = useState(false);
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const [menuReloadSeq, setMenuReloadSeq] = useState(0);
+  const [movingToCheckout, setMovingToCheckout] = useState(false);
   const [activeTab, setActiveTab] = useState<"cart" | "swipe">("cart");
   const [busyAction, setBusyAction] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
+
+  const menuItems = useMemo(
+    () =>
+      allMenuItems.filter(
+        (item) => item.isAvailable === true && Number.isFinite(item.ourPrice) && item.ourPrice > 0
+      ),
+    [allMenuItems]
+  );
 
   // Local 5-swipe buffer (strictly 1 server write per 5 swipes)
   const [pendingSwipes, setPendingSwipes] = useState<
@@ -195,6 +239,7 @@ export default function TogetherRoomPage() {
     if (!room?.merchantId) return;
     let active = true;
     setLoadingMenu(true);
+    setMenuError(null);
     const loadMenu = async () => {
       try {
         const db = getFirebaseFirestore();
@@ -202,38 +247,23 @@ export default function TogetherRoomPage() {
           query(collection(db, "merchants", room.merchantId, "menus"), limit(120))
         );
         if (!active) return;
-        const parsed: TogetherMenuItem[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              name: String(data.name || "Dish"),
-              description: typeof data.description === "string" ? data.description : undefined,
-              ourPrice: Number(data.ourPrice ?? 0),
-              baseCost: Number(data.baseCost ?? 0),
-              hotelProfit:
-                data.hotelProfit !== undefined ? Number(data.hotelProfit) : undefined,
-              aggregatorPrice:
-                data.aggregatorPrice !== undefined ? Number(data.aggregatorPrice) : null,
-              isAvailable: data.isAvailable === true,
-              category: String(data.category || "Menu"),
-              imageUrl: typeof data.imageUrl === "string" ? data.imageUrl : undefined,
-              veg: typeof data.veg === "boolean" ? data.veg : undefined,
-            };
-          })
-          .filter((item) => item.isAvailable && item.ourPrice > 0);
-        setMenuItems(parsed);
+        const parsed: TogetherMenuItem[] = snap.docs.map((d) =>
+          parseLiveMenuDoc(d.id, d.data() as Record<string, unknown>)
+        );
+        setAllMenuItems(parsed);
       } catch {
-        // Non-fatal
+        if (!active) return;
+        setAllMenuItems([]);
+        setMenuError("Could not load live restaurant menu. Retry before moving to checkout.");
       } finally {
         if (active) setLoadingMenu(false);
       }
     };
-    loadMenu();
+    void loadMenu();
     return () => {
       active = false;
     };
-  }, [room?.merchantId]);
+  }, [room?.merchantId, menuReloadSeq]);
 
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -395,41 +425,113 @@ export default function TogetherRoomPage() {
     }
   };
 
-  const handleMoveToCheckout = () => {
+  const handleMoveToCheckout = async () => {
     if (!room || room.items.length === 0) {
       showToast("Add at least one item to the room cart first.", "error");
       return;
     }
-
-    const aggregated = new Map<string, number>();
-    for (const item of room.items) {
-      aggregated.set(item.itemId, (aggregated.get(item.itemId) ?? 0) + item.qty);
+    if (loadingMenu || menuError || movingToCheckout) {
+      return;
     }
 
-    const cartItems = Array.from(aggregated.entries())
-      .map(([itemId, qty]) => {
-        const live = menuById.get(itemId);
-        const roomFallback = room.items.find((i) => i.itemId === itemId);
-        if (!live && !roomFallback) return null;
-        const ourPrice = live?.ourPrice ?? roomFallback!.ourPrice;
-        const baseCost = live?.baseCost ?? 0;
-        const hotelProfit = live?.hotelProfit ?? ourPrice - baseCost;
-        return {
-          itemId,
-          name: live?.name ?? roomFallback!.name,
-          ourPrice,
-          aggregatorPrice: live?.aggregatorPrice ?? null,
-          baseCost,
-          hotelProfit,
-          qty: Math.min(99, qty),
-          imageUrl: live?.imageUrl,
-        };
-      })
-      .filter((x): x is NonNullable<typeof x> => x !== null);
+    const branchCompatibility = checkReorderBranchCompatibility({
+      orderMerchantId: room.merchantId,
+      locationStatus,
+      resolvedBranch,
+    });
+    if (!branchCompatibility.compatible) {
+      showToast(branchCompatibility.message, "error");
+      return;
+    }
 
-    replaceCart(cartItems, room.merchantId, room.merchantName);
-    showToast("Merged room items moved to your cart!", "success");
-    router.push("/checkout");
+    setMovingToCheckout(true);
+    try {
+      const db = getFirebaseFirestore();
+      const [storefrontSnap, menuSnap] = await Promise.all([
+        getDoc(doc(db, "storefronts", room.merchantId)),
+        getDocs(query(collection(db, "merchants", room.merchantId, "menus"), limit(120))),
+      ]);
+
+      if (!storefrontSnap.exists()) {
+        showToast("This restaurant is no longer available for ordering.", "error");
+        return;
+      }
+
+      const sfData = storefrontSnap.data() as Record<string, unknown>;
+      const liveMerchantName =
+        typeof sfData.name === "string" && sfData.name.trim().length > 0
+          ? sfData.name.trim()
+          : room.merchantName;
+
+      if (sfData.onboardingStatus !== "LIVE" || sfData.isOnline !== true) {
+        showToast(`${liveMerchantName} is currently offline and cannot accept orders.`, "error");
+        return;
+      }
+
+      const liveMenu: TogetherMenuItem[] = menuSnap.docs.map((d) =>
+        parseLiveMenuDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      setAllMenuItems(liveMenu);
+
+      const aggregated = aggregateRoomItemsForRevalidation(room.items);
+      const revalidated = revalidateOrderItemsForReorder(aggregated, liveMenu);
+
+      if (revalidated.validItems.length === 0) {
+        showToast("None of the items in the room basket are currently available.", "error");
+        return;
+      }
+
+      const notices: string[] = [];
+      if (revalidated.removedItems.length > 0) {
+        const preview = revalidated.removedItems
+          .slice(0, 2)
+          .map((r) => r.name)
+          .join(", ");
+        const extra =
+          revalidated.removedItems.length > 2
+            ? ` +${revalidated.removedItems.length - 2} more`
+            : "";
+        notices.push(
+          `${revalidated.removedItems.length} unavailable item(s) removed (${preview}${extra})`
+        );
+      }
+      if (revalidated.priceChanges.length > 0) {
+        notices.push(
+          `${revalidated.priceChanges.length} item price(s) updated to live menu prices`
+        );
+      }
+
+      const outcome = addItems(
+        revalidated.validItems,
+        room.merchantId,
+        liveMerchantName,
+        "room_checkout"
+      );
+
+      if (outcome === "pending_switch") {
+        showToast(
+          notices.length > 0
+            ? `${notices.join("; ")} — confirm switching your cart to continue to checkout.`
+            : "Confirm switching your cart to move this room basket to checkout.",
+          "success"
+        );
+        return;
+      }
+
+      if (outcome === "added") {
+        showToast(
+          notices.length > 0
+            ? `Room basket moved to cart (${notices.join("; ")}).`
+            : "Merged room items moved to your cart with verified live prices!",
+          "success"
+        );
+        router.push("/checkout");
+      }
+    } catch {
+      showToast("Failed to verify live menu for checkout. Please try again.", "error");
+    } finally {
+      setMovingToCheckout(false);
+    }
   };
 
   const roomTotal = useMemo(
@@ -753,13 +855,31 @@ export default function TogetherRoomPage() {
 
                   <button
                     type="button"
-                    onClick={handleMoveToCheckout}
-                    disabled={room.items.length === 0}
+                    onClick={() => void handleMoveToCheckout()}
+                    disabled={
+                      room.items.length === 0 ||
+                      loadingMenu ||
+                      Boolean(menuError) ||
+                      movingToCheckout
+                    }
                     className="w-full py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-40"
                     style={{ background: "var(--primary)" }}
                   >
-                    <ShoppingBag className="w-4 h-4" /> Move Room Basket to Checkout
+                    {movingToCheckout ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" /> Verifying Live Menu...
+                      </>
+                    ) : (
+                      <>
+                        <ShoppingBag className="w-4 h-4" /> Move Room Basket to Checkout
+                      </>
+                    )}
                   </button>
+                  {menuError && (
+                    <p role="alert" className="text-xs text-red-600 dark:text-red-400 font-medium">
+                      Live menu must load before checkout. Retry loading the menu first.
+                    </p>
+                  )}
                 </section>
 
                 {/* Live Merchant Menu */}
@@ -771,6 +891,23 @@ export default function TogetherRoomPage() {
                   {loadingMenu ? (
                     <div className="py-8 flex justify-center">
                       <Loader2 className="w-5 h-5 animate-spin" />
+                    </div>
+                  ) : menuError ? (
+                    <div
+                      role="alert"
+                      className="p-4 rounded-xl border border-red-500/30 bg-red-500/10 space-y-2.5 text-xs"
+                    >
+                      <p className="font-semibold text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0" /> {menuError}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setMenuReloadSeq((n) => n + 1)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold text-white"
+                        style={{ background: "var(--primary)" }}
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" /> Retry Menu Load
+                      </button>
                     </div>
                   ) : menuItems.length === 0 ? (
                     <p className="text-xs" style={{ color: "var(--text-secondary)" }}>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { doc, onSnapshot } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { useAuth } from "@/lib/contexts";
@@ -40,7 +40,8 @@ interface OrderData {
 
 export default function OrderConfirmationPage() {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
   const [order, setOrder] = useState<OrderData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +58,14 @@ export default function OrderConfirmationPage() {
   const [partnerLinkCopied, setPartnerLinkCopied] = useState(false);
 
   useEffect(() => {
-    if (!id || !user) return;
+    if (!authLoading && !user) {
+      const fullPath = id ? `/order/${id}` : "/orders";
+      router.replace("/login?redirect=" + encodeURIComponent(fullPath));
+    }
+  }, [authLoading, user, id, router]);
+
+  useEffect(() => {
+    if (authLoading || !id || !user) return;
     let active = true;
     user
       .getIdToken()
@@ -140,7 +148,7 @@ export default function OrderConfirmationPage() {
       : null;
 
   useEffect(() => {
-    if (!id || !user) return;
+    if (authLoading || !id || !user) return;
     const db = getFirebaseFirestore();
     const unsub = onSnapshot(
       doc(db, "orders", id),
@@ -166,7 +174,7 @@ export default function OrderConfirmationPage() {
       }
     );
     return unsub;
-  }, [id, user, celebrationPlayed]);
+  }, [authLoading, id, user, celebrationPlayed]);
 
   const handlePayNow = async () => {
     if (!order || !user) return;
@@ -223,10 +231,37 @@ export default function OrderConfirmationPage() {
     }
   };
 
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
+          <div className="flex flex-col items-center gap-3" role="status">
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {authLoading ? "Checking your session..." : "Redirecting to login..."}
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} />
+      <div className="min-h-screen flex flex-col">
+        <Navbar />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
+          <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} />
+        </main>
       </div>
     );
   }

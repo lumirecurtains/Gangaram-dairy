@@ -2,7 +2,19 @@
 
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRightLeft } from "lucide-react";
-import { useCart, type PendingMerchantSwitch } from "@/lib/contexts/CartContext";
+import {
+  useCart,
+  type MerchantSwitchSource,
+  type PendingMerchantSwitch,
+} from "@/lib/contexts/CartContext";
+
+export function resolveMerchantSwitchConfirmRoute(
+  source: MerchantSwitchSource | undefined
+): string | null {
+  if (source === "reorder") return "/cart";
+  if (source === "room_checkout") return "/checkout";
+  return null;
+}
 import { useLocation } from "@/lib/contexts";
 import { Modal } from "@/lib/components/common/Modal";
 import { showToast } from "@/lib/components/common/Toast";
@@ -206,8 +218,9 @@ export function MerchantSwitchModal() {
       "success"
     );
 
-    if (source === "reorder") {
-      router.push("/cart");
+    const nextRoute = resolveMerchantSwitchConfirmRoute(source);
+    if (nextRoute) {
+      router.push(nextRoute);
     }
   };
 

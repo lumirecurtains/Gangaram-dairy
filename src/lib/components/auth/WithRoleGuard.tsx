@@ -1,19 +1,42 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/contexts";
+import { isSafeSameOriginRedirect } from "@/lib/auth/recaptchaLifecycle";
 import { parseClaims, canAccessKitchen, canAccessHotelAdmin, canAccessDriverDashboard, canAccessAdmin } from "@/lib/auth/tokenClaimsHelper";
 import { Loader2 } from "lucide-react";
 
+export type RoleGuardRouteType = "kitchen" | "hotel" | "driver" | "admin";
+
+export function buildRoleGuardLoginRedirect(
+  pathname: string | null | undefined,
+  search: string | null | undefined,
+  routeType: RoleGuardRouteType
+): string {
+  const normalizedSearch =
+    typeof search === "string" && search.length > 0
+      ? search.startsWith("?")
+        ? search
+        : `?${search}`
+      : "";
+  const candidate =
+    typeof pathname === "string" && pathname.length > 0
+      ? `${pathname}${normalizedSearch}`
+      : "";
+  const target = isSafeSameOriginRedirect(candidate) ? candidate : `/${routeType}`;
+  return `/login?redirect=${encodeURIComponent(target)}`;
+}
+
 interface WithRoleGuardProps {
   children: React.ReactNode;
-  routeType: "kitchen" | "hotel" | "driver" | "admin";
+  routeType: RoleGuardRouteType;
 }
 
 export function WithRoleGuard({ children, routeType }: WithRoleGuardProps) {
   const { user, claims, loading, refreshClaims } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   const [isVerifying, setIsVerifying] = useState(true);
 
   useEffect(() => {
@@ -23,7 +46,8 @@ export function WithRoleGuard({ children, routeType }: WithRoleGuardProps) {
       if (loading) return;
 
       if (!user) {
-        router.replace(`/login?redirect=/${routeType}`);
+        const search = typeof window !== "undefined" ? window.location.search : "";
+        router.replace(buildRoleGuardLoginRedirect(pathname, search, routeType));
         return;
       }
 
@@ -61,7 +85,7 @@ export function WithRoleGuard({ children, routeType }: WithRoleGuardProps) {
     return () => {
       mounted = false;
     };
-  }, [user, claims, loading, routeType, router, refreshClaims]);
+  }, [user, claims, loading, routeType, pathname, router, refreshClaims]);
 
   if (loading || isVerifying) {
     return (

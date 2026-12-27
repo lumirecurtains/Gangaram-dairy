@@ -3,9 +3,12 @@ import { MAX_ORDER_NOTES_LENGTH } from "@/lib/kitchen/chefOwnership";
 import {
   DISCREET_MODE_NOTE,
   type TogetherMenuItem,
+  aggregateRoomItemsForRevalidation,
+  evaluateTogetherOrderingEligibility,
   filterItemsByCraving,
   buildOppositeCravingPair,
   findBudgetDateBoxes,
+  formatCravingPairSummary,
   pickWheelOption,
   revalidateReplayItems,
   composeOrderNotesWithDiscreet,
@@ -241,6 +244,156 @@ describe("togetherHelpers", () => {
       expect(share.text).toContain("Order #ORD1234");
       expect(share.text).toContain("Total: ₹299");
       expect(share.text).toContain("Host ₹150 | Your share ₹149");
+    });
+  });
+
+  describe("TWP-001 — evaluateTogetherOrderingEligibility", () => {
+    const resolvedBranch = {
+      merchantId: "branch-a",
+      branchName: "Gangaram Begusarai",
+      isOnline: true,
+    };
+    const onlineStorefront = {
+      merchantId: "branch-a",
+      name: "Gangaram Begusarai",
+      isOnline: true,
+    };
+
+    it("blocks unset, resolving, unserviceable, branch_offline, and error location states", () => {
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "unset",
+          resolvedBranch: null,
+          selectedStorefront: onlineStorefront,
+        })
+      ).toMatchObject({ allowed: false, reason: "LOCATION_UNSET" });
+
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "resolving",
+          resolvedBranch: null,
+          selectedStorefront: onlineStorefront,
+        })
+      ).toMatchObject({ allowed: false, reason: "LOCATION_RESOLVING" });
+
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "unserviceable",
+          resolvedBranch: null,
+          selectedStorefront: onlineStorefront,
+        })
+      ).toMatchObject({ allowed: false, reason: "UNSERVICEABLE" });
+
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "branch_offline",
+          resolvedBranch: { ...resolvedBranch, isOnline: false },
+          selectedStorefront: onlineStorefront,
+        })
+      ).toMatchObject({ allowed: false, reason: "BRANCH_OFFLINE" });
+
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "error",
+          resolvedBranch: null,
+          selectedStorefront: onlineStorefront,
+        })
+      ).toMatchObject({ allowed: false, reason: "LOCATION_ERROR" });
+    });
+
+    it("blocks missing resolvedBranch, missing storefront, branch mismatch, and offline storefront", () => {
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "serviceable",
+          resolvedBranch: null,
+          selectedStorefront: onlineStorefront,
+        })
+      ).toMatchObject({ allowed: false, reason: "LOCATION_UNSET" });
+
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "serviceable",
+          resolvedBranch,
+          selectedStorefront: null,
+        })
+      ).toMatchObject({ allowed: false, reason: "NO_STOREFRONT" });
+
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "serviceable",
+          resolvedBranch,
+          selectedStorefront: {
+            merchantId: "branch-b",
+            name: "Gangaram Patna",
+            isOnline: true,
+          },
+        })
+      ).toMatchObject({ allowed: false, reason: "BRANCH_MISMATCH" });
+
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "serviceable",
+          resolvedBranch,
+          selectedStorefront: {
+            merchantId: "branch-a",
+            name: "Gangaram Begusarai",
+            isOnline: false,
+          },
+        })
+      ).toMatchObject({ allowed: false, reason: "STOREFRONT_OFFLINE" });
+    });
+
+    it("allows ordering ONLY for a serviceable, matching, online storefront", () => {
+      expect(
+        evaluateTogetherOrderingEligibility({
+          locationStatus: "serviceable",
+          resolvedBranch,
+          selectedStorefront: onlineStorefront,
+        })
+      ).toEqual({ allowed: true, reason: null, message: null });
+    });
+  });
+
+  describe("TWP-008 — formatCravingPairSummary & room item aggregation", () => {
+    it("formats overlapping single-dish match cleanly without duplicating the dish", () => {
+      const dish = SAMPLE_MENU[0];
+      const summary = formatCravingPairSummary([dish, dish]);
+
+      expect(summary).toEqual({
+        isSharedSingleMatch: true,
+        label: "Shared Craving Match",
+        headline: "Shared Match: Paneer Tikka Masala (₹240)",
+        subtitle: "Both cravings matched this dish",
+        buttonLabel: "Add Dish · ₹240",
+        totalPrice: 240,
+      });
+    });
+
+    it("formats distinct-dish craving pair with combined price", () => {
+      const summary = formatCravingPairSummary([SAMPLE_MENU[0], SAMPLE_MENU[1]]);
+
+      expect(summary).toEqual({
+        isSharedSingleMatch: false,
+        label: "Suggested Duo Match",
+        headline: "Paneer Tikka Masala (₹240) + Hot Gulab Jamun (2 pcs) (₹90)",
+        subtitle: null,
+        buttonLabel: "Add Pair · ₹330",
+        totalPrice: 330,
+      });
+    });
+
+    it("aggregates shared room items by itemId before live menu revalidation", () => {
+      const aggregated = aggregateRoomItemsForRevalidation([
+        { itemId: "item-spicy-tikka", name: "Paneer Tikka Masala", ourPrice: 210, qty: 1 },
+        { itemId: "item-spicy-tikka", name: "Paneer Tikka Masala", ourPrice: 210, qty: 2 },
+        { itemId: "  ", name: "Invalid", ourPrice: 50, qty: 1 },
+        { itemId: "item-sweet-gulab", name: "Hot Gulab Jamun", ourPrice: 90, qty: 1 },
+      ]);
+
+      expect(aggregated).toEqual([
+        { itemId: "item-spicy-tikka", name: "Paneer Tikka Masala", ourPrice: 210, qty: 3 },
+        { itemId: "item-sweet-gulab", name: "Hot Gulab Jamun", ourPrice: 90, qty: 1 },
+      ]);
     });
   });
 });

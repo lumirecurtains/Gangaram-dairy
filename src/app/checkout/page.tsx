@@ -42,7 +42,7 @@ import {
 } from "@/lib/together/trackingMagic";
 
 export default function CheckoutPage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { items, merchantId, merchantName, subTotal, clearCart, queueLocationBranchSwitch } = useCart();
   const {
     status: locationStatus,
@@ -66,7 +66,13 @@ export default function CheckoutPage() {
   activeLocationRef.current = activeLocation;
 
   useEffect(() => {
-    if (!user) return;
+    if (!authLoading && !user) {
+      router.replace("/login?redirect=" + encodeURIComponent("/checkout"));
+    }
+  }, [authLoading, user, router]);
+
+  useEffect(() => {
+    if (authLoading || !user) return;
     let active = true;
     const fetchAddr = async () => {
       try {
@@ -132,7 +138,7 @@ export default function CheckoutPage() {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [authLoading, user]);
 
   const selectedAddress: SavedAddress | null =
     savedAddresses.find((a) => a.id === selectedAddressId) ?? savedAddresses[0] ?? null;
@@ -429,14 +435,16 @@ export default function CheckoutPage() {
     }
   };
 
-  if (!user) {
+  if (authLoading || !user) {
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar />
         <main id="main-content" tabIndex={-1} className="flex-1 flex items-center justify-center px-4 focus:outline-none">
-          <div className="text-center">
-            <h2 className="text-xl font-bold mb-2 heading-tight">Login to checkout</h2>
-            <Link href="/login" className="text-sm font-medium" style={{ color: "var(--primary)" }}>Go to login</Link>
+          <div className="flex flex-col items-center gap-3" role="status">
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {authLoading ? "Checking your session..." : "Redirecting to login..."}
+            </p>
           </div>
         </main>
       </div>

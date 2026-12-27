@@ -4,6 +4,123 @@
 // ============================================================
 
 import { MAX_ORDER_NOTES_LENGTH } from "@/lib/kitchen/chefOwnership";
+import type {
+  LocationResolutionStatus,
+  ResolvedBranchDTO,
+} from "@/lib/location/types";
+
+export interface TogetherStorefrontCandidate {
+  merchantId: string;
+  name: string;
+  isOnline: boolean;
+}
+
+export type TogetherOrderingIneligibilityReason =
+  | "LOCATION_UNSET"
+  | "LOCATION_RESOLVING"
+  | "UNSERVICEABLE"
+  | "BRANCH_OFFLINE"
+  | "LOCATION_ERROR"
+  | "NO_STOREFRONT"
+  | "BRANCH_MISMATCH"
+  | "STOREFRONT_OFFLINE";
+
+export type TogetherOrderingEligibility =
+  | { allowed: true; reason: null; message: null }
+  | {
+      allowed: false;
+      reason: TogetherOrderingIneligibilityReason;
+      message: string;
+    };
+
+/**
+ * Pure serviceability & branch-match guard for /together add-to-cart actions.
+ * Permits ordering ONLY when locationStatus === "serviceable", resolvedBranch is present,
+ * selectedStorefront matches resolvedBranch.merchantId, and selectedStorefront.isOnline === true.
+ */
+export function evaluateTogetherOrderingEligibility(params: {
+  locationStatus: LocationResolutionStatus;
+  resolvedBranch: Pick<ResolvedBranchDTO, "merchantId" | "branchName" | "isOnline"> | null;
+  selectedStorefront: TogetherStorefrontCandidate | null;
+}): TogetherOrderingEligibility {
+  const { locationStatus, resolvedBranch, selectedStorefront } = params;
+
+  if (locationStatus === "unset") {
+    return {
+      allowed: false,
+      reason: "LOCATION_UNSET",
+      message: "Set your delivery location first to add items from your local branch.",
+    };
+  }
+
+  if (locationStatus === "resolving") {
+    return {
+      allowed: false,
+      reason: "LOCATION_RESOLVING",
+      message: "Checking delivery availability for your location — please wait a moment.",
+    };
+  }
+
+  if (locationStatus === "unserviceable") {
+    return {
+      allowed: false,
+      reason: "UNSERVICEABLE",
+      message: "We don't deliver to your selected location yet. Choose another location to order.",
+    };
+  }
+
+  if (locationStatus === "branch_offline") {
+    return {
+      allowed: false,
+      reason: "BRANCH_OFFLINE",
+      message: resolvedBranch
+        ? `${resolvedBranch.branchName} is currently offline. Change location or try again later.`
+        : "Your local branch is currently offline. Change location or try again later.",
+    };
+  }
+
+  if (locationStatus === "error") {
+    return {
+      allowed: false,
+      reason: "LOCATION_ERROR",
+      message: "Could not verify your delivery location. Please retry or select a location.",
+    };
+  }
+
+  if (!resolvedBranch) {
+    return {
+      allowed: false,
+      reason: "LOCATION_UNSET",
+      message: "Set a serviceable delivery location before adding items to cart.",
+    };
+  }
+
+  if (!selectedStorefront) {
+    return {
+      allowed: false,
+      reason: "NO_STOREFRONT",
+      message: "Select your local live restaurant before adding items to cart.",
+    };
+  }
+
+  if (selectedStorefront.merchantId !== resolvedBranch.merchantId) {
+    return {
+      allowed: false,
+      reason: "BRANCH_MISMATCH",
+      message: `Your delivery location is served by ${resolvedBranch.branchName}. Select that branch or change your delivery location to order.`,
+    };
+  }
+
+  if (selectedStorefront.isOnline !== true) {
+    return {
+      allowed: false,
+      reason: "STOREFRONT_OFFLINE",
+      message: `${selectedStorefront.name} is currently offline and not accepting orders.`,
+    };
+  }
+
+  return { allowed: true, reason: null, message: null };
+}
 
 export interface TogetherMenuItem {
   id: string;
@@ -152,6 +269,71 @@ export function buildOppositeCravingPair(
     personBOptions: personBOptions.slice(0, 6),
     suggestedPair,
   };
+}
+
+export interface CravingPairSummary {
+  isSharedSingleMatch: boolean;
+  label: string;
+  headline: string;
+  subtitle: string | null;
+  buttonLabel: string;
+  totalPrice: number;
+}
+
+/**
+ * Formats the Opposite-Craving Builder recommendation banner and button text.
+ * Collapses overlapping matches (a.id === b.id) into a single shared-match dish.
+ */
+export function formatCravingPairSummary(
+  pair: readonly [TogetherMenuItem, TogetherMenuItem]
+): CravingPairSummary {
+  const [a, b] = pair;
+  if (a.id === b.id) {
+    return {
+      isSharedSingleMatch: true,
+      label: "Shared Craving Match",
+      headline: `Shared Match: ${a.name} (₹${a.ourPrice})`,
+      subtitle: "Both cravings matched this dish",
+      buttonLabel: `Add Dish · ₹${a.ourPrice}`,
+      totalPrice: a.ourPrice,
+    };
+  }
+
+  const totalPrice = a.ourPrice + b.ourPrice;
+  return {
+    isSharedSingleMatch: false,
+    label: "Suggested Duo Match",
+    headline: `${a.name} (₹${a.ourPrice}) + ${b.name} (₹${b.ourPrice})`,
+    subtitle: null,
+    buttonLabel: `Add Pair · ₹${totalPrice}`,
+    totalPrice,
+  };
+}
+
+/**
+ * Aggregates per-guest room picks by itemId before live menu revalidation.
+ */
+export function aggregateRoomItemsForRevalidation(
+  roomItems: ReadonlyArray<{ itemId: string; name: string; ourPrice: number; qty: number }>
+): PastOrderItemLike[] {
+  const byId = new Map<string, PastOrderItemLike>();
+  for (const item of roomItems) {
+    const id = typeof item.itemId === "string" ? item.itemId.trim() : "";
+    if (!id) continue;
+    const qty = Math.max(1, Math.floor(Number(item.qty) || 1));
+    const existing = byId.get(id);
+    if (existing) {
+      existing.qty += qty;
+    } else {
+      byId.set(id, {
+        itemId: id,
+        name: item.name,
+        ourPrice: item.ourPrice,
+        qty,
+      });
+    }
+  }
+  return Array.from(byId.values());
 }
 
 /**

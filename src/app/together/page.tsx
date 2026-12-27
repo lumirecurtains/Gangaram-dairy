@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   collection,
+  doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -12,12 +14,20 @@ import {
   where,
 } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
-import { useAuth, useCart } from "@/lib/contexts";
+import { useAuth, useCart, useLocation } from "@/lib/contexts";
 import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { FloatingCartButton } from "@/lib/components/cart/FloatingCartButton";
 import { DishCardShell } from "@/lib/components/menu/DishCardShell";
+import { LocationPickerBar } from "@/lib/components/location/LocationPickerBar";
+import { LocationPickerModal } from "@/lib/components/location/LocationPickerModal";
+import {
+  checkReorderBranchCompatibility,
+  formatReorderFeedback,
+  revalidateOrderItemsForReorder,
+  type ReorderValidationResult,
+} from "@/lib/components/order/CustomerOrderCard";
 import { showToast } from "@/lib/components/common/Toast";
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
 import type { Order } from "@/lib/firestoreSchema";
@@ -25,11 +35,11 @@ import {
   CRAVING_OPTIONS,
   buildOppositeCravingPair,
   buildSplitWhatsAppShare,
+  evaluateTogetherOrderingEligibility,
   findBudgetDateBoxes,
+  formatCravingPairSummary,
   pickWheelOption,
-  revalidateReplayItems,
   type CravingKey,
-  type ReplayRevalidationResult,
   type TogetherMenuItem,
 } from "@/lib/together/togetherHelpers";
 import {
@@ -72,8 +82,16 @@ const WHEEL_COLORS = [
 
 export default function TogetherPage() {
   const { user } = useAuth();
-  const { addItem, addItems, replaceCart, subTotal, itemCount } = useCart();
+  const { addItem, addItems, subTotal, itemCount } = useCart();
+  const {
+    status: locationStatus,
+    location: activeLocation,
+    resolvedBranch,
+    errorMessage: locationErrorMessage,
+    retryResolution,
+  } = useLocation();
   const router = useRouter();
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
 
   // Storefronts & Live Menu (one-shot reads only — zero polling / zero listeners)
   const [storefronts, setStorefronts] = useState<StorefrontSummary[]>([]);
@@ -99,7 +117,7 @@ export default function TogetherPage() {
   const [pastOrders, setPastOrders] = useState<(Order & { id: string })[]>([]);
   const [loadingPastOrders, setLoadingPastOrders] = useState(false);
   const [replayingOrderId, setReplayingOrderId] = useState<string | null>(null);
-  const [lastReplayReport, setLastReplayReport] = useState<ReplayRevalidationResult | null>(null);
+  const [lastReplayReport, setLastReplayReport] = useState<ReorderValidationResult | null>(null);
 
   // 50/50 Split Calculator state
   const [customSplitTotal, setCustomSplitTotal] = useState<string>("");
@@ -201,6 +219,31 @@ export default function TogetherPage() {
     [storefronts, selectedMerchantId]
   );
 
+  // Auto-select resolved serviceable branch when present in loaded storefronts
+  useEffect(() => {
+    if (locationStatus !== "serviceable" || !resolvedBranch) return;
+    if (storefronts.some((s) => s.merchantId === resolvedBranch.merchantId)) {
+      setSelectedMerchantId(resolvedBranch.merchantId);
+    }
+  }, [locationStatus, resolvedBranch, storefronts]);
+
+  const orderingEligibility = useMemo(
+    () =>
+      evaluateTogetherOrderingEligibility({
+        locationStatus,
+        resolvedBranch,
+        selectedStorefront,
+      }),
+    [locationStatus, resolvedBranch, selectedStorefront]
+  );
+
+  const ensureCanOrderTogether = useCallback((): boolean => {
+    if (orderingEligibility.allowed) return true;
+    showToast(orderingEligibility.message, "error");
+    setLocationPickerOpen(true);
+    return false;
+  }, [orderingEligibility]);
+
   // Load selected merchant's live menu once when selection changes
   useEffect(() => {
     let active = true;
@@ -290,7 +333,7 @@ export default function TogetherPage() {
 
   const handleAddMenuItem = useCallback(
     (item: TogetherMenuItem) => {
-      if (!selectedStorefront) return;
+      if (!ensureCanOrderTogether() || !selectedStorefront) return;
       const outcome = addItem(
         toTogetherCartItem(item),
         selectedStorefront.merchantId,
@@ -300,11 +343,11 @@ export default function TogetherPage() {
         showToast(`Added ${item.name} to cart`, "success");
       }
     },
-    [addItem, selectedStorefront, toTogetherCartItem]
+    [addItem, ensureCanOrderTogether, selectedStorefront, toTogetherCartItem]
   );
 
   const handleAddCravingPair = () => {
-    if (!cravingMatches.suggestedPair || !selectedStorefront) return;
+    if (!ensureCanOrderTogether() || !cravingMatches.suggestedPair || !selectedStorefront) return;
     const [a, b] = cravingMatches.suggestedPair;
     const pairItems =
       b.id === a.id
@@ -381,38 +424,87 @@ export default function TogetherPage() {
     }
   };
 
-  // Replay Our Date with strict live menu price & stock revalidation
+  // Replay Our Date with strict branch compatibility, live storefront check & live menu revalidation
   const handleReplayOrder = async (order: Order & { id: string }) => {
     if (replayingOrderId) return;
+
+    const branchCompatibility = checkReorderBranchCompatibility({
+      orderMerchantId: order.merchantId,
+      locationStatus,
+      resolvedBranch,
+    });
+    if (!branchCompatibility.compatible) {
+      showToast(branchCompatibility.message, "error");
+      setLocationPickerOpen(true);
+      return;
+    }
+
     setReplayingOrderId(order.id);
     setLastReplayReport(null);
     try {
       const db = getFirebaseFirestore();
-      const snap = await getDocs(collection(db, `merchants/${order.merchantId}/menus`));
-      const liveMenu = snap.docs.map((d) => ({
+      const [storefrontSnap, menuSnap] = await Promise.all([
+        getDoc(doc(db, "storefronts", order.merchantId)),
+        getDocs(collection(db, `merchants/${order.merchantId}/menus`)),
+      ]);
+
+      if (!storefrontSnap.exists()) {
+        showToast("This restaurant is no longer available for ordering.", "error");
+        return;
+      }
+
+      const storefrontData = storefrontSnap.data() as Record<string, unknown>;
+      const matchedStore = storefronts.find((s) => s.merchantId === order.merchantId);
+      const liveMerchantName =
+        typeof storefrontData.name === "string" && storefrontData.name.trim().length > 0
+          ? storefrontData.name.trim()
+          : matchedStore?.name ?? "Gangaram Restaurant";
+
+      if (storefrontData.onboardingStatus !== "LIVE" || storefrontData.isOnline !== true) {
+        showToast(`${liveMerchantName} is currently offline and cannot accept orders.`, "error");
+        return;
+      }
+
+      const liveMenu: TogetherMenuItem[] = menuSnap.docs.map((d) => ({
         id: d.id,
         ...(d.data() as Omit<TogetherMenuItem, "id">),
       }));
 
-      const result = revalidateReplayItems(order.items, liveMenu);
+      const result = revalidateOrderItemsForReorder(order.items, liveMenu);
       setLastReplayReport(result);
 
       if (result.validItems.length === 0) {
-        showToast("None of the items from this past order are currently available.", "error");
+        showToast(formatReorderFeedback(result).message, "error");
         return;
       }
 
-      const matchedStore = storefronts.find((s) => s.merchantId === order.merchantId);
-      replaceCart(result.validItems, order.merchantId, matchedStore?.name ?? "Gangaram Restaurant");
+      const outcome = addItems(
+        result.validItems,
+        order.merchantId,
+        liveMerchantName,
+        "reorder"
+      );
 
-      if (result.removedItems.length > 0 || result.priceChanges.length > 0) {
+      if (outcome === "pending_switch") {
         showToast(
-          `Cart updated with live prices (${result.removedItems.length} unavailable removed).`,
+          result.removedItems.length > 0 || result.priceChanges.length > 0
+            ? `${result.validItems.length} available item(s) ready — confirm replacing your current cart.`
+            : "Confirm replacing your current cart to replay this order.",
           "success"
         );
-      } else {
-        showToast("Date order loaded into cart with verified live prices!", "success");
-        router.push("/checkout");
+        return;
+      }
+
+      if (outcome === "added") {
+        if (result.removedItems.length > 0 || result.priceChanges.length > 0) {
+          showToast(
+            `Cart updated with live prices (${result.removedItems.length} unavailable removed).`,
+            "success"
+          );
+        } else {
+          showToast("Date order loaded into cart with verified live prices!", "success");
+          router.push("/checkout");
+        }
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to revalidate order", "error");
@@ -461,6 +553,15 @@ export default function TogetherPage() {
         tabIndex={-1}
         className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full pb-28 md:pb-14 space-y-8 focus:outline-none"
       >
+        <LocationPickerBar
+          status={locationStatus}
+          location={activeLocation}
+          resolvedBranch={resolvedBranch}
+          errorMessage={locationErrorMessage}
+          onOpenPicker={() => setLocationPickerOpen(true)}
+          onRetry={() => void retryResolution()}
+        />
+
         {/* Hero */}
         <section
           className="rounded-2xl p-6 md:p-8 relative overflow-hidden border"
@@ -731,33 +832,38 @@ export default function TogetherPage() {
           </div>
 
           {cravingMatches.suggestedPair ? (
-            <div
-              className="rounded-xl p-4 border mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              style={{ background: "rgba(255,87,34,0.06)", borderColor: "var(--primary)" }}
-            >
-              <div>
-                <p className="text-xs font-extrabold uppercase tracking-wider" style={{ color: "var(--primary)" }}>
-                  Suggested Duo Match
-                </p>
-                <p className="font-bold text-sm mt-1">
-                  {cravingMatches.suggestedPair[0].name} (₹{cravingMatches.suggestedPair[0].ourPrice})
-                  {" + "}
-                  {cravingMatches.suggestedPair[1].name} (₹{cravingMatches.suggestedPair[1].ourPrice})
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleAddCravingPair}
-                className="px-4 py-2.5 rounded-xl font-bold text-xs text-white whitespace-nowrap transition-all hover:opacity-90"
-                style={{ background: "var(--primary)" }}
-              >
-                Add Pair · ₹
-                {cravingMatches.suggestedPair[0].id === cravingMatches.suggestedPair[1].id
-                  ? cravingMatches.suggestedPair[0].ourPrice
-                  : cravingMatches.suggestedPair[0].ourPrice +
-                    cravingMatches.suggestedPair[1].ourPrice}
-              </button>
-            </div>
+            (() => {
+              const pairSummary = formatCravingPairSummary(cravingMatches.suggestedPair);
+              return (
+                <div
+                  className="rounded-xl p-4 border mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  style={{ background: "rgba(255,87,34,0.06)", borderColor: "var(--primary)" }}
+                >
+                  <div>
+                    <p
+                      className="text-xs font-extrabold uppercase tracking-wider"
+                      style={{ color: "var(--primary)" }}
+                    >
+                      {pairSummary.label}
+                    </p>
+                    <p className="font-bold text-sm mt-1">{pairSummary.headline}</p>
+                    {pairSummary.subtitle && (
+                      <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                        {pairSummary.subtitle}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddCravingPair}
+                    className="px-4 py-2.5 rounded-xl font-bold text-xs text-white whitespace-nowrap transition-all hover:opacity-90"
+                    style={{ background: "var(--primary)" }}
+                  >
+                    {pairSummary.buttonLabel}
+                  </button>
+                </div>
+              );
+            })()
           ) : (
             <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
               Try another craving combination — no live items matched one of the selected tags at
@@ -1100,8 +1206,8 @@ export default function TogetherPage() {
                 </div>
                 {lastReplayReport.removedItems.length > 0 && (
                   <ul className="list-disc pl-5 space-y-0.5">
-                    {lastReplayReport.removedItems.map((r) => (
-                      <li key={r.itemId}>
+                    {lastReplayReport.removedItems.map((r, idx) => (
+                      <li key={`${r.itemId || r.name}-${idx}`}>
                         Removed <b>{r.name}</b> — {r.reason}
                       </li>
                     ))}
@@ -1196,6 +1302,10 @@ export default function TogetherPage() {
       <Footer />
       <BottomNav />
       <FloatingCartButton />
+      <LocationPickerModal
+        isOpen={locationPickerOpen}
+        onClose={() => setLocationPickerOpen(false)}
+      />
     </div>
   );
 }
