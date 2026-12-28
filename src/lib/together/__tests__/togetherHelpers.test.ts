@@ -2,11 +2,17 @@ import { describe, it, expect } from "vitest";
 import { MAX_ORDER_NOTES_LENGTH } from "@/lib/kitchen/chefOwnership";
 import {
   DISCREET_MODE_NOTE,
+  MAX_SPLIT_TOTAL,
+  MAX_WHEEL_LABEL_LENGTH,
+  MIN_SPLIT_TOTAL,
+  SPLIT_TOTAL_RANGE_ERROR,
+  WHEEL_SLICE_COLORS,
   type TogetherMenuItem,
   aggregateRoomItemsForRevalidation,
   evaluateTogetherOrderingEligibility,
   filterItemsByCraving,
   buildOppositeCravingPair,
+  buildWheelSliceGeometry,
   findBudgetDateBoxes,
   formatCravingPairSummary,
   pickWheelOption,
@@ -14,6 +20,7 @@ import {
   composeOrderNotesWithDiscreet,
   calculateSplitBill,
   buildSplitWhatsAppShare,
+  validateSplitTotalInput,
 } from "../togetherHelpers";
 
 const SAMPLE_MENU: TogetherMenuItem[] = [
@@ -394,6 +401,127 @@ describe("togetherHelpers", () => {
         { itemId: "item-spicy-tikka", name: "Paneer Tikka Masala", ourPrice: 210, qty: 3 },
         { itemId: "item-sweet-gulab", name: "Hot Gulab Jamun", ourPrice: 90, qty: 1 },
       ]);
+    });
+  });
+
+  describe("TWP-006 — buildWheelSliceGeometry", () => {
+    it("returns empty array for 0 options and non-degenerate two-arc circle path for 1 option", () => {
+      expect(buildWheelSliceGeometry([])).toEqual([]);
+
+      const single = buildWheelSliceGeometry(["Paneer Butter Masala Deluxe"]);
+      expect(single).toHaveLength(1);
+      expect(single[0].fill).toBe(WHEEL_SLICE_COLORS[0]);
+      expect(single[0].textColor).toBe("#FFFFFF");
+      expect(single[0].label.length).toBeLessThanOrEqual(MAX_WHEEL_LABEL_LENGTH);
+      expect(single[0].label.endsWith("…")).toBe(true);
+      // Must contain TWO 180-degree A arcs (never a degenerate single 360-degree arc)
+      const arcMatches = single[0].pathD.match(/\bA\b/g) ?? [];
+      expect(arcMatches).toHaveLength(2);
+    });
+
+    it("computes aligned, non-degenerate SVG wedges, WCAG AA fills, and <= 14-char truncated labels for 2..8 options", () => {
+      for (let count = 2; count <= 8; count++) {
+        const labels = Array.from({ length: count }, (_, i) =>
+          i % 2 === 0 ? `Super Long Dish Name ${i + 1}` : `Dish ${i + 1}`
+        );
+        const slices = buildWheelSliceGeometry(labels);
+        expect(slices).toHaveLength(count);
+        const sliceDeg = 360 / count;
+
+        expect(slices[0].startAngleDeg).toBe(0);
+        for (let i = 0; i < count; i++) {
+          const s = slices[i];
+          expect(s.fill).toBe(WHEEL_SLICE_COLORS[i]);
+          expect(s.textColor).toBe("#FFFFFF");
+          expect(s.label.length).toBeLessThanOrEqual(MAX_WHEEL_LABEL_LENGTH);
+          expect(s.pathD).toMatch(/^M 120\.00 120\.00 L .+ A 114\.00 114\.00 0 [01] 1 .+ Z$/);
+          // Rotation math alignment: rotating by (360 - i * sliceDeg - sliceDeg / 2) puts midAngleDeg at 0 deg (12 o'clock)
+          const rotationTarget = 360 - i * sliceDeg - sliceDeg / 2;
+          expect(Math.round((s.midAngleDeg + rotationTarget) % 360) % 360).toBe(0);
+        }
+      }
+    });
+  });
+
+  describe("TWP-007 — validateSplitTotalInput", () => {
+    it("falls back cleanly to cart total when > 0 or ₹499 sample when cart is empty", () => {
+      expect(MIN_SPLIT_TOTAL).toBe(1);
+      expect(MAX_SPLIT_TOTAL).toBe(50000);
+
+      expect(validateSplitTotalInput("", 620)).toEqual({
+        valid: true,
+        effectiveTotal: 620,
+        usingFallback: true,
+        fallbackSource: "cart",
+        roundedFrom: null,
+        error: null,
+      });
+
+      expect(validateSplitTotalInput("   ", 0)).toEqual({
+        valid: true,
+        effectiveTotal: 499,
+        usingFallback: true,
+        fallbackSource: "sample",
+        roundedFrom: null,
+        error: null,
+      });
+    });
+
+    it("accepts boundary and decimal values in [1, 50000] and rounds transparently", () => {
+      expect(validateSplitTotalInput("1", 0)).toEqual({
+        valid: true,
+        effectiveTotal: 1,
+        usingFallback: false,
+        fallbackSource: null,
+        roundedFrom: null,
+        error: null,
+      });
+
+      expect(validateSplitTotalInput("299", 0)).toEqual({
+        valid: true,
+        effectiveTotal: 299,
+        usingFallback: false,
+        fallbackSource: null,
+        roundedFrom: null,
+        error: null,
+      });
+
+      expect(validateSplitTotalInput("100.50", 0)).toEqual({
+        valid: true,
+        effectiveTotal: 101,
+        usingFallback: false,
+        fallbackSource: null,
+        roundedFrom: 100.5,
+        error: null,
+      });
+
+      expect(validateSplitTotalInput("50000", 0)).toEqual({
+        valid: true,
+        effectiveTotal: 50000,
+        usingFallback: false,
+        fallbackSource: null,
+        roundedFrom: null,
+        error: null,
+      });
+    });
+
+    it("rejects 0, negatives, <1 decimals, >50000, and non-numeric strings with clear error", () => {
+      for (const bad of [
+        "0",
+        "-100",
+        "0.4",
+        "50001",
+        "100000",
+        "abc",
+        "12abc",
+        "1e4",
+        "NaN",
+        "Infinity",
+      ]) {
+        const res = validateSplitTotalInput(bad, 499);
+        expect(res.valid, `input=${bad}`).toBe(false);
+        expect(res.error, `input=${bad}`).toBe(SPLIT_TOTAL_RANGE_ERROR);
+      }
     });
   });
 });

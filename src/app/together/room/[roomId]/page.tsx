@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { collection, doc, getDoc, getDocs, limit, query } from "firebase/firestore";
@@ -9,6 +9,8 @@ import { useCart, useLocation } from "@/lib/contexts";
 import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
+import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
+import { VegIndicator } from "@/lib/components/menu/DishCardShell";
 import { showToast } from "@/lib/components/common/Toast";
 import {
   checkReorderBranchCompatibility,
@@ -47,6 +49,7 @@ import {
   Check,
   Loader2,
   Plus,
+  Minus,
   Trash2,
   Sparkles,
   ShoppingBag,
@@ -94,8 +97,61 @@ interface SanitizedRoom {
 }
 
 type StoredGuestSession = RoomSessionRecord;
+type PendingSwipeItem = { itemId: string; decision: "like" | "pass" };
 
 const SWIPE_BATCH_SIZE = 5;
+const SWIPE_THRESHOLD_PX = 60;
+
+function getPendingSwipesKey(roomId: string, guestId: string): string {
+  return `together_room_swipes_${roomId}_${guestId}`;
+}
+
+function readPendingSwipesFromStorage(roomId: string, guestId: string): PendingSwipeItem[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.sessionStorage.getItem(getPendingSwipesKey(roomId, guestId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is PendingSwipeItem =>
+        Boolean(entry) &&
+        typeof entry === "object" &&
+        typeof (entry as Record<string, unknown>).itemId === "string" &&
+        ((entry as Record<string, unknown>).decision === "like" ||
+          (entry as Record<string, unknown>).decision === "pass")
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writePendingSwipesToStorage(
+  roomId: string,
+  guestId: string,
+  swipes: ReadonlyArray<PendingSwipeItem>
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const key = getPendingSwipesKey(roomId, guestId);
+    if (swipes.length === 0) {
+      window.sessionStorage.removeItem(key);
+    } else {
+      window.sessionStorage.setItem(key, JSON.stringify(swipes));
+    }
+  } catch {
+    // Non-fatal: blocked storage must never throw
+  }
+}
+
+function clearPendingSwipesFromStorage(roomId: string, guestId?: string | null): void {
+  if (typeof window === "undefined" || !guestId) return;
+  try {
+    window.sessionStorage.removeItem(getPendingSwipesKey(roomId, guestId));
+  } catch {
+    // Non-fatal
+  }
+}
 
 function makeActionId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -174,10 +230,17 @@ export default function TogetherRoomPage() {
     [allMenuItems]
   );
 
-  // Local 5-swipe buffer (strictly 1 server write per 5 swipes)
-  const [pendingSwipes, setPendingSwipes] = useState<
-    Array<{ itemId: string; decision: "like" | "pass" }>
-  >([]);
+  // Local 5-swipe buffer (strictly 1 server write per 5 swipes, persisted to sessionStorage)
+  const [pendingSwipes, setPendingSwipes] = useState<PendingSwipeItem[]>([]);
+  const swipesHydratedForRef = useRef<string | null>(null);
+
+  // Horizontal touch/pointer swipe gesture tracking (TWP-009)
+  const swipePointerRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+  const [swipeDragX, setSwipeDragX] = useState(0);
 
   const checkAtomicStorage = useCallback(async (forceRebind = false) => {
     const bound = await bindAtomicRoomStorage(undefined, { forceRebind });
@@ -323,6 +386,8 @@ export default function TogetherRoomPage() {
         setRoomError(null);
       },
       onRoomInvalidated: (reason) => {
+        clearPendingSwipesFromStorage(roomId, session?.guestId);
+        setPendingSwipes([]);
         setSession(null);
         setRoom(null);
         if (reason === "ROOM_CLOSED") {
@@ -354,10 +419,14 @@ export default function TogetherRoomPage() {
             const isClosed = data.code === "ROOM_CLOSED";
             if (isClosed) setRoomClosed(true);
             else setRoomExpired(true);
+            clearPendingSwipesFromStorage(roomId, creds.guestId);
+            setPendingSwipes([]);
             await clearRoomIdentity(roomId, isClosed ? "ROOM_CLOSED" : "ROOM_EXPIRED");
             setSession(null);
             setRoom(null);
           } else if (res.status === 403 && data.code === "NOT_ROOM_MEMBER") {
+            clearPendingSwipesFromStorage(roomId, creds.guestId);
+            setPendingSwipes([]);
             await clearRoomIdentity(roomId, "NOT_ROOM_MEMBER");
             setSession(null);
             setRoom(null);
@@ -384,6 +453,37 @@ export default function TogetherRoomPage() {
       fetchRoom(session, true);
     }
   }, [session, fetchRoom]);
+
+  // Rehydrate persisted pendingSwipes on reload/session ready, filtering out already-synced room.mySwipes
+  useEffect(() => {
+    if (!roomId || !session?.guestId || !room) return;
+    const key = `${roomId}:${session.guestId}`;
+    const syncedIds = new Set(Object.keys(room.mySwipes ?? {}));
+    if (swipesHydratedForRef.current !== key) {
+      swipesHydratedForRef.current = key;
+      const restored = readPendingSwipesFromStorage(roomId, session.guestId).filter(
+        (entry) => !syncedIds.has(entry.itemId)
+      );
+      setPendingSwipes(restored);
+      writePendingSwipesToStorage(roomId, session.guestId, restored);
+    } else {
+      setPendingSwipes((prev) => {
+        const filtered = prev.filter((entry) => !syncedIds.has(entry.itemId));
+        if (filtered.length !== prev.length) {
+          writePendingSwipesToStorage(roomId, session.guestId, filtered);
+          return filtered;
+        }
+        return prev;
+      });
+    }
+  }, [roomId, session?.guestId, room]);
+
+  // Persist pendingSwipes to sessionStorage whenever buffered swipes change
+  useEffect(() => {
+    if (!roomId || !session?.guestId) return;
+    if (swipesHydratedForRef.current !== `${roomId}:${session.guestId}`) return;
+    writePendingSwipesToStorage(roomId, session.guestId, pendingSwipes);
+  }, [roomId, session?.guestId, pendingSwipes]);
 
   // One-shot menu load for the room's merchant (ZERO onSnapshot listeners)
   useEffect(() => {
@@ -580,8 +680,12 @@ export default function TogetherRoomPage() {
     }
   };
 
-  const runRoomAction = async (payload: Record<string, unknown>, successMsg?: string) => {
-    if (!session || !roomId) return false;
+  const runRoomAction = async (
+    payload: Record<string, unknown>,
+    successMsg?: string,
+    options?: { suppressErrorToast?: boolean }
+  ): Promise<{ ok: boolean; status?: number; data?: Record<string, unknown> }> => {
+    if (!session || !roomId) return { ok: false };
     setBusyAction(true);
     try {
       const res = await fetch(`/api/v1/together/rooms/${encodeURIComponent(roomId)}/actions`, {
@@ -596,37 +700,48 @@ export default function TogetherRoomPage() {
           ...payload,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json()) as Record<string, unknown>;
       if (!res.ok) {
         if (res.status === 410) {
           const isClosed = data.code === "ROOM_CLOSED";
           if (isClosed) setRoomClosed(true);
           else setRoomExpired(true);
+          clearPendingSwipesFromStorage(roomId, session.guestId);
+          setPendingSwipes([]);
           await clearRoomIdentity(roomId, isClosed ? "ROOM_CLOSED" : "ROOM_EXPIRED");
           setSession(null);
           setRoom(null);
         } else if (res.status === 403 && data.code === "NOT_ROOM_MEMBER") {
+          clearPendingSwipesFromStorage(roomId, session.guestId);
+          setPendingSwipes([]);
           await clearRoomIdentity(roomId, "NOT_ROOM_MEMBER");
           setSession(null);
           setRoom(null);
         }
-        showToast(data.error || "Action failed", "error");
-        return false;
+        if (!options?.suppressErrorToast) {
+          showToast(
+            typeof data.error === "string" ? data.error : "Action failed",
+            "error"
+          );
+        }
+        return { ok: false, status: res.status, data };
       }
       if (payload.type === "CLOSE_ROOM") {
+        clearPendingSwipesFromStorage(roomId, session.guestId);
+        setPendingSwipes([]);
         await clearRoomIdentity(roomId, "ROOM_CLOSED");
         setRoomClosed(true);
         setSession(null);
         setRoom(null);
         showToast("Room closed.", "success");
-        return true;
+        return { ok: true, status: res.status, data };
       }
-      setRoom(data.room);
+      setRoom(data.room as SanitizedRoom);
       if (successMsg) showToast(successMsg, "success");
-      return true;
+      return { ok: true, status: res.status, data };
     } catch {
       showToast("Network error — try again.", "error");
-      return false;
+      return { ok: false };
     } finally {
       setBusyAction(false);
     }
@@ -660,20 +775,64 @@ export default function TogetherRoomPage() {
   const currentSwipeCard = unswipedMenu[0] ?? null;
 
   const flushSwipeBatch = async (
-    batch: Array<{ itemId: string; decision: "like" | "pass" }>,
-    finalBatch: boolean
+    batch: PendingSwipeItem[],
+    finalBatch: boolean,
+    allowRecoveryRetry = true
   ) => {
     if (batch.length === 0) return;
-    const ok = await runRoomAction(
+    const res = await runRoomAction(
       {
         type: "SWIPE_BATCH",
         swipes: batch,
         finalBatch,
       },
-      `Saved ${batch.length} swipes!`
+      `Saved ${batch.length} swipes!`,
+      { suppressErrorToast: allowRecoveryRetry }
     );
-    if (ok) {
+    if (res.ok) {
       setPendingSwipes([]);
+      if (roomId && session?.guestId) {
+        writePendingSwipesToStorage(roomId, session.guestId, []);
+      }
+      return;
+    }
+
+    // TWP-009: Recover cleanly when 1+ items in a swipe batch became unavailable
+    if (
+      res.status === 400 &&
+      res.data?.code === "ITEM_UNAVAILABLE_OR_WRONG_MERCHANT" &&
+      Array.isArray(res.data.unavailableItemIds)
+    ) {
+      const badIds = new Set(
+        res.data.unavailableItemIds.filter((id): id is string => typeof id === "string")
+      );
+      if (badIds.size > 0) {
+        const remainingHealthy = batch.filter((s) => !badIds.has(s.itemId));
+        setAllMenuItems((prev) => prev.filter((item) => !badIds.has(item.id)));
+        setPendingSwipes(remainingHealthy);
+        if (roomId && session?.guestId) {
+          writePendingSwipesToStorage(roomId, session.guestId, remainingHealthy);
+        }
+        showToast("Removed unavailable dish from swipe batch", "error");
+
+        const deckRemainingAfterPrune = unswipedMenu.filter((item) => !badIds.has(item.id)).length;
+        if (
+          allowRecoveryRetry &&
+          remainingHealthy.length > 0 &&
+          (remainingHealthy.length >= SWIPE_BATCH_SIZE || deckRemainingAfterPrune === 0)
+        ) {
+          await flushSwipeBatch(
+            remainingHealthy.slice(0, SWIPE_BATCH_SIZE),
+            remainingHealthy.length < SWIPE_BATCH_SIZE,
+            false
+          );
+        }
+        return;
+      }
+    }
+
+    if (allowRecoveryRetry && typeof res.data?.error === "string") {
+      showToast(res.data.error, "error");
     }
   };
 
@@ -691,6 +850,45 @@ export default function TogetherRoomPage() {
     } else {
       setPendingSwipes(nextBatch);
     }
+  };
+
+  const handleSwipePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (busyAction) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button")) return;
+    swipePointerRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+    };
+    setSwipeDragX(0);
+  };
+
+  const handleSwipePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const active = swipePointerRef.current;
+    if (!active || active.pointerId !== e.pointerId) return;
+    const dx = e.clientX - active.startX;
+    const dy = e.clientY - active.startY;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      setSwipeDragX(Math.max(-120, Math.min(120, dx)));
+    }
+  };
+
+  const handleSwipePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const active = swipePointerRef.current;
+    swipePointerRef.current = null;
+    setSwipeDragX(0);
+    if (!active || active.pointerId !== e.pointerId || busyAction) return;
+    const dx = e.clientX - active.startX;
+    const dy = e.clientY - active.startY;
+    if (Math.abs(dx) >= SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      void handleSwipeDecision(dx > 0 ? "like" : "pass");
+    }
+  };
+
+  const handleSwipePointerCancel = () => {
+    swipePointerRef.current = null;
+    setSwipeDragX(0);
   };
 
   // Guest isolation (AUD-06): ONLY the room host sees invite links / WhatsApp share controls
@@ -1247,20 +1445,67 @@ export default function TogetherRoomPage() {
                               </p>
                             </div>
                             {isMine ? (
-                              <button
-                                type="button"
-                                disabled={busyAction}
-                                onClick={() =>
-                                  runRoomAction(
-                                    { type: "REMOVE_ITEM", itemId: item.itemId },
-                                    `Removed ${item.name}`
-                                  )
-                                }
-                                className="p-2 rounded-lg text-red-500 hover:bg-red-500/10"
-                                aria-label={`Remove ${item.name}`}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() =>
+                                    item.qty > 1
+                                      ? void runRoomAction(
+                                          {
+                                            type: "ADD_ITEM",
+                                            itemId: item.itemId,
+                                            mode: "set",
+                                            qty: item.qty - 1,
+                                          },
+                                          `Updated ${item.name} qty to ${item.qty - 1}`
+                                        )
+                                      : void runRoomAction(
+                                          { type: "REMOVE_ITEM", itemId: item.itemId },
+                                          `Removed ${item.name}`
+                                        )
+                                  }
+                                  className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-lg border text-sm font-bold disabled:opacity-40"
+                                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                                  aria-label={
+                                    item.qty > 1
+                                      ? `Decrease ${item.name} quantity`
+                                      : `Remove ${item.name}`
+                                  }
+                                >
+                                  {item.qty > 1 ? (
+                                    <Minus className="w-4 h-4" />
+                                  ) : (
+                                    <Trash2 className="w-4 h-4 text-red-500" />
+                                  )}
+                                </button>
+                                <span
+                                  className="min-w-[1.5rem] text-center text-xs font-extrabold tabular-nums"
+                                  aria-label={`Quantity ${item.qty}`}
+                                >
+                                  {item.qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={busyAction || item.qty >= 10}
+                                  onClick={() =>
+                                    void runRoomAction(
+                                      {
+                                        type: "ADD_ITEM",
+                                        itemId: item.itemId,
+                                        mode: "set",
+                                        qty: item.qty + 1,
+                                      },
+                                      `Updated ${item.name} qty to ${item.qty + 1}`
+                                    )
+                                  }
+                                  className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-lg border text-sm font-bold disabled:opacity-40"
+                                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                                  aria-label={`Increase ${item.name} quantity`}
+                                >
+                                  <Plus className="w-4 h-4" />
+                                </button>
+                              </div>
                             ) : (
                               <button
                                 type="button"
@@ -1351,21 +1596,38 @@ export default function TogetherRoomPage() {
                       {menuItems.map((dish) => (
                         <div
                           key={dish.id}
-                          className="p-2.5 rounded-xl border flex items-center justify-between gap-2"
+                          className="p-2.5 rounded-xl border flex items-center justify-between gap-2.5"
                           style={{ background: "var(--bg)", borderColor: "var(--border)" }}
                         >
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold truncate">{dish.name}</p>
-                            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                              {dish.category} · ₹{dish.ourPrice}
-                            </p>
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div
+                              className="relative w-12 h-12 rounded-lg overflow-hidden shrink-0"
+                              style={{ background: "var(--surface-muted)" }}
+                            >
+                              <SafeFoodImage
+                                src={dish.imageUrl}
+                                alt={dish.name}
+                                sizes="48px"
+                                fallbackVariant={dish.veg === false ? "non_veg" : "veg"}
+                                className="object-cover"
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <VegIndicator veg={dish.veg ?? true} />
+                                <p className="text-sm font-semibold truncate">{dish.name}</p>
+                              </div>
+                              <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                                {dish.category} · ₹{dish.ourPrice}
+                              </p>
+                            </div>
                           </div>
                           <button
                             type="button"
                             disabled={busyAction}
                             onClick={() =>
-                              runRoomAction(
-                                { type: "ADD_ITEM", itemId: dish.id, qty: 1 },
+                              void runRoomAction(
+                                { type: "ADD_ITEM", itemId: dish.id, mode: "increment", delta: 1 },
                                 `Added ${dish.name}`
                               )
                             }
@@ -1388,17 +1650,41 @@ export default function TogetherRoomPage() {
               >
                 <div className="flex items-center justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
                   <span>Batched sync: {pendingSwipes.length}/{SWIPE_BATCH_SIZE} swipes buffered</span>
-                  <span>Matches show only when both like</span>
+                  <span>Matches appear when 2+ guests like a dish</span>
                 </div>
 
                 {currentSwipeCard ? (
                   <div
-                    className="rounded-2xl p-6 border space-y-2"
-                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                    onPointerDown={handleSwipePointerDown}
+                    onPointerMove={handleSwipePointerMove}
+                    onPointerUp={handleSwipePointerUp}
+                    onPointerCancel={handleSwipePointerCancel}
+                    className="rounded-2xl p-5 border space-y-2.5 select-none transition-transform"
+                    style={{
+                      background: "var(--bg)",
+                      borderColor: "var(--border)",
+                      touchAction: "pan-y",
+                      transform: swipeDragX !== 0 ? `translateX(${swipeDragX}px)` : undefined,
+                    }}
                   >
-                    <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-500/15 text-orange-600">
-                      {currentSwipeCard.category}
-                    </span>
+                    <div
+                      className="relative aspect-[16/10] w-full rounded-xl overflow-hidden"
+                      style={{ background: "var(--surface-muted)" }}
+                    >
+                      <SafeFoodImage
+                        src={currentSwipeCard.imageUrl}
+                        alt={currentSwipeCard.name}
+                        sizes="(max-width: 640px) 100vw, 400px"
+                        fallbackVariant={currentSwipeCard.veg === false ? "non_veg" : "veg"}
+                        className="object-cover"
+                      />
+                    </div>
+                    <div className="flex items-center justify-center gap-2">
+                      <VegIndicator veg={currentSwipeCard.veg ?? true} />
+                      <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-500/15 text-orange-600">
+                        {currentSwipeCard.category}
+                      </span>
+                    </div>
                     <h3 className="text-xl font-extrabold">{currentSwipeCard.name}</h3>
                     {currentSwipeCard.description && (
                       <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
@@ -1409,7 +1695,7 @@ export default function TogetherRoomPage() {
                       ₹{currentSwipeCard.ourPrice}
                     </p>
 
-                    <div className="flex gap-3 pt-4">
+                    <div className="flex gap-3 pt-2">
                       <button
                         type="button"
                         disabled={busyAction}

@@ -354,6 +354,125 @@ export function findBudgetDateBoxes(
     .sort((a, b) => a.ourPrice - b.ourPrice || a.name.localeCompare(b.name));
 }
 
+export const WHEEL_SLICE_COLORS = [
+  "#BC340E",
+  "#BE185D",
+  "#6D28D9",
+  "#0369A1",
+  "#047857",
+  "#9A4407",
+  "#B91C1C",
+  "#0F766E",
+] as const;
+
+export const MAX_WHEEL_LABEL_LENGTH = 14;
+
+export interface WheelSliceGeometry {
+  index: number;
+  fullLabel: string;
+  label: string;
+  fill: string;
+  textColor: "#FFFFFF";
+  startAngleDeg: number;
+  endAngleDeg: number;
+  midAngleDeg: number;
+  pathD: string;
+  textX: number;
+  textY: number;
+  textRotationDeg: number;
+}
+
+function truncateWheelLabel(raw: string, maxLen = MAX_WHEEL_LABEL_LENGTH): string {
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+/**
+ * Pure SVG geometry builder for the Spin-the-Wheel picker (TWP-006).
+ * - Targets `viewBox="0 0 240 240"` (center 120,120; radius 114).
+ * - Slice 0 starts cleanly at 12 o'clock (0 deg) and sweeps clockwise, matching
+ *   the wheel rotation math (`360 - picked.index * sliceDeg - sliceDeg / 2`).
+ * - Handles 1..8 slices safely: 1 slice uses two 180-degree arcs (never a degenerate 360-degree arc).
+ */
+export function buildWheelSliceGeometry(
+  labels: ReadonlyArray<string>,
+  options?: { center?: number; radius?: number; labelRadius?: number }
+): WheelSliceGeometry[] {
+  const capped = labels.slice(0, 8);
+  const count = capped.length;
+  if (count === 0) return [];
+
+  const cx = options?.center ?? 120;
+  const cy = options?.center ?? 120;
+  const r = options?.radius ?? 114;
+  const labelRadius = options?.labelRadius ?? 74;
+
+  if (count === 1) {
+    const fullLabel = String(capped[0] ?? "");
+    const topY = (cy - r).toFixed(2);
+    const botY = (cy + r).toFixed(2);
+    const cxStr = cx.toFixed(2);
+    const rStr = r.toFixed(2);
+    return [
+      {
+        index: 0,
+        fullLabel,
+        label: truncateWheelLabel(fullLabel),
+        fill: WHEEL_SLICE_COLORS[0],
+        textColor: "#FFFFFF",
+        startAngleDeg: 0,
+        endAngleDeg: 360,
+        midAngleDeg: 180,
+        pathD: `M ${cxStr} ${topY} A ${rStr} ${rStr} 0 1 1 ${cxStr} ${botY} A ${rStr} ${rStr} 0 1 1 ${cxStr} ${topY} Z`,
+        textX: cx,
+        textY: Number((cy - labelRadius * 0.78).toFixed(2)),
+        textRotationDeg: 0,
+      },
+    ];
+  }
+
+  const sliceDeg = 360 / count;
+  const toPoint = (angleDeg: number, radDist: number) => {
+    const rad = ((angleDeg - 90) * Math.PI) / 180;
+    return {
+      x: Number((cx + radDist * Math.cos(rad)).toFixed(2)),
+      y: Number((cy + radDist * Math.sin(rad)).toFixed(2)),
+    };
+  };
+
+  return capped.map((rawLabel, index) => {
+    const fullLabel = String(rawLabel ?? "");
+    const startAngleDeg = index * sliceDeg;
+    const endAngleDeg = (index + 1) * sliceDeg;
+    const midAngleDeg = startAngleDeg + sliceDeg / 2;
+    const p1 = toPoint(startAngleDeg, r);
+    const p2 = toPoint(endAngleDeg, r);
+    const largeArcFlag = sliceDeg > 180 ? 1 : 0;
+    const pathD = `M ${cx.toFixed(2)} ${cy.toFixed(2)} L ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${largeArcFlag} 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)} Z`;
+
+    const textPt = toPoint(midAngleDeg, labelRadius);
+    const textRotationDeg = Number(
+      (midAngleDeg > 180 ? midAngleDeg + 90 : midAngleDeg - 90).toFixed(2)
+    );
+
+    return {
+      index,
+      fullLabel,
+      label: truncateWheelLabel(fullLabel),
+      fill: WHEEL_SLICE_COLORS[index % WHEEL_SLICE_COLORS.length],
+      textColor: "#FFFFFF",
+      startAngleDeg,
+      endAngleDeg,
+      midAngleDeg,
+      pathD,
+      textX: textPt.x,
+      textY: textPt.y,
+      textRotationDeg,
+    };
+  });
+}
+
 /**
  * Pure client-side wheel outcome picker (no API calls, no Firestore writes).
  */
@@ -498,6 +617,102 @@ export function composeOrderNotesWithDiscreet(
   const keptCustomer = truncated ? cleanCustomer.slice(0, Math.max(0, maxCustomerLen)).trim() : cleanCustomer;
   const combined = keptCustomer ? `${keptCustomer}${separator}${DISCREET_MODE_NOTE}` : DISCREET_MODE_NOTE;
   return { note: combined, truncated };
+}
+
+export const MIN_SPLIT_TOTAL = 1;
+export const MAX_SPLIT_TOTAL = 50000;
+export const SPLIT_TOTAL_RANGE_ERROR = "Enter a bill amount between ₹1 and ₹50,000.";
+
+export type SplitTotalValidationResult =
+  | {
+      valid: true;
+      effectiveTotal: number;
+      usingFallback: boolean;
+      fallbackSource: "cart" | "sample" | null;
+      roundedFrom: number | null;
+      error: null;
+    }
+  | {
+      valid: false;
+      effectiveTotal: null;
+      usingFallback: false;
+      fallbackSource: null;
+      roundedFrom: null;
+      error: string;
+    };
+
+/**
+ * Strict bill total validator for the 50/50 Split Calculator (TWP-007).
+ * - Empty input falls back transparently to cart grand total (if > 0) or ₹499 sample.
+ * - Rejects non-numeric, negative, scientific notation, < ₹1, or > ₹50,000 inputs.
+ * - Rounds valid decimals with Math.round() and surfaces `roundedFrom` for UI disclosure.
+ */
+export function validateSplitTotalInput(
+  raw: string,
+  fallbackTotal: number
+): SplitTotalValidationResult {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (trimmed === "") {
+    const hasCart = Number.isFinite(fallbackTotal) && fallbackTotal > 0;
+    const effectiveTotal = Math.round(hasCart ? fallbackTotal : 499);
+    return {
+      valid: true,
+      effectiveTotal,
+      usingFallback: true,
+      fallbackSource: hasCart ? "cart" : "sample",
+      roundedFrom: null,
+      error: null,
+    };
+  }
+
+  // Strictly plain positive decimal digits (rejects letters, signs, scientific notation, Infinity, NaN)
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return {
+      valid: false,
+      effectiveTotal: null,
+      usingFallback: false,
+      fallbackSource: null,
+      roundedFrom: null,
+      error: SPLIT_TOTAL_RANGE_ERROR,
+    };
+  }
+
+  const parsed = Number(trimmed);
+  if (
+    !Number.isFinite(parsed) ||
+    parsed < MIN_SPLIT_TOTAL ||
+    parsed > MAX_SPLIT_TOTAL
+  ) {
+    return {
+      valid: false,
+      effectiveTotal: null,
+      usingFallback: false,
+      fallbackSource: null,
+      roundedFrom: null,
+      error: SPLIT_TOTAL_RANGE_ERROR,
+    };
+  }
+
+  const effectiveTotal = Math.round(parsed);
+  if (effectiveTotal < MIN_SPLIT_TOTAL || effectiveTotal > MAX_SPLIT_TOTAL) {
+    return {
+      valid: false,
+      effectiveTotal: null,
+      usingFallback: false,
+      fallbackSource: null,
+      roundedFrom: null,
+      error: SPLIT_TOTAL_RANGE_ERROR,
+    };
+  }
+
+  return {
+    valid: true,
+    effectiveTotal,
+    usingFallback: false,
+    fallbackSource: null,
+    roundedFrom: effectiveTotal !== parsed ? parsed : null,
+    error: null,
+  };
 }
 
 export interface SplitBillResult {

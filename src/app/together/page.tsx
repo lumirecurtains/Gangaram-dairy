@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -35,10 +35,12 @@ import {
   CRAVING_OPTIONS,
   buildOppositeCravingPair,
   buildSplitWhatsAppShare,
+  buildWheelSliceGeometry,
   evaluateTogetherOrderingEligibility,
   findBudgetDateBoxes,
   formatCravingPairSummary,
   pickWheelOption,
+  validateSplitTotalInput,
   type CravingKey,
   type TogetherMenuItem,
 } from "@/lib/together/togetherHelpers";
@@ -69,17 +71,6 @@ interface StorefrontSummary {
   isOnline: boolean;
 }
 
-const WHEEL_COLORS = [
-  "#ff5722",
-  "#ec4899",
-  "#8b5cf6",
-  "#0ea5e9",
-  "#10b981",
-  "#f59e0b",
-  "#ef4444",
-  "#14b8a6",
-];
-
 export default function TogetherPage() {
   const { user } = useAuth();
   const { addItem, addItems, subTotal, itemCount } = useCart();
@@ -104,14 +95,46 @@ export default function TogetherPage() {
   const [personACraving, setPersonACraving] = useState<CravingKey>("spicy");
   const [personBCraving, setPersonBCraving] = useState<CravingKey>("sweet");
 
-  // Spin-the-Wheel state (100% client-side)
+  // Spin-the-Wheel state (100% client-side, race-safe timer + reduced-motion support)
   const [wheelMode, setWheelMode] = useState<"food" | "bill">("food");
   const [partnerAName, setPartnerAName] = useState("Me");
   const [partnerBName, setPartnerBName] = useState("Partner");
   const [wheelRotation, setWheelRotation] = useState(0);
+  const [wheelTransitionMs, setWheelTransitionMs] = useState(2100);
   const [spinning, setSpinning] = useState(false);
   const [wheelResult, setWheelResult] = useState<string | null>(null);
   const [wheelSelectedFood, setWheelSelectedFood] = useState<TogetherMenuItem | null>(null);
+  const spinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const spinGenerationRef = useRef(0);
+
+  const cancelActiveSpin = useCallback((clearResult = true) => {
+    if (spinTimerRef.current !== null) {
+      clearTimeout(spinTimerRef.current);
+      spinTimerRef.current = null;
+    }
+    spinGenerationRef.current += 1;
+    setSpinning(false);
+    if (clearResult) {
+      setWheelResult(null);
+      setWheelSelectedFood(null);
+    }
+  }, []);
+
+  // Cancel any pending spin timer on unmount
+  useEffect(() => {
+    return () => {
+      if (spinTimerRef.current !== null) {
+        clearTimeout(spinTimerRef.current);
+        spinTimerRef.current = null;
+      }
+      spinGenerationRef.current += 1;
+    };
+  }, []);
+
+  // Cancel any pending spin & clear stale result when switching restaurant
+  useEffect(() => {
+    cancelActiveSpin(true);
+  }, [selectedMerchantId, cancelActiveSpin]);
 
   // Replay Our Date state
   const [pastOrders, setPastOrders] = useState<(Order & { id: string })[]>([]);
@@ -389,21 +412,46 @@ export default function TogetherPage() {
     [wheelMode, wheelFoodPool, wheelBillPool]
   );
 
+  const wheelSlices = useMemo(
+    () => buildWheelSliceGeometry(activeWheelLabels),
+    [activeWheelLabels]
+  );
+
   const handleSpinWheel = () => {
     if (spinning) return;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+
     if (wheelMode === "food") {
       const picked = pickWheelOption(wheelFoodPool);
       if (!picked) {
         showToast("No available dishes to spin right now.", "error");
         return;
       }
+      if (spinTimerRef.current !== null) {
+        clearTimeout(spinTimerRef.current);
+        spinTimerRef.current = null;
+      }
+      const activeGen = ++spinGenerationRef.current;
+      const sliceDeg = 360 / wheelFoodPool.length;
+      const targetDeg = (prefersReducedMotion ? 0 : 360 * 4) + (360 - picked.index * sliceDeg - sliceDeg / 2);
+      setWheelTransitionMs(prefersReducedMotion ? 0 : 2100);
+      setWheelRotation((prev) => prev - (prev % 360) + targetDeg);
+
+      if (prefersReducedMotion) {
+        setSpinning(false);
+        setWheelSelectedFood(picked.item);
+        setWheelResult(`${picked.item.name} (₹${picked.item.ourPrice})`);
+        return;
+      }
+
       setSpinning(true);
       setWheelResult(null);
       setWheelSelectedFood(null);
-      const sliceDeg = 360 / wheelFoodPool.length;
-      const targetDeg = 360 * 4 + (360 - picked.index * sliceDeg - sliceDeg / 2);
-      setWheelRotation((prev) => prev - (prev % 360) + targetDeg);
-      setTimeout(() => {
+      spinTimerRef.current = setTimeout(() => {
+        spinTimerRef.current = null;
+        if (spinGenerationRef.current !== activeGen) return;
         setSpinning(false);
         setWheelSelectedFood(picked.item);
         setWheelResult(`${picked.item.name} (₹${picked.item.ourPrice})`);
@@ -411,13 +459,29 @@ export default function TogetherPage() {
     } else {
       const picked = pickWheelOption(wheelBillPool);
       if (!picked) return;
+      if (spinTimerRef.current !== null) {
+        clearTimeout(spinTimerRef.current);
+        spinTimerRef.current = null;
+      }
+      const activeGen = ++spinGenerationRef.current;
+      const sliceDeg = 360 / wheelBillPool.length;
+      const targetDeg = (prefersReducedMotion ? 0 : 360 * 4) + (360 - picked.index * sliceDeg - sliceDeg / 2);
+      setWheelTransitionMs(prefersReducedMotion ? 0 : 2100);
+      setWheelRotation((prev) => prev - (prev % 360) + targetDeg);
+
+      if (prefersReducedMotion) {
+        setSpinning(false);
+        setWheelSelectedFood(null);
+        setWheelResult(picked.item);
+        return;
+      }
+
       setSpinning(true);
       setWheelResult(null);
       setWheelSelectedFood(null);
-      const sliceDeg = 360 / wheelBillPool.length;
-      const targetDeg = 360 * 4 + (360 - picked.index * sliceDeg - sliceDeg / 2);
-      setWheelRotation((prev) => prev - (prev % 360) + targetDeg);
-      setTimeout(() => {
+      spinTimerRef.current = setTimeout(() => {
+        spinTimerRef.current = null;
+        if (spinGenerationRef.current !== activeGen) return;
         setSpinning(false);
         setWheelResult(picked.item);
       }, 2100);
@@ -513,27 +577,24 @@ export default function TogetherPage() {
     }
   };
 
-  // Instant 50/50 Split Calculator
+  // Instant 50/50 Split Calculator (TWP-007 strict 1..50,000 validation & transparent rounding)
   const activeCartGrandTotal = itemCount > 0 ? subTotal + PLATFORM_CONFIG.DELIVERY_FEE : 0;
-  const parsedCustom = Number(customSplitTotal);
-  const effectiveSplitTotal =
-    customSplitTotal.trim() !== "" && Number.isFinite(parsedCustom) && parsedCustom > 0
-      ? parsedCustom
-      : activeCartGrandTotal > 0
-        ? activeCartGrandTotal
-        : 499;
-
-  const splitShare = useMemo(
-    () =>
-      buildSplitWhatsAppShare({
-        totalAmount: effectiveSplitTotal,
-        peopleCount: splitPeople,
-        restaurantName: selectedStorefront?.name ?? null,
-      }),
-    [effectiveSplitTotal, splitPeople, selectedStorefront?.name]
+  const splitValidation = useMemo(
+    () => validateSplitTotalInput(customSplitTotal, activeCartGrandTotal),
+    [customSplitTotal, activeCartGrandTotal]
   );
 
+  const splitShare = useMemo(() => {
+    if (!splitValidation.valid) return null;
+    return buildSplitWhatsAppShare({
+      totalAmount: splitValidation.effectiveTotal,
+      peopleCount: splitPeople,
+      restaurantName: selectedStorefront?.name ?? null,
+    });
+  }, [splitValidation, splitPeople, selectedStorefront?.name]);
+
   const handleCopySplit = async () => {
+    if (!splitShare) return;
     try {
       await navigator.clipboard.writeText(splitShare.text);
       setCopiedSplit(true);
@@ -623,8 +684,9 @@ export default function TogetherPage() {
               <select
                 id="together-restaurant-select"
                 value={selectedMerchantId}
+                disabled={spinning}
                 onChange={(e) => setSelectedMerchantId(e.target.value)}
-                className="px-3 py-2 rounded-xl text-sm font-semibold border outline-none"
+                className="px-3 py-2 rounded-xl text-sm font-semibold border outline-none disabled:opacity-50"
                 style={{
                   background: "var(--surface)",
                   borderColor: "var(--border)",
@@ -934,12 +996,12 @@ export default function TogetherPage() {
               <div className="flex gap-2 mb-4">
                 <button
                   type="button"
+                  disabled={spinning}
                   onClick={() => {
+                    cancelActiveSpin(true);
                     setWheelMode("food");
-                    setWheelResult(null);
-                    setWheelSelectedFood(null);
                   }}
-                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${
                     wheelMode === "food" ? "text-white" : ""
                   }`}
                   style={{
@@ -951,12 +1013,12 @@ export default function TogetherPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={spinning}
                   onClick={() => {
+                    cancelActiveSpin(true);
                     setWheelMode("bill");
-                    setWheelResult(null);
-                    setWheelSelectedFood(null);
                   }}
-                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${
                     wheelMode === "bill" ? "text-white" : ""
                   }`}
                   style={{
@@ -973,54 +1035,106 @@ export default function TogetherPage() {
                   <input
                     type="text"
                     maxLength={24}
+                    disabled={spinning}
                     value={partnerAName}
                     onChange={(e) => setPartnerAName(e.target.value)}
                     placeholder="Person 1 name"
-                    className="px-3 py-2 rounded-lg border text-xs outline-none"
+                    className="px-3 py-2 rounded-lg border text-xs outline-none disabled:opacity-50"
                     style={{ background: "var(--bg)", borderColor: "var(--border)" }}
                   />
                   <input
                     type="text"
                     maxLength={24}
+                    disabled={spinning}
                     value={partnerBName}
                     onChange={(e) => setPartnerBName(e.target.value)}
                     placeholder="Person 2 name"
-                    className="px-3 py-2 rounded-lg border text-xs outline-none"
+                    className="px-3 py-2 rounded-lg border text-xs outline-none disabled:opacity-50"
                     style={{ background: "var(--bg)", borderColor: "var(--border)" }}
                   />
                 </div>
               )}
 
-              {/* Visual Wheel */}
+              {/* Visual SVG Wheel with Readable Slice Labels (TWP-006) */}
               <div className="flex flex-col items-center my-4">
-                <div className="w-0 h-0 border-l-[10px] border-r-[10px] border-t-[16px] border-l-transparent border-r-transparent border-t-[var(--primary)] mb-1" />
                 <div
-                  className="w-44 h-44 rounded-full border-4 shadow-lg flex items-center justify-center relative overflow-hidden transition-transform duration-[2100ms] ease-out"
+                  aria-hidden="true"
+                  className="w-0 h-0 border-l-[10px] border-r-[10px] border-t-[16px] border-l-transparent border-r-transparent border-t-[var(--primary)] mb-1"
+                />
+                <div
+                  className="w-56 h-56 rounded-full border-4 shadow-lg flex items-center justify-center relative overflow-hidden"
                   style={{
                     borderColor: "var(--border)",
+                    background: "var(--bg)",
                     transform: `rotate(${wheelRotation}deg)`,
-                    background:
-                      activeWheelLabels.length > 0
-                        ? `conic-gradient(${activeWheelLabels
-                            .map((_, i) => {
-                              const start = (i * 100) / activeWheelLabels.length;
-                              const end = ((i + 1) * 100) / activeWheelLabels.length;
-                              return `${WHEEL_COLORS[i % WHEEL_COLORS.length]} ${start}% ${end}%`;
-                            })
-                            .join(", ")})`
-                        : "var(--bg)",
+                    transitionProperty: "transform",
+                    transitionDuration: `${wheelTransitionMs}ms`,
+                    transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)",
                   }}
                 >
-                  <div
-                    className="w-14 h-14 rounded-full flex items-center justify-center font-extrabold text-xs shadow-md"
-                    style={{ background: "var(--surface)", color: "var(--text)" }}
-                  >
-                    SPIN
-                  </div>
+                  {wheelSlices.length > 0 ? (
+                    <svg
+                      viewBox="0 0 240 240"
+                      className="w-full h-full"
+                      role="img"
+                      aria-label={`Spin wheel with ${wheelSlices.length} ${wheelMode === "food" ? "dish" : "bill"} options`}
+                    >
+                      {wheelSlices.map((slice) => (
+                        <g key={`${slice.index}-${slice.fullLabel}`}>
+                          <path
+                            d={slice.pathD}
+                            fill={slice.fill}
+                            stroke="#FFFFFF"
+                            strokeWidth="1.5"
+                          />
+                          <text
+                            x={slice.textX}
+                            y={slice.textY}
+                            fill={slice.textColor}
+                            fontSize="9.5"
+                            fontWeight="700"
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            transform={`rotate(${slice.textRotationDeg} ${slice.textX} ${slice.textY})`}
+                          >
+                            {slice.label}
+                          </text>
+                        </g>
+                      ))}
+                      <circle
+                        cx="120"
+                        cy="120"
+                        r="26"
+                        fill="#FFFFFF"
+                        stroke="#E5E7EB"
+                        strokeWidth="2"
+                      />
+                      <text
+                        x="120"
+                        y="120"
+                        fill="#111827"
+                        fontSize="11"
+                        fontWeight="800"
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                      >
+                        SPIN
+                      </text>
+                    </svg>
+                  ) : (
+                    <div
+                      className="w-14 h-14 rounded-full flex items-center justify-center font-extrabold text-xs shadow-md"
+                      style={{ background: "var(--surface)", color: "var(--text)" }}
+                    >
+                      SPIN
+                    </div>
+                  )}
                 </div>
 
                 {wheelResult && (
                   <div
+                    role="status"
+                    aria-live="polite"
                     className="mt-4 w-full p-3 rounded-xl border text-center"
                     style={{ background: "var(--bg)", borderColor: "var(--primary)" }}
                   >
@@ -1069,7 +1183,7 @@ export default function TogetherPage() {
                 fees or stuck refunds).
               </p>
 
-              <div className="grid grid-cols-2 gap-3 mb-4">
+              <div className="grid grid-cols-2 gap-3 mb-2">
                 <div>
                   <label
                     htmlFor="split-total-input"
@@ -1080,14 +1194,18 @@ export default function TogetherPage() {
                   </label>
                   <input
                     id="split-total-input"
-                    type="number"
-                    min={1}
-                    max={50000}
+                    type="text"
+                    inputMode="decimal"
                     value={customSplitTotal}
                     onChange={(e) => setCustomSplitTotal(e.target.value)}
-                    placeholder={String(effectiveSplitTotal)}
+                    placeholder={String(activeCartGrandTotal > 0 ? activeCartGrandTotal : 499)}
+                    aria-invalid={!splitValidation.valid}
+                    aria-describedby="split-total-helper"
                     className="w-full px-3 py-2 rounded-xl border text-sm font-bold outline-none"
-                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                    style={{
+                      background: "var(--bg)",
+                      borderColor: !splitValidation.valid ? "var(--error)" : "var(--border)",
+                    }}
                   />
                 </div>
                 <div>
@@ -1114,71 +1232,110 @@ export default function TogetherPage() {
                 </div>
               </div>
 
-              <div
-                className="rounded-xl p-4 border mb-4"
-                style={{ background: "var(--bg)", borderColor: "var(--border)" }}
-              >
-                <div className="flex items-center justify-between text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
-                  <span>Grand Total</span>
-                  <span className="font-bold text-sm flex items-center" style={{ color: "var(--text)" }}>
-                    <IndianRupee className="w-3.5 h-3.5" />
-                    {splitShare.split.total}
-                  </span>
-                </div>
-
-                {splitShare.split.peopleCount === 2 ? (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="p-3 rounded-lg border text-center" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-                      <p className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
-                        Host Share
-                      </p>
-                      <p className="text-xl font-extrabold mt-0.5" style={{ color: "var(--primary)" }}>
-                        ₹{splitShare.split.primaryShare}
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-lg border text-center" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-                      <p className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
-                        Partner Share
-                      </p>
-                      <p className="text-xl font-extrabold mt-0.5 text-emerald-500">
-                        ₹{splitShare.split.partnerShare}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {splitShare.split.shares.map((amt, idx) => (
-                      <span
-                        key={idx}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold border"
-                        style={{ background: "var(--surface)", borderColor: "var(--border)" }}
-                      >
-                        P{idx + 1}: ₹{amt}
-                      </span>
-                    ))}
-                  </div>
-                )}
+              <div id="split-total-helper" className="mb-4 min-h-[1.25rem]">
+                {!splitValidation.valid ? (
+                  <p role="alert" className="text-xs font-semibold" style={{ color: "var(--error)" }}>
+                    {splitValidation.error}
+                  </p>
+                ) : splitValidation.usingFallback ? (
+                  <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                    {splitValidation.fallbackSource === "cart"
+                      ? "Using your current cart total"
+                      : "Using ₹499 sample total"}
+                  </p>
+                ) : splitValidation.roundedFrom !== null ? (
+                  <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                    Rounded ₹{splitValidation.roundedFrom.toFixed(2)} to ₹
+                    {splitValidation.effectiveTotal} for whole-rupee UPI split.
+                  </p>
+                ) : null}
               </div>
+
+              {splitShare ? (
+                <div
+                  className="rounded-xl p-4 border mb-4"
+                  style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                >
+                  <div className="flex items-center justify-between text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
+                    <span>Grand Total</span>
+                    <span className="font-bold text-sm flex items-center" style={{ color: "var(--text)" }}>
+                      <IndianRupee className="w-3.5 h-3.5" />
+                      {splitShare.split.total}
+                    </span>
+                  </div>
+
+                  {splitShare.split.peopleCount === 2 ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="p-3 rounded-lg border text-center" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+                        <p className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
+                          Host Share
+                        </p>
+                        <p className="text-xl font-extrabold mt-0.5" style={{ color: "var(--primary)" }}>
+                          ₹{splitShare.split.primaryShare}
+                        </p>
+                      </div>
+                      <div className="p-3 rounded-lg border text-center" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+                        <p className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
+                          Partner Share
+                        </p>
+                        <p className="text-xl font-extrabold mt-0.5 text-emerald-500">
+                          ₹{splitShare.split.partnerShare}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {splitShare.split.shares.map((amt, idx) => (
+                        <span
+                          key={idx}
+                          className="px-3 py-1.5 rounded-lg text-xs font-bold border"
+                          style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                        >
+                          P{idx + 1}: ₹{amt}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div
+                  className="rounded-xl p-4 border mb-4 text-xs text-center"
+                  style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text-secondary)" }}
+                >
+                  Enter a valid bill amount between ₹1 and ₹50,000 to view the split breakdown.
+                </div>
+              )}
             </div>
 
             <div className="flex gap-2">
               <button
                 type="button"
+                disabled={!splitShare}
                 onClick={() => void handleCopySplit()}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm border transition-all hover:opacity-90"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm border transition-all hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ background: "var(--bg)", borderColor: "var(--border)" }}
               >
                 {copiedSplit ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
                 {copiedSplit ? "Copied" : "Copy Text"}
               </button>
-              <a
-                href={splitShare.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm text-white bg-emerald-600 hover:bg-emerald-500 transition-all"
-              >
-                <Share2 className="w-4 h-4" /> WhatsApp Split
-              </a>
+              {splitShare ? (
+                <a
+                  href={splitShare.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm text-white bg-emerald-600 hover:bg-emerald-500 transition-all"
+                >
+                  <Share2 className="w-4 h-4" /> WhatsApp Split
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm text-white bg-emerald-600 opacity-50 cursor-not-allowed"
+                >
+                  <Share2 className="w-4 h-4" /> WhatsApp Split
+                </button>
+              )}
             </div>
           </section>
         </div>

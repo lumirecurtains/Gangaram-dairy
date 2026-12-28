@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
+import { VegIndicator } from "@/lib/components/menu/DishCardShell";
 
 // ---- In-memory Firestore mock supporting doc(), collection(), get(), set(), create(), update(), runTransaction() ----
 
@@ -1148,5 +1151,220 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     expect(roomPageSource).toContain("setReclaimCandidate(null)");
     expect(roomPageSource).toContain("setDurableIdentity(null)");
     expect(roomPageSource).toContain("setInMemoryRoomSession(roomId, probed)");
+  });
+
+  it("Batch 3 (TWP-006, TWP-007, TWP-009): backward-compatible ADD_ITEM set/increment + strict allowlist, SWIPE_BATCH unavailableItemIds, VegIndicator, and UI contracts", async () => {
+    const createRes = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", {
+        merchantId: "demo-merchant-1",
+        hostName: "Aarav",
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    const roomId: string = created.room.roomId;
+    const host = created.guestCredentials;
+    const hostHeaders = {
+      "x-together-guest-id": host.guestId,
+      "x-together-guest-token": host.guestToken,
+    };
+
+    // 1. Legacy ADD_ITEM (omitted mode) sets exact qty (default 1, or explicit qty) — NEVER increments on repeat
+    const legacy1 = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_legacy_set_00001", type: "ADD_ITEM", itemId: "dish-1" },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(legacy1.status).toBe(200);
+    expect((await legacy1.json()).room.items[0].qty).toBe(1);
+
+    const legacyRepeat = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_legacy_set_00002", type: "ADD_ITEM", itemId: "dish-1" },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(legacyRepeat.status).toBe(200);
+    expect((await legacyRepeat.json()).room.items[0].qty).toBe(1);
+
+    // 2. Explicit mode: "increment" increments 1 -> 2, and overflow > 10 returns 400 MAX_ITEM_QTY_EXCEEDED
+    const inc1 = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_increment_000001", type: "ADD_ITEM", itemId: "dish-1", mode: "increment", delta: 1 },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(inc1.status).toBe(200);
+    expect((await inc1.json()).room.items[0].qty).toBe(2);
+
+    const incOverflow = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_increment_over01", type: "ADD_ITEM", itemId: "dish-1", mode: "increment", delta: 9 },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(incOverflow.status).toBe(400);
+    expect((await incOverflow.json()).code).toBe("MAX_ITEM_QTY_EXCEEDED");
+
+    // 3. Explicit mode: "set" updates qty cleanly (2 -> 5) and REMOVE_ITEM removes it
+    const explicitSet = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_explicit_set_001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 5 },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(explicitSet.status).toBe(200);
+    expect((await explicitSet.json()).room.items[0].qty).toBe(5);
+
+    const removeOk = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_remove_item_0001", type: "REMOVE_ITEM", itemId: "dish-1" },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(removeOk.status).toBe(200);
+    expect((await removeOk.json()).room.items).toHaveLength(0);
+
+    // 4. Reject invalid mode, invalid qty/delta, conflicting qty+delta, and unknown top-level keys
+    const invalidCases: Array<{ payload: Record<string, unknown>; expectedCode: string }> = [
+      {
+        payload: { actionId: "b3_bad_mode_0000001", type: "ADD_ITEM", itemId: "dish-1", mode: "multiply", qty: 2 },
+        expectedCode: "INVALID_ADD_MODE",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_zero0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 0 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_neg00001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: -1 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_frac0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 1.5 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_over0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 11 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_str00001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: "bad" },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_conflict_set0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 1, delta: 1 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_conflict_inc0001", type: "ADD_ITEM", itemId: "dish-1", mode: "increment", qty: 1, delta: 1 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_delta_000001", type: "ADD_ITEM", itemId: "dish-1", mode: "increment", delta: 0 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_unknown_key_0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 1, ourPrice: 0 },
+        expectedCode: "UNKNOWN_ACTION_FIELDS",
+      },
+    ];
+    for (const tc of invalidCases) {
+      const r = await actionRoomPOST(
+        makeJsonReq(
+          `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+          "POST",
+          tc.payload,
+          hostHeaders
+        ),
+        { params: Promise.resolve({ roomId }) }
+      );
+      expect(r.status, tc.expectedCode).toBe(400);
+      expect(r.headers.get("cache-control")).toContain("no-store");
+      expect((await r.json()).code).toBe(tc.expectedCode);
+    }
+
+    // 5. SWIPE_BATCH returns HTTP 400 with exact unavailableItemIds collecting ALL unavailable items (no short-circuit)
+    store.get("merchants/demo-merchant-1/menus/dish-2")!.isAvailable = false;
+    store.get("merchants/demo-merchant-1/menus/dish-4")!.isAvailable = false;
+    const swipeErr = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        {
+          actionId: "b3_swipe_unavail_01",
+          type: "SWIPE_BATCH",
+          swipes: [
+            { itemId: "dish-1", decision: "like" },
+            { itemId: "dish-2", decision: "like" },
+            { itemId: "dish-3", decision: "pass" },
+            { itemId: "dish-4", decision: "like" },
+            { itemId: "dish-5", decision: "pass" },
+          ],
+        },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(swipeErr.status).toBe(400);
+    const swipeErrJson = await swipeErr.json();
+    expect(swipeErrJson.code).toBe("ITEM_UNAVAILABLE_OR_WRONG_MERCHANT");
+    expect(swipeErrJson.unavailableItemIds).toEqual(["dish-2", "dish-4"]);
+
+    // 6. Reusable VegIndicator renders accessible Vegetarian / Non-vegetarian markers
+    const vegHtml = renderToStaticMarkup(React.createElement(VegIndicator, { veg: true }));
+    const nonVegHtml = renderToStaticMarkup(React.createElement(VegIndicator, { veg: false }));
+    expect(vegHtml).toContain('aria-label="Vegetarian"');
+    expect(nonVegHtml).toContain('aria-label="Non-vegetarian"');
+
+    // 7. UI contract checks for /together (TWP-006 & TWP-007) and /together/room/[roomId] (TWP-009)
+    const togetherPageSource = fs.readFileSync(
+      path.join(process.cwd(), "src/app/together/page.tsx"),
+      "utf8"
+    );
+    expect(togetherPageSource).toContain('viewBox="0 0 240 240"');
+    expect(togetherPageSource).toContain("buildWheelSliceGeometry(activeWheelLabels)");
+    expect(togetherPageSource).toContain("spinTimerRef");
+    expect(togetherPageSource).toContain("spinGenerationRef");
+    expect(togetherPageSource).toContain("(prefers-reduced-motion: reduce)");
+    expect(togetherPageSource).toContain("validateSplitTotalInput(customSplitTotal, activeCartGrandTotal)");
+    expect(togetherPageSource).toContain("Using your current cart total");
+    expect(togetherPageSource).toContain("Using ₹499 sample total");
+    expect(togetherPageSource).toContain("for whole-rupee UPI split.");
+
+    const roomPageSource = fs.readFileSync(
+      path.join(process.cwd(), "src/app/together/room/[roomId]/page.tsx"),
+      "utf8"
+    );
+    expect(roomPageSource).toContain('mode: "increment", delta: 1');
+    expect(roomPageSource).toContain('mode: "set"');
+    expect(roomPageSource).toContain("min-h-[44px] min-w-[44px]");
+    expect(roomPageSource).toContain("together_room_swipes_");
+    expect(roomPageSource).toContain("unavailableItemIds");
+    expect(roomPageSource).toContain("Removed unavailable dish from swipe batch");
+    expect(roomPageSource).toContain("Matches appear when 2+ guests like a dish");
+    expect(roomPageSource).not.toContain("Matches show only when both like");
+    expect(roomPageSource).toContain("<SafeFoodImage");
+    expect(roomPageSource).toContain("<VegIndicator");
+    expect(roomPageSource).toContain('touchAction: "pan-y"');
+    expect(roomPageSource).toContain("onPointerDown={handleSwipePointerDown}");
   });
 });

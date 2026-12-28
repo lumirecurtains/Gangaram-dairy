@@ -6,6 +6,23 @@ import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
 
 export type DishCardVariant = "vertical" | "compact";
 
+export function VegIndicator({ veg = true }: { veg?: boolean }) {
+  return (
+    <span
+      className="w-4 h-4 rounded-sm border-2 flex items-center justify-center flex-shrink-0"
+      style={{ borderColor: veg ? "var(--accent)" : "var(--error)" }}
+      role="img"
+      aria-label={veg ? "Vegetarian" : "Non-vegetarian"}
+    >
+      <span
+        className="w-2 h-2 rounded-full"
+        style={{ background: veg ? "var(--accent)" : "var(--error)" }}
+        aria-hidden="true"
+      />
+    </span>
+  );
+}
+
 export interface DishCardShellProps {
   id?: string;
   name: string;
@@ -51,20 +68,7 @@ export function DishCardShell({
     !isAvailable ? "opacity-75" : "hover:-translate-y-0.5 hover:shadow-md"
   } ${highlightClasses}`;
 
-  const vegBadge = (
-    <span
-      className="w-4 h-4 rounded-sm border-2 flex items-center justify-center flex-shrink-0"
-      style={{ borderColor: veg ? "var(--accent)" : "var(--error)" }}
-      role="img"
-      aria-label={veg ? "Vegetarian" : "Non-vegetarian"}
-    >
-      <span
-        className="w-2 h-2 rounded-full"
-        style={{ background: veg ? "var(--accent)" : "var(--error)" }}
-        aria-hidden="true"
-      />
-    </span>
-  );
+  const vegBadge = <VegIndicator veg={veg} />;
 
   const priceBlock = (
     <div className="flex items-center gap-2 flex-wrap">

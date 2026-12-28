@@ -32,6 +32,18 @@ import {
 
 const VALID_ITEM_ID = /^[^/]{1,150}$/;
 const VALID_GUEST_ID = /^[A-Za-z0-9_-]{4,64}$/;
+const ADD_ITEM_ALLOWED_KEYS = new Set([
+  "actionId",
+  "type",
+  "itemId",
+  "mode",
+  "qty",
+  "delta",
+  "guestId",
+  "merchantId",
+]);
+
+type AddItemMode = "set" | "increment";
 
 type RoomActionType =
   | "ADD_ITEM"
@@ -153,21 +165,85 @@ export async function POST(
 
     // Pre-validate action payload outside transaction
     let targetItemId = "";
+    let addItemMode: AddItemMode = "set";
     let targetQty = 1;
+    let targetDelta = 1;
     let sourceGuestId = "";
     let targetGuestId = "";
     let swipeEntries: SwipeEntry[] = [];
 
     if (type === "ADD_ITEM") {
+      // Strict top-level key allowlist for ADD_ITEM (AUD-17c / TWP-009)
+      const unknownKeys = Object.keys(body).filter((k) => !ADD_ITEM_ALLOWED_KEYS.has(k));
+      if (unknownKeys.length > 0) {
+        throw new TogetherRoomError(
+          `Unknown field(s) in ADD_ITEM payload: ${unknownKeys.join(", ")}.`,
+          400,
+          "UNKNOWN_ACTION_FIELDS"
+        );
+      }
+
       targetItemId = typeof body.itemId === "string" ? body.itemId.trim() : "";
       if (!VALID_ITEM_ID.test(targetItemId)) {
         throw new TogetherRoomError("Valid itemId is required.", 400, "INVALID_ITEM_ID");
       }
-      const rawQty = body.qty === undefined ? 1 : Number(body.qty);
-      if (!Number.isInteger(rawQty) || rawQty < 1 || rawQty > 10) {
-        throw new TogetherRoomError("qty must be an integer between 1 and 10.", 400, "INVALID_QTY");
+
+      const rawMode = body.mode;
+      if (rawMode === undefined || rawMode === "set") {
+        addItemMode = "set";
+        if (body.delta !== undefined) {
+          throw new TogetherRoomError(
+            "delta is not allowed when mode is 'set'; provide qty instead.",
+            400,
+            "INVALID_QTY"
+          );
+        }
+        if (body.qty === undefined) {
+          targetQty = 1;
+        } else {
+          if (
+            typeof body.qty !== "number" ||
+            !Number.isInteger(body.qty) ||
+            body.qty < 1 ||
+            body.qty > 10
+          ) {
+            throw new TogetherRoomError(
+              "qty must be an integer between 1 and 10.",
+              400,
+              "INVALID_QTY"
+            );
+          }
+          targetQty = body.qty;
+        }
+      } else if (rawMode === "increment") {
+        addItemMode = "increment";
+        if (body.qty !== undefined) {
+          throw new TogetherRoomError(
+            "qty is not allowed when mode is 'increment'; provide delta instead.",
+            400,
+            "INVALID_QTY"
+          );
+        }
+        if (
+          typeof body.delta !== "number" ||
+          !Number.isInteger(body.delta) ||
+          body.delta < 1 ||
+          body.delta > 10
+        ) {
+          throw new TogetherRoomError(
+            "delta must be an integer between 1 and 10.",
+            400,
+            "INVALID_QTY"
+          );
+        }
+        targetDelta = body.delta;
+      } else {
+        throw new TogetherRoomError(
+          "Invalid mode for ADD_ITEM. Must be 'set' or 'increment'.",
+          400,
+          "INVALID_ADD_MODE"
+        );
       }
-      targetQty = rawQty;
     } else if (type === "REMOVE_ITEM") {
       targetItemId = typeof body.itemId === "string" ? body.itemId.trim() : "";
       if (!VALID_ITEM_ID.test(targetItemId)) {
@@ -369,14 +445,27 @@ export async function POST(
           throw new TogetherRoomError("Invalid menu item price.", 400, "INVALID_MENU_PRICE");
         }
         const selectionKey = `${guestId}:${targetItemId}`;
+        const existingSelection = nextItems[selectionKey];
+        let nextQty = targetQty;
+        if (addItemMode === "increment") {
+          const existingQty = existingSelection?.qty ?? 0;
+          nextQty = existingQty + targetDelta;
+          if (nextQty > 10) {
+            throw new TogetherRoomError(
+              "Maximum quantity per item is 10.",
+              400,
+              "MAX_ITEM_QTY_EXCEEDED"
+            );
+          }
+        }
         nextItems[selectionKey] = {
           selectionKey,
           guestId,
           itemId: targetItemId,
           name: String(m.name),
           ourPrice,
-          qty: targetQty,
-          copiedFromGuestId: null,
+          qty: nextQty,
+          copiedFromGuestId: existingSelection?.copiedFromGuestId ?? null,
           updatedAt: nowTs,
         };
       } else if (type === "REMOVE_ITEM") {
@@ -426,15 +515,22 @@ export async function POST(
           db.doc(`merchants/${room.merchantId}/menus/${entry.itemId}`)
         );
         const menuSnaps = await Promise.all(menuRefs.map((ref) => tx.get(ref)));
+        const unavailableItemIds: string[] = [];
         for (let i = 0; i < menuSnaps.length; i++) {
           const snap = menuSnaps[i];
           if (!snap.exists || snap.data()?.isAvailable !== true) {
-            throw new TogetherRoomError(
-              `Menu item ${swipeEntries[i].itemId} is not available at this restaurant.`,
-              400,
-              "ITEM_UNAVAILABLE_OR_WRONG_MERCHANT"
-            );
+            unavailableItemIds.push(swipeEntries[i].itemId);
           }
+        }
+        if (unavailableItemIds.length > 0) {
+          throw new TogetherRoomError(
+            "One or more menu items are not available at this restaurant.",
+            400,
+            "ITEM_UNAVAILABLE_OR_WRONG_MERCHANT",
+            undefined,
+            undefined,
+            { unavailableItemIds }
+          );
         }
         const guestSwipeMap = { ...(nextSwipes[guestId] ?? {}) };
         for (const entry of swipeEntries) {

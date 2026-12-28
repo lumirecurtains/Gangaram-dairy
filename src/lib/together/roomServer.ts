@@ -105,13 +105,15 @@ export class TogetherRoomError extends Error {
   code: string;
   retryAfterSeconds?: number;
   extraPayload?: Record<string, unknown>;
+  details?: Record<string, unknown>;
 
   constructor(
     message: string,
     status: number,
     code: string,
     retryAfterSeconds?: number,
-    extraPayload?: Record<string, unknown>
+    extraPayload?: Record<string, unknown>,
+    details?: Record<string, unknown>
   ) {
     super(message);
     this.name = "TogetherRoomError";
@@ -119,6 +121,7 @@ export class TogetherRoomError extends Error {
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
     this.extraPayload = extraPayload;
+    this.details = details;
   }
 }
 
@@ -139,6 +142,7 @@ export function buildTogetherErrorResponse(err: TogetherRoomError): NextResponse
       code: err.code,
       ...(retryAfter !== undefined ? { retryAfterSeconds: retryAfter } : {}),
       ...(err.extraPayload ?? {}),
+      ...(err.details ?? {}),
     },
     { status: err.status, headers }
   );
