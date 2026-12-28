@@ -541,7 +541,7 @@ export default function ProfilePage() {
               type="button"
               onClick={logout}
               className="flex items-center justify-center gap-2 w-full min-h-[44px] py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02] active:scale-[0.98]"
-              style={{ background: "var(--error)" }}
+              style={{ background: "var(--error-fill)" }}
             >
               <LogOut className="w-5 h-5" aria-hidden="true" /> Logout
             </button>

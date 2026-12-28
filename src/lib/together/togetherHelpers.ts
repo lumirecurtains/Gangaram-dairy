@@ -423,7 +423,7 @@ export function buildWheelSliceGeometry(
         textColor: "#FFFFFF",
         startAngleDeg: 0,
         endAngleDeg: 360,
-        midAngleDeg: 180,
+        midAngleDeg: 0,
         pathD: `M ${cxStr} ${topY} A ${rStr} ${rStr} 0 1 1 ${cxStr} ${botY} A ${rStr} ${rStr} 0 1 1 ${cxStr} ${topY} Z`,
         textX: cx,
         textY: Number((cy - labelRadius * 0.78).toFixed(2)),

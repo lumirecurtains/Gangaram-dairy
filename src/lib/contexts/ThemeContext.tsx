@@ -112,10 +112,14 @@ export function initThemeFromStorage(
   return resolved;
 }
 
+let themeSwitchSeq = 0;
+
 /**
  * Applies a theme switch synchronously while temporarily suppressing CSS transitions
  * via `.theme-switching` for two animation frames (TWP-016) to eliminate dark-mode
  * flicker when running in a browser with requestAnimationFrame.
+ * A monotonic sequence guard ensures rapid double-toggles never let an older rAF
+ * prematurely clear `.theme-switching` before the latest toggle settles.
  */
 export function toggleThemeOnDocument(
   theme: Theme,
@@ -135,12 +139,16 @@ export function toggleThemeOnDocument(
         ? window.requestAnimationFrame.bind(window)
         : null;
 
+  const seq = ++themeSwitchSeq;
+
   if (root?.classList && scheduleFrame) {
     root.classList.add("theme-switching");
     applyThemeToDocument(theme, root);
     scheduleFrame(() => {
       scheduleFrame(() => {
-        root.classList.remove("theme-switching");
+        if (seq === themeSwitchSeq) {
+          root.classList.remove("theme-switching");
+        }
       });
     });
     return;

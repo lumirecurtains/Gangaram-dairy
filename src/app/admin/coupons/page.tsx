@@ -528,7 +528,7 @@ export default function AdminCouponsPage() {
               type="submit"
               disabled={deleting || !deleteCode.trim()}
               className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2 rounded-xl text-sm font-bold text-white disabled:opacity-50"
-              style={{ background: "var(--error)" }}
+              style={{ background: "var(--error-fill)" }}
             >
               {deleting ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

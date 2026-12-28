@@ -410,6 +410,7 @@ describe("togetherHelpers", () => {
 
       const single = buildWheelSliceGeometry(["Paneer Butter Masala Deluxe"]);
       expect(single).toHaveLength(1);
+      expect(single[0].midAngleDeg).toBe(0);
       expect(single[0].fill).toBe(WHEEL_SLICE_COLORS[0]);
       expect(single[0].textColor).toBe("#FFFFFF");
       expect(single[0].label.length).toBeLessThanOrEqual(MAX_WHEEL_LABEL_LENGTH);

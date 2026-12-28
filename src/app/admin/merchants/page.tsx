@@ -104,7 +104,7 @@ export default function AdminMerchantsPage() {
                         <button
                           onClick={() => handleStatusChange(m.id, "suspend")}
                           className="px-3 py-1 text-white rounded text-xs font-bold transition-all hover:opacity-90"
-                          style={{ background: "var(--error)" }}
+                          style={{ background: "var(--error-fill)" }}
                         >
                           Suspend
                         </button>

@@ -674,7 +674,7 @@ export default function CheckoutPage() {
               onClick={discountPercent > 0 ? () => { setDiscountPercent(0); setCouponCode(""); } : handleApplyCoupon}
               disabled={validatingCoupon || (!couponCode && discountPercent === 0)}
               className="min-h-[44px] px-4 rounded-lg font-bold text-sm transition-all text-white hover:opacity-90 disabled:opacity-50"
-              style={{ background: discountPercent > 0 ? "var(--error)" : "var(--primary-fill)" }}
+              style={{ background: discountPercent > 0 ? "var(--error-fill)" : "var(--primary-fill)" }}
             >
               {validatingCoupon ? "..." : discountPercent > 0 ? "Remove" : "Apply"}
             </button>

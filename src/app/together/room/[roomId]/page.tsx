@@ -815,11 +815,16 @@ export default function TogetherRoomPage() {
         }
         showToast("Removed unavailable dish from swipe batch", "error");
 
-        const deckRemainingAfterPrune = unswipedMenu.filter((item) => !badIds.has(item.id)).length;
+        const batchIds = new Set(batch.map((s) => s.itemId));
+        const deckRemainingAfterPrune = unswipedMenu.filter(
+          (item) => !badIds.has(item.id) && !batchIds.has(item.id)
+        ).length;
         if (
           allowRecoveryRetry &&
           remainingHealthy.length > 0 &&
-          (remainingHealthy.length >= SWIPE_BATCH_SIZE || deckRemainingAfterPrune === 0)
+          (remainingHealthy.length >= SWIPE_BATCH_SIZE ||
+            deckRemainingAfterPrune === 0 ||
+            finalBatch)
         ) {
           await flushSwipeBatch(
             remainingHealthy.slice(0, SWIPE_BATCH_SIZE),
@@ -1033,24 +1038,28 @@ export default function TogetherRoomPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main id="main-content" className="flex-1 px-4 py-6 max-w-4xl mx-auto w-full pb-28 space-y-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-4xl mx-auto w-full pb-28 space-y-6 focus:outline-none scroll-mt-20"
+      >
         <div className="flex items-center justify-between gap-2">
           <Link
             href="/together"
-            className="inline-flex items-center gap-1.5 text-sm font-semibold hover:opacity-80"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-2 -ml-2 rounded-lg text-sm font-semibold hover:opacity-80"
             style={{ color: "var(--text-secondary)" }}
           >
-            <ArrowLeft className="w-4 h-4" /> Back to Together
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back to Together
           </Link>
           {session && room && !roomExpired && (
             <button
               type="button"
               onClick={() => fetchRoom(session)}
               disabled={refreshing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold border"
               style={{ background: "var(--surface)", borderColor: "var(--border)" }}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden="true" />
               Refresh Room
             </button>
           )}
@@ -1068,7 +1077,7 @@ export default function TogetherRoomPage() {
             className="rounded-2xl p-8 text-center border space-y-3"
             style={{ background: "var(--surface)", borderColor: "var(--border)" }}
           >
-            <Clock className="w-10 h-10 mx-auto text-amber-500" />
+            <Clock className="w-10 h-10 mx-auto text-amber-800 dark:text-amber-400" aria-hidden="true" />
             <h1 className="text-xl font-bold">
               {roomClosed ? "This Together Room Was Closed" : "This Together Room Expired"}
             </h1>
@@ -1079,8 +1088,8 @@ export default function TogetherRoomPage() {
             </p>
             <Link
               href="/together"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white"
-              style={{ background: "var(--primary)" }}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-bold text-white"
+              style={{ background: "var(--primary-fill)" }}
             >
               Create New Room
             </Link>
@@ -1090,8 +1099,8 @@ export default function TogetherRoomPage() {
             className="rounded-2xl p-6 max-w-md mx-auto border space-y-4"
             style={{ background: "var(--surface)", borderColor: "var(--border)" }}
           >
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-pink-500/15 text-pink-600 dark:text-pink-400">
-              <Heart className="w-3.5 h-3.5 fill-current" /> Zero-Login Shared Room
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-pink-500/15 text-pink-800 dark:text-pink-300">
+              <Heart className="w-3.5 h-3.5 fill-current" aria-hidden="true" /> Zero-Login Shared Room
             </div>
 
             {storageBlocked ? (
@@ -1099,9 +1108,9 @@ export default function TogetherRoomPage() {
                 <h1 className="text-xl font-extrabold heading-tight">Site Storage Required</h1>
                 <div
                   role="alert"
-                  className="p-3 rounded-xl bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-start gap-2"
+                  className="p-3 rounded-xl bg-amber-500/10 text-amber-800 dark:text-amber-400 text-xs font-semibold flex items-start gap-2"
                 >
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
                     Browser site storage is blocked or unavailable. Please allow site storage for
                     this page to join a Together Room safely.
@@ -1110,8 +1119,8 @@ export default function TogetherRoomPage() {
                 <button
                   type="button"
                   onClick={() => void checkAtomicStorage(true)}
-                  className="w-full py-2.5 rounded-xl text-xs font-bold text-white"
-                  style={{ background: "var(--primary)" }}
+                  className="w-full min-h-[44px] py-2.5 rounded-xl text-xs font-bold text-white"
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   Retry Storage Check
                 </button>
@@ -1123,21 +1132,21 @@ export default function TogetherRoomPage() {
                   Your previous guest session can be restored safely without taking an extra slot.
                 </p>
                 {roomError && (
-                  <div className="p-3 rounded-xl bg-red-500/10 text-red-600 text-xs font-semibold flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0" /> {roomError}
+                  <div role="alert" className="p-3 rounded-xl bg-red-500/10 text-red-700 dark:text-red-400 text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" /> {roomError}
                   </div>
                 )}
                 <button
                   type="button"
                   disabled={reclaiming || storageBlocked}
                   onClick={() => void handleReclaimSession()}
-                  className="w-full py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
-                  style={{ background: "var(--primary)" }}
+                  className="w-full min-h-[44px] py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   {reclaiming ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                   ) : (
-                    <RefreshCw className="w-4 h-4" />
+                    <RefreshCw className="w-4 h-4" aria-hidden="true" />
                   )}
                   Reconnect as {reclaimCandidate.displayName}
                 </button>
@@ -1150,14 +1159,14 @@ export default function TogetherRoomPage() {
                   already in the room can continue ordering until it expires in 45 minutes.
                 </p>
                 {roomError && (
-                  <div className="p-3 rounded-xl bg-red-500/10 text-red-600 text-xs font-semibold flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0" /> {roomError}
+                  <div role="alert" className="p-3 rounded-xl bg-red-500/10 text-red-700 dark:text-red-400 text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" /> {roomError}
                   </div>
                 )}
                 <Link
                   href="/together"
-                  className="inline-flex w-full items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white"
-                  style={{ background: "var(--primary)" }}
+                  className="inline-flex w-full min-h-[44px] items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white"
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   Create New Room
                 </Link>
@@ -1169,32 +1178,39 @@ export default function TogetherRoomPage() {
                   No login or app download needed. Enter your first name to pick dishes and swipe to match.
                 </p>
                 {roomError && (
-                  <div className="p-3 rounded-xl bg-red-500/10 text-red-600 text-xs font-semibold flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0" /> {roomError}
+                  <div role="alert" className="p-3 rounded-xl bg-red-500/10 text-red-700 dark:text-red-400 text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" /> {roomError}
                   </div>
                 )}
                 {!joinTokenFromUrl ? (
-                  <p className="text-xs text-amber-600 font-semibold">
+                  <p className="text-xs text-amber-800 dark:text-amber-400 font-semibold">
                     Ask the host to share a fresh #join= invite link.
                   </p>
                 ) : (
                   <form onSubmit={handleJoinRoom} className="space-y-3">
-                    <input
-                      type="text"
-                      maxLength={32}
-                      value={joinName}
-                      onChange={(e) => setJoinName(e.target.value)}
-                      placeholder="Your name (e.g., Priya, Aman)"
-                      className="w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:border-[var(--primary)]"
-                      style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
-                    />
+                    <div>
+                      <label htmlFor="room-join-name" className="block text-xs font-bold mb-1" style={{ color: "var(--text-secondary)" }}>
+                        Your Name
+                      </label>
+                      <input
+                        id="room-join-name"
+                        name="joinName"
+                        type="text"
+                        maxLength={32}
+                        value={joinName}
+                        onChange={(e) => setJoinName(e.target.value)}
+                        placeholder="Your name (e.g., Priya, Aman)"
+                        className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:border-[var(--primary)]"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+                      />
+                    </div>
                     <button
                       type="submit"
                       disabled={joining || storageBlocked}
-                      className="w-full py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
-                      style={{ background: "var(--primary)" }}
+                      className="w-full min-h-[44px] py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+                      style={{ background: "var(--primary-fill)" }}
                     >
-                      {joining ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
+                      {joining ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Users className="w-4 h-4" aria-hidden="true" />}
                       Join Room Now
                     </button>
                   </form>
@@ -1207,13 +1223,13 @@ export default function TogetherRoomPage() {
             className="rounded-2xl p-6 text-center border space-y-3"
             style={{ background: "var(--surface)", borderColor: "var(--border)" }}
           >
-            <AlertTriangle className="w-8 h-8 mx-auto text-amber-500" />
+            <AlertTriangle className="w-8 h-8 mx-auto text-amber-800 dark:text-amber-400" aria-hidden="true" />
             <p className="font-semibold">{roomError || "Room could not be loaded."}</p>
             <button
               type="button"
               onClick={() => fetchRoom(session)}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-white"
-              style={{ background: "var(--primary)" }}
+              className="inline-flex items-center justify-center min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold text-white"
+              style={{ background: "var(--primary-fill)" }}
             >
               Retry
             </button>
@@ -1224,9 +1240,9 @@ export default function TogetherRoomPage() {
             {recoveryDurability === "tab_only" && (
               <div
                 role="status"
-                className="rounded-xl p-3 border border-amber-500/30 bg-amber-500/10 text-xs font-medium text-amber-700 dark:text-amber-300 flex items-center gap-2"
+                className="rounded-xl p-3 border border-amber-500/30 bg-amber-500/10 text-xs font-medium text-amber-800 dark:text-amber-400 flex items-center gap-2"
               >
-                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>
                   Keep a room tab open — crash-recovery storage failed for this browser session.
                 </span>
@@ -1235,9 +1251,9 @@ export default function TogetherRoomPage() {
             {recoveryDurability === "memory_only" && (
               <div
                 role="alert"
-                className="rounded-xl p-3 border border-red-500/30 bg-red-500/10 text-xs font-medium text-red-700 dark:text-red-300 flex items-center gap-2"
+                className="rounded-xl p-3 border border-red-500/30 bg-red-500/10 text-xs font-medium text-red-700 dark:text-red-400 flex items-center gap-2"
               >
-                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>
                   Do not refresh or close this tab — browser storage is unavailable, so your room
                   session is held in memory only.
@@ -1256,7 +1272,7 @@ export default function TogetherRoomPage() {
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-pink-600 dark:text-pink-400">
+                  <span className="text-xs font-bold uppercase tracking-wider text-pink-800 dark:text-pink-300">
                     Together Room · {room.merchantName}
                   </span>
                   <h1 className="text-xl sm:text-2xl font-extrabold heading-tight">
@@ -1264,14 +1280,14 @@ export default function TogetherRoomPage() {
                   </h1>
                   <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs" style={{ color: "var(--text-secondary)" }}>
                     <span className="inline-flex items-center gap-1">
-                      <Users className="w-3.5 h-3.5" /> {room.memberCount}/{room.maxGuests} participants
+                      <Users className="w-3.5 h-3.5" aria-hidden="true" /> {room.memberCount}/{room.maxGuests} participants
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <Sparkles className="w-3.5 h-3.5" /> {room.actionCount}/{room.maxActions} actions used
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> {room.actionCount}/{room.maxActions} actions used
                     </span>
                     {minutesRemaining !== null && (
                       <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5" /> ~{minutesRemaining} min left
+                        <Clock className="w-3.5 h-3.5" aria-hidden="true" /> ~{minutesRemaining} min left
                       </span>
                     )}
                   </div>
@@ -1287,17 +1303,17 @@ export default function TogetherRoomPage() {
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800"
                         >
-                          <Share2 className="w-3.5 h-3.5" /> Invite on WhatsApp
+                          <Share2 className="w-3.5 h-3.5" aria-hidden="true" /> Invite on WhatsApp
                         </a>
                         <button
                           type="button"
                           onClick={handleCopyInvite}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold border"
                           style={{ background: "var(--surface)", borderColor: "var(--border)" }}
                         >
-                          {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
                           {copiedInvite ? "Copied" : "Copy Link"}
                         </button>
                       </>
@@ -1306,10 +1322,10 @@ export default function TogetherRoomPage() {
                       type="button"
                       disabled={busyAction}
                       onClick={() => void runRoomAction({ type: "CLOSE_ROOM" })}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-red-500/30 text-red-600 hover:bg-red-500/10 disabled:opacity-50"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold border border-red-500/30 text-red-700 dark:text-red-400 hover:bg-red-500/10 disabled:opacity-50"
                       style={{ background: "var(--surface)" }}
                     >
-                      <XCircle className="w-3.5 h-3.5" /> Close Room
+                      <XCircle className="w-3.5 h-3.5" aria-hidden="true" /> Close Room
                     </button>
                   </div>
                 )}
@@ -1323,7 +1339,7 @@ export default function TogetherRoomPage() {
                     .map((guest) => (
                       <span
                         key={guest.guestId}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border"
+                        className="inline-flex items-center gap-1.5 pl-3 pr-1 rounded-full text-xs border"
                         style={{ background: "var(--surface)", borderColor: "var(--border)" }}
                       >
                         <span>{guest.displayName}</span>
@@ -1336,10 +1352,10 @@ export default function TogetherRoomPage() {
                               `Removed ${guest.displayName}`
                             )
                           }
-                          className="inline-flex items-center gap-0.5 text-red-600 hover:opacity-80 font-bold disabled:opacity-50"
+                          className="inline-flex items-center justify-center gap-1 min-h-[44px] px-2.5 rounded-full text-red-700 dark:text-red-400 hover:opacity-80 font-bold disabled:opacity-50"
                           aria-label={`Remove ${guest.displayName}`}
                         >
-                          <UserX className="w-3 h-3" /> Remove
+                          <UserX className="w-3.5 h-3.5" aria-hidden="true" /> Remove
                         </button>
                       </span>
                     ))}
@@ -1347,62 +1363,72 @@ export default function TogetherRoomPage() {
               )}
 
               {/* Matches Banner */}
-              {room.matches.length > 0 && (
-                <div className="rounded-xl p-3 bg-pink-500/15 border border-pink-500/30">
-                  <p className="text-xs font-bold text-pink-600 dark:text-pink-300 flex items-center gap-1.5">
-                    <Heart className="w-3.5 h-3.5 fill-current" /> Mutual Matches ({room.matches.length})
-                  </p>
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {room.matches.map((matchId) => {
-                      const dish = menuById.get(matchId);
-                      return (
-                        <button
-                          key={matchId}
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() =>
-                            runRoomAction(
-                              { type: "ADD_ITEM", itemId: matchId, qty: 1 },
-                              `Added matched dish ${dish?.name ?? ""}!`
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-pink-600 text-white hover:bg-pink-500"
-                        >
-                          <Plus className="w-3 h-3" /> {dish?.name ?? matchId}
-                          {dish ? ` · ₹${dish.ourPrice}` : ""}
-                        </button>
-                      );
-                    })}
+              <div aria-live="polite" aria-atomic="true">
+                {room.matches.length > 0 && (
+                  <div className="rounded-xl p-3 bg-pink-500/15 border border-pink-500/30">
+                    <p className="text-xs font-bold text-pink-800 dark:text-pink-300 flex items-center gap-1.5">
+                      <Heart className="w-3.5 h-3.5 fill-current" aria-hidden="true" /> Mutual Matches ({room.matches.length})
+                    </p>
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {room.matches.map((matchId) => {
+                        const dish = menuById.get(matchId);
+                        return (
+                          <button
+                            key={matchId}
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() =>
+                              runRoomAction(
+                                { type: "ADD_ITEM", itemId: matchId, qty: 1 },
+                                `Added matched dish ${dish?.name ?? ""}!`
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-full text-xs font-bold bg-pink-700 hover:bg-pink-800 text-white"
+                          >
+                            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> {dish?.name ?? matchId}
+                            {dish ? ` · ₹${dish.ourPrice}` : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </section>
 
-            {/* Tab Switcher */}
-            <div className="flex gap-2">
+            {/* Tab Switcher (WAI-ARIA Tabs) */}
+            <div role="tablist" aria-label="Shared Room views" className="flex gap-2">
               <button
+                id="room-tab-cart"
+                role="tab"
                 type="button"
+                aria-selected={activeTab === "cart"}
+                aria-controls="room-panel-cart"
                 onClick={() => setActiveTab("cart")}
-                className={`flex-1 py-2.5 rounded-xl text-sm font-bold border transition-all ${
+                className={`flex-1 min-h-[44px] py-2.5 rounded-xl text-sm font-bold border transition-all ${
                   activeTab === "cart" ? "text-white border-transparent" : ""
                 }`}
                 style={
                   activeTab === "cart"
-                    ? { background: "var(--primary)" }
+                    ? { background: "var(--primary-fill)" }
                     : { background: "var(--surface)", borderColor: "var(--border)" }
                 }
               >
                 Shared Picks ({room.items.length})
               </button>
               <button
+                id="room-tab-swipe"
+                role="tab"
                 type="button"
+                aria-selected={activeTab === "swipe"}
+                aria-controls="room-panel-swipe"
                 onClick={() => setActiveTab("swipe")}
-                className={`flex-1 py-2.5 rounded-xl text-sm font-bold border transition-all ${
+                className={`flex-1 min-h-[44px] py-2.5 rounded-xl text-sm font-bold border transition-all ${
                   activeTab === "swipe" ? "text-white border-transparent" : ""
                 }`}
                 style={
                   activeTab === "swipe"
-                    ? { background: "var(--primary)" }
+                    ? { background: "var(--primary-fill)" }
                     : { background: "var(--surface)", borderColor: "var(--border)" }
                 }
               >
@@ -1411,7 +1437,12 @@ export default function TogetherRoomPage() {
             </div>
 
             {activeTab === "cart" ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div
+                id="room-panel-cart"
+                role="tabpanel"
+                aria-labelledby="room-tab-cart"
+                className="grid grid-cols-1 md:grid-cols-2 gap-5"
+              >
                 {/* Room Selections + "I'll Have That Too" */}
                 <section
                   className="rounded-2xl p-4 border space-y-3"
@@ -1474,9 +1505,9 @@ export default function TogetherRoomPage() {
                                   }
                                 >
                                   {item.qty > 1 ? (
-                                    <Minus className="w-4 h-4" />
+                                    <Minus className="w-4 h-4" aria-hidden="true" />
                                   ) : (
-                                    <Trash2 className="w-4 h-4 text-red-500" />
+                                    <Trash2 className="w-4 h-4 text-red-700 dark:text-red-400" aria-hidden="true" />
                                   )}
                                 </button>
                                 <span
@@ -1520,7 +1551,7 @@ export default function TogetherRoomPage() {
                                     `Added "${item.name}" to your picks too!`
                                   )
                                 }
-                                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-pink-600 text-white hover:bg-pink-500 whitespace-nowrap"
+                                className="inline-flex items-center justify-center min-h-[44px] px-3 py-2 rounded-lg text-xs font-bold bg-pink-700 hover:bg-pink-800 text-white whitespace-nowrap"
                               >
                                 I&apos;ll Have That Too
                               </button>
@@ -1540,21 +1571,21 @@ export default function TogetherRoomPage() {
                       Boolean(menuError) ||
                       movingToCheckout
                     }
-                    className="w-full py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-40"
-                    style={{ background: "var(--primary)" }}
+                    className="w-full min-h-[44px] py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-40"
+                    style={{ background: "var(--primary-fill)" }}
                   >
                     {movingToCheckout ? (
                       <>
-                        <Loader2 className="w-4 h-4 animate-spin" /> Verifying Live Menu...
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Verifying Live Menu...
                       </>
                     ) : (
                       <>
-                        <ShoppingBag className="w-4 h-4" /> Move Room Basket to Checkout
+                        <ShoppingBag className="w-4 h-4" aria-hidden="true" /> Move Room Basket to Checkout
                       </>
                     )}
                   </button>
                   {menuError && (
-                    <p role="alert" className="text-xs text-red-600 dark:text-red-400 font-medium">
+                    <p role="alert" className="text-xs text-red-700 dark:text-red-400 font-medium">
                       Live menu must load before checkout. Retry loading the menu first.
                     </p>
                   )}
@@ -1575,16 +1606,16 @@ export default function TogetherRoomPage() {
                       role="alert"
                       className="p-4 rounded-xl border border-red-500/30 bg-red-500/10 space-y-2.5 text-xs"
                     >
-                      <p className="font-semibold text-red-600 dark:text-red-400 flex items-center gap-1.5">
-                        <AlertTriangle className="w-4 h-4 shrink-0" /> {menuError}
+                      <p className="font-semibold text-red-700 dark:text-red-400 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" /> {menuError}
                       </p>
                       <button
                         type="button"
                         onClick={() => setMenuReloadSeq((n) => n + 1)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold text-white"
-                        style={{ background: "var(--primary)" }}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold text-white"
+                        style={{ background: "var(--primary-fill)" }}
                       >
-                        <RefreshCw className="w-3.5 h-3.5" /> Retry Menu Load
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Retry Menu Load
                       </button>
                     </div>
                   ) : menuItems.length === 0 ? (
@@ -1631,10 +1662,10 @@ export default function TogetherRoomPage() {
                                 `Added ${dish.name}`
                               )
                             }
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold text-white shrink-0"
-                            style={{ background: "var(--primary)" }}
+                            className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-bold text-white shrink-0"
+                            style={{ background: "var(--primary-fill)" }}
                           >
-                            <Plus className="w-3.5 h-3.5" /> Add
+                            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add
                           </button>
                         </div>
                       ))}
@@ -1645,6 +1676,9 @@ export default function TogetherRoomPage() {
             ) : (
               /* Batched 5-Swipe Swipe-to-Match */
               <section
+                id="room-panel-swipe"
+                role="tabpanel"
+                aria-labelledby="room-tab-swipe"
                 className="rounded-2xl p-6 border max-w-md mx-auto w-full text-center space-y-4"
                 style={{ background: "var(--surface)", borderColor: "var(--border)" }}
               >
@@ -1653,85 +1687,87 @@ export default function TogetherRoomPage() {
                   <span>Matches appear when 2+ guests like a dish</span>
                 </div>
 
-                {currentSwipeCard ? (
-                  <div
-                    onPointerDown={handleSwipePointerDown}
-                    onPointerMove={handleSwipePointerMove}
-                    onPointerUp={handleSwipePointerUp}
-                    onPointerCancel={handleSwipePointerCancel}
-                    className="rounded-2xl p-5 border space-y-2.5 select-none transition-transform"
-                    style={{
-                      background: "var(--bg)",
-                      borderColor: "var(--border)",
-                      touchAction: "pan-y",
-                      transform: swipeDragX !== 0 ? `translateX(${swipeDragX}px)` : undefined,
-                    }}
-                  >
+                <div aria-live="polite" aria-atomic="true">
+                  {currentSwipeCard ? (
                     <div
-                      className="relative aspect-[16/10] w-full rounded-xl overflow-hidden"
-                      style={{ background: "var(--surface-muted)" }}
+                      onPointerDown={handleSwipePointerDown}
+                      onPointerMove={handleSwipePointerMove}
+                      onPointerUp={handleSwipePointerUp}
+                      onPointerCancel={handleSwipePointerCancel}
+                      className="rounded-2xl p-5 border space-y-2.5 select-none transition-transform"
+                      style={{
+                        background: "var(--bg)",
+                        borderColor: "var(--border)",
+                        touchAction: "pan-y",
+                        transform: swipeDragX !== 0 ? `translateX(${swipeDragX}px)` : undefined,
+                      }}
                     >
-                      <SafeFoodImage
-                        src={currentSwipeCard.imageUrl}
-                        alt={currentSwipeCard.name}
-                        sizes="(max-width: 640px) 100vw, 400px"
-                        fallbackVariant={currentSwipeCard.veg === false ? "non_veg" : "veg"}
-                        className="object-cover"
-                      />
-                    </div>
-                    <div className="flex items-center justify-center gap-2">
-                      <VegIndicator veg={currentSwipeCard.veg ?? true} />
-                      <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-500/15 text-orange-600">
-                        {currentSwipeCard.category}
-                      </span>
-                    </div>
-                    <h3 className="text-xl font-extrabold">{currentSwipeCard.name}</h3>
-                    {currentSwipeCard.description && (
-                      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                        {currentSwipeCard.description}
+                      <div
+                        className="relative aspect-[16/10] w-full rounded-xl overflow-hidden"
+                        style={{ background: "var(--surface-muted)" }}
+                      >
+                        <SafeFoodImage
+                          src={currentSwipeCard.imageUrl}
+                          alt={currentSwipeCard.name}
+                          sizes="(max-width: 640px) 100vw, 400px"
+                          fallbackVariant={currentSwipeCard.veg === false ? "non_veg" : "veg"}
+                          className="object-cover"
+                        />
+                      </div>
+                      <div className="flex items-center justify-center gap-2">
+                        <VegIndicator veg={currentSwipeCard.veg ?? true} />
+                        <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-500/15 text-orange-800 dark:text-orange-300">
+                          {currentSwipeCard.category}
+                        </span>
+                      </div>
+                      <h3 className="text-xl font-extrabold">{currentSwipeCard.name}</h3>
+                      {currentSwipeCard.description && (
+                        <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                          {currentSwipeCard.description}
+                        </p>
+                      )}
+                      <p className="text-lg font-extrabold" style={{ color: "var(--primary)" }}>
+                        ₹{currentSwipeCard.ourPrice}
                       </p>
-                    )}
-                    <p className="text-lg font-extrabold" style={{ color: "var(--primary)" }}>
-                      ₹{currentSwipeCard.ourPrice}
-                    </p>
 
-                    <div className="flex gap-3 pt-2">
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={() => handleSwipeDecision("pass")}
-                        className="flex-1 py-3 rounded-xl text-sm font-bold border flex items-center justify-center gap-1.5 hover:opacity-90"
-                        style={{ background: "var(--surface)", borderColor: "var(--border)" }}
-                      >
-                        <ThumbsDown className="w-4 h-4 text-slate-500" /> Pass
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={() => handleSwipeDecision("like")}
-                        className="flex-1 py-3 rounded-xl text-sm font-bold text-white bg-pink-600 hover:bg-pink-500 flex items-center justify-center gap-1.5"
-                      >
-                        <ThumbsUp className="w-4 h-4" /> Want This!
-                      </button>
+                      <div className="flex gap-3 pt-2">
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => handleSwipeDecision("pass")}
+                          className="flex-1 min-h-[44px] py-3 rounded-xl text-sm font-bold border flex items-center justify-center gap-1.5 hover:opacity-90"
+                          style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                        >
+                          <ThumbsDown className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" /> Pass
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => handleSwipeDecision("like")}
+                          className="flex-1 min-h-[44px] py-3 rounded-xl text-sm font-bold text-white bg-pink-700 hover:bg-pink-800 flex items-center justify-center gap-1.5"
+                        >
+                          <ThumbsUp className="w-4 h-4" aria-hidden="true" /> Want This!
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <div className="py-8 space-y-2">
-                    <Sparkles className="w-8 h-8 mx-auto text-pink-500" />
-                    <p className="font-bold">You swiped all available dishes!</p>
-                    <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                      Tap Refresh Room once your partner finishes swiping to see mutual matches.
-                    </p>
-                  </div>
-                )}
+                  ) : (
+                    <div className="py-8 space-y-2">
+                      <Sparkles className="w-8 h-8 mx-auto text-pink-700 dark:text-pink-300" aria-hidden="true" />
+                      <p className="font-bold">You swiped all available dishes!</p>
+                      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                        Tap Refresh Room once your partner finishes swiping to see mutual matches.
+                      </p>
+                    </div>
+                  )}
+                </div>
 
                 {pendingSwipes.length > 0 && unswipedMenu.length === 0 && (
                   <button
                     type="button"
                     disabled={busyAction}
                     onClick={() => flushSwipeBatch(pendingSwipes, true)}
-                    className="w-full py-2.5 rounded-xl text-xs font-bold text-white"
-                    style={{ background: "var(--primary)" }}
+                    className="w-full min-h-[44px] py-2.5 rounded-xl text-xs font-bold text-white"
+                    style={{ background: "var(--primary-fill)" }}
                   >
                     Sync Final {pendingSwipes.length} Swipes
                   </button>

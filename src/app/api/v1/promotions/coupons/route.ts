@@ -101,7 +101,9 @@ export function projectCouponAdminDto(
   const scope =
     typeof raw.scope === "string" && raw.scope.trim().length > 0
       ? raw.scope.trim()
-      : "global";
+      : merchantId
+        ? "merchant"
+        : "global";
   const timeWindowStart =
     typeof raw.timeWindowStart === "string" && raw.timeWindowStart.trim().length > 0
       ? raw.timeWindowStart.trim()
@@ -326,6 +328,7 @@ export async function POST(request: NextRequest) {
         }
         tx.set(couponRef, {
           merchantId: normalizedMerchantId,
+          scope: normalizedMerchantId ? "merchant" : "global",
           discountPercent,
           maxUsesTotal,
           maxUsesPerUser,

@@ -297,7 +297,7 @@ export default function AdminOnboardingPage() {
               <button
                 onClick={handleReject}
                 className="px-4 py-2 rounded-lg text-white font-medium"
-                style={{ background: "var(--error)" }}
+                style={{ background: "var(--error-fill)" }}
               >
                 Reject Application
               </button>

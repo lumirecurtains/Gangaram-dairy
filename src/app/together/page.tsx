@@ -435,7 +435,9 @@ export default function TogetherPage() {
       }
       const activeGen = ++spinGenerationRef.current;
       const sliceDeg = 360 / wheelFoodPool.length;
-      const targetDeg = (prefersReducedMotion ? 0 : 360 * 4) + (360 - picked.index * sliceDeg - sliceDeg / 2);
+      const landingOffsetDeg =
+        wheelFoodPool.length === 1 ? 0 : 360 - picked.index * sliceDeg - sliceDeg / 2;
+      const targetDeg = (prefersReducedMotion ? 0 : 360 * 4) + landingOffsetDeg;
       setWheelTransitionMs(prefersReducedMotion ? 0 : 2100);
       setWheelRotation((prev) => prev - (prev % 360) + targetDeg);
 
@@ -465,7 +467,9 @@ export default function TogetherPage() {
       }
       const activeGen = ++spinGenerationRef.current;
       const sliceDeg = 360 / wheelBillPool.length;
-      const targetDeg = (prefersReducedMotion ? 0 : 360 * 4) + (360 - picked.index * sliceDeg - sliceDeg / 2);
+      const landingOffsetDeg =
+        wheelBillPool.length === 1 ? 0 : 360 - picked.index * sliceDeg - sliceDeg / 2;
+      const targetDeg = (prefersReducedMotion ? 0 : 360 * 4) + landingOffsetDeg;
       setWheelTransitionMs(prefersReducedMotion ? 0 : 2100);
       setWheelRotation((prev) => prev - (prev % 360) + targetDeg);
 
@@ -612,7 +616,7 @@ export default function TogetherPage() {
       <main
         id="main-content"
         tabIndex={-1}
-        className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full pb-28 md:pb-14 space-y-8 focus:outline-none"
+        className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full pb-28 md:pb-14 space-y-8 focus:outline-none scroll-mt-20"
       >
         <LocationPickerBar
           status={locationStatus}
@@ -634,8 +638,8 @@ export default function TogetherPage() {
         >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold mb-3 bg-pink-500/15 text-pink-600 dark:text-pink-400">
-                <Heart className="w-3.5 h-3.5 fill-current" />
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold mb-3 bg-pink-500/15 text-pink-800 dark:text-pink-300">
+                <Heart className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                 Gangaram Together • Couples &amp; Friends
               </div>
               <h1 className="text-2xl md:text-4xl font-extrabold heading-tight mb-2">
@@ -651,18 +655,18 @@ export default function TogetherPage() {
               {selectedStorefront && (
                 <Link
                   href={`/h/${selectedStorefront.slug}`}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold border transition-all hover:opacity-90"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-bold border transition-all hover:opacity-90"
                   style={{ background: "var(--surface)", borderColor: "var(--border)" }}
                 >
-                  <UtensilsCrossed className="w-4 h-4" /> Full Menu
+                  <UtensilsCrossed className="w-4 h-4" aria-hidden="true" /> Full Menu
                 </Link>
               )}
               <Link
                 href="/checkout"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:scale-[1.02]"
-                style={{ background: "var(--primary)" }}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:scale-[1.02]"
+                style={{ background: "var(--primary-fill)" }}
               >
-                <ShoppingBag className="w-4 h-4" /> Checkout ({itemCount})
+                <ShoppingBag className="w-4 h-4" aria-hidden="true" /> Checkout ({itemCount})
               </Link>
             </div>
           </div>
@@ -674,10 +678,10 @@ export default function TogetherPage() {
             </label>
             {loadingStorefronts ? (
               <span className="text-xs inline-flex items-center gap-1.5">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading live restaurants...
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Loading live restaurants...
               </span>
             ) : storefronts.length === 0 ? (
-              <span className="text-xs text-amber-600 font-semibold">
+              <span className="text-xs text-amber-800 dark:text-amber-400 font-semibold">
                 No live restaurants available right now.
               </span>
             ) : (
@@ -686,7 +690,7 @@ export default function TogetherPage() {
                 value={selectedMerchantId}
                 disabled={spinning}
                 onChange={(e) => setSelectedMerchantId(e.target.value)}
-                className="px-3 py-2 rounded-xl text-sm font-semibold border outline-none disabled:opacity-50"
+                className="min-h-[44px] px-3 py-2 rounded-xl text-sm font-semibold border outline-none disabled:opacity-50"
                 style={{
                   background: "var(--surface)",
                   borderColor: "var(--border)",
@@ -714,8 +718,8 @@ export default function TogetherPage() {
           }}
         >
           <div className="space-y-1 max-w-xl">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-violet-500/15 text-violet-600 dark:text-violet-300">
-              <Users className="w-3.5 h-3.5" /> Zero-Login · Up to 4 Guests · 45 min
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-violet-500/15 text-violet-700 dark:text-violet-300">
+              <Users className="w-3.5 h-3.5" aria-hidden="true" /> Zero-Login · Up to 4 Guests · 45 min
             </div>
             <h2 className="text-lg md:text-xl font-extrabold">
               Start a Shared Room &amp; Swipe Together
@@ -726,26 +730,31 @@ export default function TogetherPage() {
             </p>
           </div>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <label htmlFor="together-host-name" className="sr-only">
+              Your name for shared room (optional)
+            </label>
             <input
+              id="together-host-name"
+              name="hostName"
               type="text"
               maxLength={32}
               value={hostName}
               onChange={(e) => setHostName(e.target.value)}
               placeholder="Your name (optional)"
-              className="px-3 py-2.5 rounded-xl border text-sm outline-none focus:border-[var(--primary)]"
+              className="min-h-[44px] px-3 py-2.5 rounded-xl border text-sm outline-none focus:border-[var(--primary)]"
               style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
             />
             <button
               type="button"
               disabled={creatingRoom || !selectedMerchantId}
               onClick={handleCreateSharedRoom}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:opacity-95 disabled:opacity-50 whitespace-nowrap"
-              style={{ background: "var(--primary)" }}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:opacity-95 disabled:opacity-50 whitespace-nowrap"
+              style={{ background: "var(--primary-fill)" }}
             >
               {creatingRoom ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               ) : (
-                <Users className="w-4 h-4" />
+                <Users className="w-4 h-4" aria-hidden="true" />
               )}
               Start Shared Room
             </button>
@@ -760,7 +769,7 @@ export default function TogetherPage() {
           <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
             <div>
               <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2">
-                <Gift className="w-5 h-5 text-pink-500" />
+                <Gift className="w-5 h-5 text-pink-700 dark:text-pink-300" aria-hidden="true" />
                 Budget Date Boxes (₹299 / ₹499)
               </h2>
               <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
@@ -791,10 +800,10 @@ export default function TogetherPage() {
               {selectedStorefront && (
                 <Link
                   href={`/h/${selectedStorefront.slug}`}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white whitespace-nowrap self-start sm:self-center"
-                  style={{ background: "var(--primary)" }}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-white whitespace-nowrap self-start sm:self-center"
+                  style={{ background: "var(--primary-fill)" }}
                 >
-                  Browse Full Menu <ArrowRight className="w-3.5 h-3.5" />
+                  Browse Full Menu <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </Link>
               )}
             </div>
@@ -818,7 +827,7 @@ export default function TogetherPage() {
                       type="button"
                       onClick={() => handleAddMenuItem(box)}
                       className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-xl font-bold text-sm text-white transition-all hover:opacity-90"
-                      style={{ background: "var(--primary)" }}
+                      style={{ background: "var(--primary-fill)" }}
                     >
                       Add Date Box · ₹{box.ourPrice}
                     </button>
@@ -835,7 +844,7 @@ export default function TogetherPage() {
           style={{ background: "var(--surface)", borderColor: "var(--border)" }}
         >
           <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2 mb-1">
-            <Sparkles className="w-5 h-5" style={{ color: "var(--primary)" }} />
+            <Sparkles className="w-5 h-5" style={{ color: "var(--primary)" }} aria-hidden="true" />
             Opposite-Craving Builder
           </h2>
           <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
@@ -853,13 +862,14 @@ export default function TogetherPage() {
                   <button
                     key={opt.key}
                     type="button"
+                    aria-pressed={personACraving === opt.key}
                     onClick={() => setPersonACraving(opt.key)}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                    className={`inline-flex items-center justify-center min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold border transition-all ${
                       personACraving === opt.key ? "text-white" : ""
                     }`}
                     style={{
-                      background: personACraving === opt.key ? "var(--primary)" : "var(--surface)",
-                      borderColor: personACraving === opt.key ? "var(--primary)" : "var(--border)",
+                      background: personACraving === opt.key ? "var(--primary-fill)" : "var(--surface)",
+                      borderColor: personACraving === opt.key ? "var(--primary-fill)" : "var(--border)",
                     }}
                   >
                     {opt.emoji} {opt.label}
@@ -877,14 +887,21 @@ export default function TogetherPage() {
                   <button
                     key={opt.key}
                     type="button"
+                    aria-pressed={personBCraving === opt.key}
                     onClick={() => setPersonBCraving(opt.key)}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                      personBCraving === opt.key ? "text-white" : ""
+                    className={`inline-flex items-center justify-center min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold border transition-all ${
+                      personBCraving === opt.key
+                        ? "bg-pink-700 hover:bg-pink-800 text-white border-pink-700"
+                        : ""
                     }`}
-                    style={{
-                      background: personBCraving === opt.key ? "#ec4899" : "var(--surface)",
-                      borderColor: personBCraving === opt.key ? "#ec4899" : "var(--border)",
-                    }}
+                    style={
+                      personBCraving === opt.key
+                        ? undefined
+                        : {
+                            background: "var(--surface)",
+                            borderColor: "var(--border)",
+                          }
+                    }
                   >
                     {opt.emoji} {opt.label}
                   </button>
@@ -918,8 +935,8 @@ export default function TogetherPage() {
                   <button
                     type="button"
                     onClick={handleAddCravingPair}
-                    className="px-4 py-2.5 rounded-xl font-bold text-xs text-white whitespace-nowrap transition-all hover:opacity-90"
-                    style={{ background: "var(--primary)" }}
+                    className="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 rounded-xl font-bold text-xs text-white whitespace-nowrap transition-all hover:opacity-90"
+                    style={{ background: "var(--primary-fill)" }}
                   >
                     {pairSummary.buttonLabel}
                   </button>
@@ -963,7 +980,7 @@ export default function TogetherPage() {
                           type="button"
                           onClick={() => handleAddMenuItem(item)}
                           className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-xl text-xs font-bold text-white flex-shrink-0"
-                          style={{ background: "var(--primary)" }}
+                          style={{ background: "var(--primary-fill)" }}
                         >
                           + Add
                         </button>
@@ -985,7 +1002,7 @@ export default function TogetherPage() {
           >
             <div>
               <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2 mb-1">
-                <Dices className="w-5 h-5 text-purple-500" />
+                <Dices className="w-5 h-5 text-violet-700 dark:text-violet-300" aria-hidden="true" />
                 Spin-the-Wheel Picker
               </h2>
               <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
@@ -997,16 +1014,17 @@ export default function TogetherPage() {
                 <button
                   type="button"
                   disabled={spinning}
+                  aria-pressed={wheelMode === "food"}
                   onClick={() => {
                     cancelActiveSpin(true);
                     setWheelMode("food");
                   }}
-                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${
+                  className={`flex-1 min-h-[44px] py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${
                     wheelMode === "food" ? "text-white" : ""
                   }`}
                   style={{
-                    background: wheelMode === "food" ? "var(--primary)" : "var(--bg)",
-                    borderColor: wheelMode === "food" ? "var(--primary)" : "var(--border)",
+                    background: wheelMode === "food" ? "var(--primary-fill)" : "var(--bg)",
+                    borderColor: wheelMode === "food" ? "var(--primary-fill)" : "var(--border)",
                   }}
                 >
                   Aaj kya khayein?
@@ -1014,17 +1032,24 @@ export default function TogetherPage() {
                 <button
                   type="button"
                   disabled={spinning}
+                  aria-pressed={wheelMode === "bill"}
                   onClick={() => {
                     cancelActiveSpin(true);
                     setWheelMode("bill");
                   }}
-                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${
-                    wheelMode === "bill" ? "text-white" : ""
+                  className={`flex-1 min-h-[44px] py-2 px-3 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${
+                    wheelMode === "bill"
+                      ? "bg-violet-700 hover:bg-violet-800 text-white border-violet-700"
+                      : ""
                   }`}
-                  style={{
-                    background: wheelMode === "bill" ? "#8b5cf6" : "var(--bg)",
-                    borderColor: wheelMode === "bill" ? "#8b5cf6" : "var(--border)",
-                  }}
+                  style={
+                    wheelMode === "bill"
+                      ? undefined
+                      : {
+                          background: "var(--bg)",
+                          borderColor: "var(--border)",
+                        }
+                  }
                 >
                   Bill kaun dega?
                 </button>
@@ -1032,26 +1057,40 @@ export default function TogetherPage() {
 
               {wheelMode === "bill" && (
                 <div className="grid grid-cols-2 gap-2 mb-4">
-                  <input
-                    type="text"
-                    maxLength={24}
-                    disabled={spinning}
-                    value={partnerAName}
-                    onChange={(e) => setPartnerAName(e.target.value)}
-                    placeholder="Person 1 name"
-                    className="px-3 py-2 rounded-lg border text-xs outline-none disabled:opacity-50"
-                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
-                  />
-                  <input
-                    type="text"
-                    maxLength={24}
-                    disabled={spinning}
-                    value={partnerBName}
-                    onChange={(e) => setPartnerBName(e.target.value)}
-                    placeholder="Person 2 name"
-                    className="px-3 py-2 rounded-lg border text-xs outline-none disabled:opacity-50"
-                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
-                  />
+                  <div>
+                    <label htmlFor="together-partner-a-name" className="sr-only">
+                      Person 1 name
+                    </label>
+                    <input
+                      id="together-partner-a-name"
+                      name="partnerAName"
+                      type="text"
+                      maxLength={24}
+                      disabled={spinning}
+                      value={partnerAName}
+                      onChange={(e) => setPartnerAName(e.target.value)}
+                      placeholder="Person 1 name"
+                      className="w-full min-h-[44px] px-3 py-2 rounded-lg border text-xs outline-none disabled:opacity-50"
+                      style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="together-partner-b-name" className="sr-only">
+                      Person 2 name
+                    </label>
+                    <input
+                      id="together-partner-b-name"
+                      name="partnerBName"
+                      type="text"
+                      maxLength={24}
+                      disabled={spinning}
+                      value={partnerBName}
+                      onChange={(e) => setPartnerBName(e.target.value)}
+                      placeholder="Person 2 name"
+                      className="w-full min-h-[44px] px-3 py-2 rounded-lg border text-xs outline-none disabled:opacity-50"
+                      style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                    />
+                  </div>
                 </div>
               )}
 
@@ -1131,29 +1170,34 @@ export default function TogetherPage() {
                   )}
                 </div>
 
-                {wheelResult && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="mt-4 w-full p-3 rounded-xl border text-center"
-                    style={{ background: "var(--bg)", borderColor: "var(--primary)" }}
-                  >
-                    <p className="text-[11px] font-bold uppercase" style={{ color: "var(--text-secondary)" }}>
-                      Wheel Picked:
-                    </p>
-                    <p className="font-extrabold text-base mt-0.5">{wheelResult}</p>
-                    {wheelSelectedFood && (
-                      <button
-                        type="button"
-                        onClick={() => handleAddMenuItem(wheelSelectedFood)}
-                        className="mt-2 px-4 py-1.5 rounded-lg text-xs font-bold text-white"
-                        style={{ background: "var(--primary)" }}
-                      >
-                        Add to Cart · ₹{wheelSelectedFood.ourPrice}
-                      </button>
-                    )}
-                  </div>
-                )}
+                <div
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  className="mt-4 w-full"
+                >
+                  {wheelResult && (
+                    <div
+                      className="p-3 rounded-xl border text-center"
+                      style={{ background: "var(--bg)", borderColor: "var(--primary)" }}
+                    >
+                      <p className="text-[11px] font-bold uppercase" style={{ color: "var(--text-secondary)" }}>
+                        Wheel Picked:
+                      </p>
+                      <p className="font-extrabold text-base mt-0.5">{wheelResult}</p>
+                      {wheelSelectedFood && (
+                        <button
+                          type="button"
+                          onClick={() => handleAddMenuItem(wheelSelectedFood)}
+                          className="mt-2 inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold text-white"
+                          style={{ background: "var(--primary-fill)" }}
+                        >
+                          Add to Cart · ₹{wheelSelectedFood.ourPrice}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1161,8 +1205,10 @@ export default function TogetherPage() {
               type="button"
               onClick={handleSpinWheel}
               disabled={spinning || activeWheelLabels.length === 0}
-              className="w-full py-3 rounded-xl font-bold text-sm text-white transition-all hover:opacity-90 disabled:opacity-50"
-              style={{ background: wheelMode === "food" ? "var(--primary)" : "#8b5cf6" }}
+              className={`w-full min-h-[44px] py-3 rounded-xl font-bold text-sm text-white transition-all hover:opacity-90 disabled:opacity-50 ${
+                wheelMode === "bill" ? "bg-violet-700 hover:bg-violet-800" : ""
+              }`}
+              style={wheelMode === "food" ? { background: "var(--primary-fill)" } : undefined}
             >
               {spinning ? "Spinning..." : "Spin Now"}
             </button>
@@ -1175,7 +1221,7 @@ export default function TogetherPage() {
           >
             <div>
               <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2 mb-1">
-                <Share2 className="w-5 h-5 text-emerald-500" />
+                <Share2 className="w-5 h-5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                 Instant 50/50 Split Calculator
               </h2>
               <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
@@ -1201,7 +1247,7 @@ export default function TogetherPage() {
                     placeholder={String(activeCartGrandTotal > 0 ? activeCartGrandTotal : 499)}
                     aria-invalid={!splitValidation.valid}
                     aria-describedby="split-total-helper"
-                    className="w-full px-3 py-2 rounded-xl border text-sm font-bold outline-none"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border text-sm font-bold outline-none"
                     style={{
                       background: "var(--bg)",
                       borderColor: !splitValidation.valid ? "var(--error)" : "var(--border)",
@@ -1220,7 +1266,7 @@ export default function TogetherPage() {
                     id="split-people-select"
                     value={splitPeople}
                     onChange={(e) => setSplitPeople(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl border text-sm font-bold outline-none"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border text-sm font-bold outline-none"
                     style={{ background: "var(--bg)", borderColor: "var(--border)" }}
                   >
                     {[2, 3, 4, 5, 6].map((n) => (
@@ -1259,7 +1305,7 @@ export default function TogetherPage() {
                   <div className="flex items-center justify-between text-xs mb-2" style={{ color: "var(--text-secondary)" }}>
                     <span>Grand Total</span>
                     <span className="font-bold text-sm flex items-center" style={{ color: "var(--text)" }}>
-                      <IndianRupee className="w-3.5 h-3.5" />
+                      <IndianRupee className="w-3.5 h-3.5" aria-hidden="true" />
                       {splitShare.split.total}
                     </span>
                   </div>
@@ -1278,7 +1324,7 @@ export default function TogetherPage() {
                         <p className="text-[11px] font-semibold" style={{ color: "var(--text-secondary)" }}>
                           Partner Share
                         </p>
-                        <p className="text-xl font-extrabold mt-0.5 text-emerald-500">
+                        <p className="text-xl font-extrabold mt-0.5 text-emerald-700 dark:text-emerald-400">
                           ₹{splitShare.split.partnerShare}
                         </p>
                       </div>
@@ -1312,10 +1358,10 @@ export default function TogetherPage() {
                 type="button"
                 disabled={!splitShare}
                 onClick={() => void handleCopySplit()}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm border transition-all hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] py-3 rounded-xl font-bold text-sm border transition-all hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ background: "var(--bg)", borderColor: "var(--border)" }}
               >
-                {copiedSplit ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                {copiedSplit ? <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
                 {copiedSplit ? "Copied" : "Copy Text"}
               </button>
               {splitShare ? (
@@ -1323,17 +1369,17 @@ export default function TogetherPage() {
                   href={splitShare.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm text-white bg-emerald-600 hover:bg-emerald-500 transition-all"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] py-3 rounded-xl font-bold text-sm text-white bg-emerald-700 hover:bg-emerald-800 transition-all"
                 >
-                  <Share2 className="w-4 h-4" /> WhatsApp Split
+                  <Share2 className="w-4 h-4" aria-hidden="true" /> WhatsApp Split
                 </a>
               ) : (
                 <button
                   type="button"
                   disabled
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-3 rounded-xl font-bold text-sm text-white bg-emerald-600 opacity-50 cursor-not-allowed"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] py-3 rounded-xl font-bold text-sm text-white bg-emerald-700 opacity-50 cursor-not-allowed"
                 >
-                  <Share2 className="w-4 h-4" /> WhatsApp Split
+                  <Share2 className="w-4 h-4" aria-hidden="true" /> WhatsApp Split
                 </button>
               )}
             </div>
@@ -1346,7 +1392,7 @@ export default function TogetherPage() {
           style={{ background: "var(--surface)", borderColor: "var(--border)" }}
         >
           <h2 className="text-lg md:text-xl font-extrabold flex items-center gap-2 mb-1">
-            <RotateCcw className="w-5 h-5 text-sky-500" />
+            <RotateCcw className="w-5 h-5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
             Replay Our Date
           </h2>
           <p className="text-xs mb-4" style={{ color: "var(--text-secondary)" }}>
@@ -1358,8 +1404,8 @@ export default function TogetherPage() {
             (lastReplayReport.removedItems.length > 0 ||
               lastReplayReport.priceChanges.length > 0) && (
               <div className="mb-4 p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs space-y-2">
-                <div className="font-bold flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
-                  <AlertCircle className="w-4 h-4" /> Live Menu Revalidation Summary
+                <div className="font-bold flex items-center gap-1.5 text-amber-800 dark:text-amber-400">
+                  <AlertCircle className="w-4 h-4" aria-hidden="true" /> Live Menu Revalidation Summary
                 </div>
                 {lastReplayReport.removedItems.length > 0 && (
                   <ul className="list-disc pl-5 space-y-0.5">
@@ -1382,10 +1428,10 @@ export default function TogetherPage() {
                 {lastReplayReport.validItems.length > 0 && (
                   <Link
                     href="/checkout"
-                    className="inline-flex items-center gap-1 font-bold underline"
+                    className="inline-flex items-center gap-1 min-h-[44px] font-bold underline"
                     style={{ color: "var(--primary)" }}
                   >
-                    Proceed to Checkout with updated cart <ArrowRight className="w-3.5 h-3.5" />
+                    Proceed to Checkout with updated cart <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </Link>
                 )}
               </div>
@@ -1401,8 +1447,8 @@ export default function TogetherPage() {
               </p>
               <Link
                 href="/login?redirect=/together"
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white whitespace-nowrap self-start sm:self-center"
-                style={{ background: "var(--primary)" }}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-white whitespace-nowrap self-start sm:self-center"
+                style={{ background: "var(--primary-fill)" }}
               >
                 Login to Replay
               </Link>
@@ -1436,8 +1482,8 @@ export default function TogetherPage() {
                     type="button"
                     onClick={() => void handleReplayOrder(order)}
                     disabled={replayingOrderId === order.id}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl font-bold text-xs text-white whitespace-nowrap disabled:opacity-60"
-                    style={{ background: "var(--primary)" }}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl font-bold text-xs text-white whitespace-nowrap disabled:opacity-60"
+                    style={{ background: "var(--primary-fill)" }}
                   >
                     {replayingOrderId === order.id ? (
                       <>

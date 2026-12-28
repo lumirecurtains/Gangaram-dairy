@@ -164,6 +164,42 @@ describe("ThemeContext — failure safety, storage contract & head init script",
     expect(root.classList.contains("theme-switching")).toBe(false);
   });
 
+  it("TWP-016: rapid double-toggle sequence guard prevents an older rAF from prematurely clearing .theme-switching", () => {
+    const root = { classList: createMockClassList() };
+    const queuedFrames: FrameRequestCallback[] = [];
+    const mockRaf = vi.fn((cb: FrameRequestCallback) => {
+      queuedFrames.push(cb);
+      return queuedFrames.length;
+    });
+
+    // Toggle #1 (light -> dark) queues frame[0]
+    toggleThemeOnDocument("dark", root, mockRaf);
+    expect(root.classList.contains("theme-switching")).toBe(true);
+    expect(root.classList.contains("dark")).toBe(true);
+
+    // Frame 1 of Toggle #1 runs -> queues frame[1] (Toggle #1's inner cleanup)
+    queuedFrames[0](16);
+    expect(root.classList.contains("theme-switching")).toBe(true);
+
+    // Rapid Toggle #2 (dark -> light) fires BEFORE Toggle #1's inner cleanup runs -> queues frame[2]
+    toggleThemeOnDocument("light", root, mockRaf);
+    expect(root.classList.contains("theme-switching")).toBe(true);
+    expect(root.classList.contains("dark")).toBe(false);
+
+    // Now Toggle #1's stale inner cleanup (frame[1]) runs -> MUST NOT remove .theme-switching!
+    queuedFrames[1](32);
+    expect(root.classList.contains("theme-switching")).toBe(true);
+
+    // Frame 1 of Toggle #2 runs -> queues frame[3]
+    queuedFrames[2](48);
+    expect(root.classList.contains("theme-switching")).toBe(true);
+
+    // Frame 2 of Toggle #2 runs -> latest seq matches, removes .theme-switching cleanly
+    queuedFrames[3](64);
+    expect(root.classList.contains("theme-switching")).toBe(false);
+    expect(root.classList.contains("dark")).toBe(false);
+  });
+
   it("renders ThemeProvider children immediately without visibility:hidden wrapper", () => {
     function Reader() {
       const { theme } = useTheme();

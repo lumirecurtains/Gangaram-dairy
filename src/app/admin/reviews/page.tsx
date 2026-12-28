@@ -119,7 +119,7 @@ export default function AdminReviewsPage() {
                   <button onClick={() => handleAction(r.id, "approve")} className="flex items-center justify-center gap-1 px-4 py-2 text-white rounded-lg text-sm font-bold transition-all hover:opacity-90" style={{ background: "var(--accent)" }}>
                     <CheckCircle className="w-4 h-4" /> Approve
                   </button>
-                  <button onClick={() => setRejectingId(r.id)} className="flex items-center justify-center gap-1 px-4 py-2 text-white rounded-lg text-sm font-bold transition-all hover:opacity-90" style={{ background: "var(--error)" }}>
+                  <button onClick={() => setRejectingId(r.id)} className="flex items-center justify-center gap-1 px-4 py-2 text-white rounded-lg text-sm font-bold transition-all hover:opacity-90" style={{ background: "var(--error-fill)" }}>
                     <XCircle className="w-4 h-4" /> Reject
                   </button>
                 </div>
@@ -168,7 +168,7 @@ export default function AdminReviewsPage() {
                   onClick={confirmReject}
                   disabled={!rejectReason.trim()}
                   className="flex-1 py-3 rounded-xl text-white font-semibold text-sm transition-all hover:scale-[1.02] disabled:opacity-50"
-                  style={{ background: "var(--error)" }}
+                  style={{ background: "var(--error-fill)" }}
                 >
                   Confirm Reject
                 </button>

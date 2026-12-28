@@ -30,6 +30,7 @@
   --color-warning: var(--warning);
   --color-warning-light: var(--warning-light);
   --color-error: var(--error);
+  --color-error-fill: var(--error-fill);
   --color-error-light: var(--error-light);
   --color-nav-bg: var(--nav-bg);
   --color-glass-bg: var(--glass-bg);
@@ -57,6 +58,7 @@
   --warning: #9A4407;
   --warning-light: rgba(154, 68, 7, 0.12);
   --error: #B91C1C;
+  --error-fill: #B91C1C;
   --error-light: rgba(185, 28, 28, 0.10);
   --nav-bg: rgba(250, 246, 240, 0.94);
   --glass-bg: var(--nav-bg);
@@ -87,6 +89,7 @@
   --warning: #F59E0B;
   --warning-light: rgba(245, 158, 11, 0.16);
   --error: #F87171;
+  --error-fill: #B91C1C;
   --error-light: rgba(248, 113, 113, 0.16);
   --nav-bg: rgba(18, 17, 22, 0.94);
   --glass-bg: var(--nav-bg);

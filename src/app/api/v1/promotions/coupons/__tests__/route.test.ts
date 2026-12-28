@@ -268,6 +268,39 @@ describe("F-015 / AUD-16c / AUD-17b / RT-NEW-04: /api/v1/promotions/coupons", ()
       expect(badCursorRes.status).toBe(400);
       expect(badCursorRes.headers.get("cache-control")).toBe("private, no-store");
     });
+
+    it("derives missing scope as 'merchant' when merchantId is set and 'global' when null", async () => {
+      const futureMs = Date.now() + 86_400_000;
+      couponStore.set("BRANCH10", {
+        merchantId: "branch-1",
+        discountPercent: 10,
+        maxUsesTotal: 50,
+        maxUsesPerUser: 1,
+        usesCount: 0,
+        expiresAt: MockTimestamp.fromMillis(futureMs),
+        isActive: true,
+        // Intentionally omitting scope on legacy doc
+      });
+      couponStore.set("GLOBAL15", {
+        merchantId: null,
+        discountPercent: 15,
+        maxUsesTotal: 100,
+        maxUsesPerUser: 2,
+        usesCount: 0,
+        expiresAt: MockTimestamp.fromMillis(futureMs),
+        isActive: true,
+        // Intentionally omitting scope on legacy doc
+      });
+
+      const res = await GET(new NextRequest("http://localhost/api/v1/promotions/coupons"));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      const byCode = new Map(
+        json.coupons.map((c: { couponCode: string; scope: string }) => [c.couponCode, c.scope])
+      );
+      expect(byCode.get("BRANCH10")).toBe("merchant");
+      expect(byCode.get("GLOBAL15")).toBe("global");
+    });
   });
 
   describe("POST /api/v1/promotions/coupons", () => {
@@ -301,7 +334,26 @@ describe("F-015 / AUD-16c / AUD-17b / RT-NEW-04: /api/v1/promotions/coupons", ()
       const stored = couponStore.get("SAVE_20");
       expect(stored).toBeDefined();
       expect(stored?.usesCount).toBe(0);
+      expect(stored?.scope).toBe("global");
       expect(stored).not.toHaveProperty("evilField");
+
+      // Merchant-scoped create persists scope: "merchant"
+      const merchantReq = new NextRequest("http://localhost/api/v1/promotions/coupons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer super" },
+        body: JSON.stringify({
+          action: "create",
+          couponCode: "BRANCH_25",
+          merchantId: "branch-1",
+          discountPercent: 25,
+          maxUsesTotal: 50,
+          maxUsesPerUser: 1,
+          expiresAt: futureExpiry(),
+        }),
+      });
+      const merchantRes = await POST(merchantReq);
+      expect(merchantRes.status).toBe(201);
+      expect(couponStore.get("BRANCH_25")?.scope).toBe("merchant");
 
       // Duplicate create rejected atomically with 409 + private, no-store
       const req2 = new NextRequest("http://localhost/api/v1/promotions/coupons", {
