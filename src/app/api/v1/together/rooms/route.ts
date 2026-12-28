@@ -9,8 +9,8 @@ import {
   NO_STORE_HEADERS,
   TogetherRoomError,
   assertTogetherEnabled,
+  buildTogetherErrorResponse,
   enforceRoomCreationQuota,
-  extractClientIp,
   generateCapabilityToken,
   generateGuestId,
   generateRoomId,
@@ -21,20 +21,20 @@ import {
   serializeRoomForGuest,
   type TogetherRoomDoc,
 } from "@/lib/together/roomServer";
+import { MAX_JSON_BODY_BYTES, readBoundedJsonBody } from "@/lib/security/rateLimiter";
 
 export async function POST(request: NextRequest) {
   try {
     assertTogetherEnabled();
 
-    let body: Record<string, unknown>;
-    try {
-      body = (await request.json()) as Record<string, unknown>;
-    } catch {
+    const parsedBody = await readBoundedJsonBody(request, MAX_JSON_BODY_BYTES);
+    if (!parsedBody.ok) {
       return NextResponse.json(
-        { error: "Invalid JSON body." },
-        { status: 400, headers: NO_STORE_HEADERS }
+        { error: parsedBody.error, code: parsedBody.code },
+        { status: parsedBody.status, headers: NO_STORE_HEADERS }
       );
     }
+    const body = parsedBody.body;
 
     const merchantId = typeof body?.merchantId === "string" ? body.merchantId.trim() : "";
     if (!merchantId || !/^[A-Za-z0-9_-]{1,128}$/.test(merchantId)) {
@@ -46,11 +46,10 @@ export async function POST(request: NextRequest) {
 
     const hostName = sanitizeDisplayName(body?.hostName, "Host");
     const db = getTogetherDb();
-    const clientIp = extractClientIp(request);
     const nowMs = Date.now();
 
-    // Enforce global + per-IP fail-closed Spark quota guardrails BEFORE room creation
-    await enforceRoomCreationQuota(db, clientIp, nowMs);
+    // Enforce global + per-IP / anon_global fail-closed atomic quota BEFORE room creation
+    await enforceRoomCreationQuota(db, request, nowMs);
 
     const [merchantDoc, storefrontDoc] = await Promise.all([
       db.collection("merchants").doc(merchantId).get(),
@@ -135,10 +134,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (err) {
     if (err instanceof TogetherRoomError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        { status: err.status, headers: NO_STORE_HEADERS }
-      );
+      return buildTogetherErrorResponse(err);
     }
     console.error("Together room create error:", err);
     return NextResponse.json(

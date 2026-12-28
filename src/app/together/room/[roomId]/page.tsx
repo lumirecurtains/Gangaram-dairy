@@ -19,6 +19,26 @@ import {
   type TogetherMenuItem,
 } from "@/lib/together/togetherHelpers";
 import {
+  bindAtomicRoomStorage,
+  clearPendingJoinToken,
+  clearRoomIdentity,
+  commitRotatedGuestSession,
+  getOrCreateClientJoinKey,
+  readDurableRoomIdentity,
+  readPendingJoinToken,
+  readSessionStorageRoomSession,
+  safeProbeRoomSession,
+  saveHostRoomSession,
+  setInMemoryRoomSession,
+  subscribeRoomSyncChannel,
+  sweepExpiredRoomIdentities,
+  withRoomJoinLock,
+  writePendingJoinToken,
+  type DurableRoomIdentityRecord,
+  type RecoveryDurability,
+  type RoomSessionRecord,
+} from "@/lib/together/roomIdentity";
+import {
   Heart,
   Users,
   RefreshCw,
@@ -35,6 +55,8 @@ import {
   ThumbsDown,
   AlertTriangle,
   ArrowLeft,
+  UserX,
+  XCircle,
 } from "lucide-react";
 
 interface RoomMember {
@@ -71,13 +93,7 @@ interface SanitizedRoom {
   expiresAt: string;
 }
 
-interface StoredGuestSession {
-  guestId: string;
-  guestToken: string;
-  displayName: string;
-  role: "host" | "guest";
-  joinToken?: string;
-}
+type StoredGuestSession = RoomSessionRecord;
 
 const SWIPE_BATCH_SIZE = 5;
 
@@ -86,10 +102,6 @@ function makeActionId(): string {
     return crypto.randomUUID().replace(/-/g, "");
   }
   return `act_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
-}
-
-function getSessionKey(roomId: string): string {
-  return `together_room_session_${roomId}`;
 }
 
 function parseLiveMenuDoc(id: string, data: Record<string, unknown>): TogetherMenuItem {
@@ -125,14 +137,25 @@ export default function TogetherRoomPage() {
 
   const [session, setSession] = useState<StoredGuestSession | null>(null);
   const [joinTokenFromUrl, setJoinTokenFromUrl] = useState<string>("");
+  const [queryJoinRejected, setQueryJoinRejected] = useState(false);
   const [joinName, setJoinName] = useState<string>("");
   const [joining, setJoining] = useState(false);
+  const [reclaiming, setReclaiming] = useState(false);
+  const [durableIdentity, setDurableIdentity] = useState<DurableRoomIdentityRecord | null>(null);
+  const [reclaimCandidate, setReclaimCandidate] = useState<{
+    guestId: string;
+    displayName: string;
+    canReclaimWithInvite: boolean;
+  } | null>(null);
+  const [storageBlocked, setStorageBlocked] = useState(false);
+  const [recoveryDurability, setRecoveryDurability] = useState<RecoveryDurability>("durable");
 
   const [room, setRoom] = useState<SanitizedRoom | null>(null);
   const [loadingRoom, setLoadingRoom] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [roomExpired, setRoomExpired] = useState(false);
+  const [roomClosed, setRoomClosed] = useState(false);
 
   const [allMenuItems, setAllMenuItems] = useState<TogetherMenuItem[]>([]);
   const [loadingMenu, setLoadingMenu] = useState(false);
@@ -156,42 +179,160 @@ export default function TogetherRoomPage() {
     Array<{ itemId: string; decision: "like" | "pass" }>
   >([]);
 
-  // Initialize session & read #join= fragment without leaking token to server/Referer
+  const checkAtomicStorage = useCallback(async (forceRebind = false) => {
+    const bound = await bindAtomicRoomStorage(undefined, { forceRebind });
+    setStorageBlocked(!bound.ok);
+    return bound.ok;
+  }, []);
+
+  // Initialize session, #join= reload survival (TWP-003), reject ?join= query param,
+  // probe sibling tabs via BroadcastChannel, and load durable guest recovery record (TWP-010)
   useEffect(() => {
     if (!roomId || typeof window === "undefined") return;
-    let extractedToken = "";
+    let active = true;
 
-    if (window.location.hash.startsWith("#join=")) {
-      extractedToken = decodeURIComponent(window.location.hash.slice("#join=".length)).trim();
-      window.history.replaceState(null, "", window.location.pathname);
-    } else {
-      const sp = new URLSearchParams(window.location.search);
-      const queryToken = sp.get("join")?.trim() ?? "";
-      if (queryToken) {
-        extractedToken = queryToken;
-        window.history.replaceState(null, "", window.location.pathname);
+    const extractFragmentJoin = (hash: string): string => {
+      if (!hash.startsWith("#join=")) return "";
+      try {
+        return decodeURIComponent(hash.slice("#join=".length)).trim();
+      } catch {
+        return hash.slice("#join=".length).trim();
       }
-    }
+    };
 
-    if (extractedToken) {
-      setJoinTokenFromUrl(extractedToken);
-    }
+    const init = async () => {
+      void sweepExpiredRoomIdentities();
 
-    try {
-      const raw = window.sessionStorage.getItem(getSessionKey(roomId));
-      if (raw) {
-        const parsed = JSON.parse(raw) as StoredGuestSession;
-        if (parsed?.guestId && parsed?.guestToken) {
-          setSession(parsed);
-          setLoadingRoom(true);
-          return;
+      // Strictly reject ?join= query string fallback: scrub URL and ask host for #join= link
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.has("join")) {
+        sp.delete("join");
+        const cleanSearch = sp.toString();
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}`
+        );
+        if (active) {
+          setQueryJoinRejected(true);
+          setRoomError(
+            "Query-string invite links (?join=) are not supported for security. Ask the host to share a #join= link."
+          );
         }
       }
-    } catch {
-      // Ignore storage access errors
-    }
-    setLoadingRoom(false);
-  }, [roomId]);
+
+      // Pre-join #join= reload survival: save to sessionStorage BEFORE scrubbing URL hash
+      const fragmentToken = extractFragmentJoin(window.location.hash);
+      if (fragmentToken) {
+        writePendingJoinToken(roomId, fragmentToken);
+        window.history.replaceState(null, "", window.location.pathname);
+        if (active) {
+          setJoinTokenFromUrl(fragmentToken);
+          setQueryJoinRejected(false);
+        }
+      } else {
+        const storedPending = readPendingJoinToken(roomId);
+        if (storedPending && active) {
+          setJoinTokenFromUrl(storedPending);
+        }
+      }
+
+      // 1. Check current-tab session (RAM or sessionStorage)
+      const existingSession = readSessionStorageRoomSession(roomId);
+      if (existingSession) {
+        if (active) {
+          setSession(existingSession);
+          setLoadingRoom(true);
+        }
+        return;
+      }
+
+      // 2. Probe live sibling tabs via BroadcastChannel (adopts host or guest live RAM session)
+      const probed = await safeProbeRoomSession(roomId, 150);
+      if (!active) return;
+      if (probed) {
+        if (probed.role === "host") {
+          saveHostRoomSession(roomId, probed);
+        } else {
+          setInMemoryRoomSession(roomId, probed);
+          clearPendingJoinToken(roomId);
+          try {
+            window.sessionStorage.setItem(
+              `together_room_session_${roomId}`,
+              JSON.stringify(probed)
+            );
+          } catch {
+            // Ignore
+          }
+        }
+        setSession(probed);
+        setLoadingRoom(true);
+        return;
+      }
+
+      // 3. Check atomic storage availability & durable guest crash-recovery record
+      const storageOk = await checkAtomicStorage(false);
+      if (!active) return;
+      if (storageOk) {
+        const durable = await readDurableRoomIdentity(roomId);
+        if (active && durable) {
+          setDurableIdentity(durable);
+          if (durable.guestId && durable.recoveryToken) {
+            setReclaimCandidate({
+              guestId: durable.guestId,
+              displayName: durable.displayName || "Partner",
+              canReclaimWithInvite: false,
+            });
+          }
+        }
+      }
+
+      if (active) {
+        setLoadingRoom(false);
+      }
+    };
+
+    void init();
+
+    const handleHashChange = () => {
+      const fresh = extractFragmentJoin(window.location.hash);
+      if (fresh) {
+        writePendingJoinToken(roomId, fresh);
+        window.history.replaceState(null, "", window.location.pathname);
+        setJoinTokenFromUrl(fresh);
+        setQueryJoinRejected(false);
+        setRoomError(null);
+      }
+    };
+
+    window.addEventListener("hashchange", handleHashChange);
+    return () => {
+      active = false;
+      window.removeEventListener("hashchange", handleHashChange);
+    };
+  }, [roomId, checkAtomicStorage]);
+
+  // Subscribe to cross-tab BroadcastChannel sync (live host duplication, guest rotation, invalidation)
+  useEffect(() => {
+    if (!roomId || typeof window === "undefined") return;
+    return subscribeRoomSyncChannel(roomId, {
+      getActiveSession: () => session,
+      onSessionAdopted: (adopted) => {
+        setSession(adopted);
+        setReclaimCandidate(null);
+        setRoomError(null);
+      },
+      onRoomInvalidated: (reason) => {
+        setSession(null);
+        setRoom(null);
+        if (reason === "ROOM_CLOSED") {
+          setRoomClosed(true);
+        } else if (reason === "ROOM_EXPIRED") {
+          setRoomExpired(true);
+        }
+      },
+    });
+  }, [roomId, session]);
 
   const fetchRoom = useCallback(
     async (creds: StoredGuestSession, silent = false) => {
@@ -210,13 +351,23 @@ export default function TogetherRoomPage() {
         const data = await res.json();
         if (!res.ok) {
           if (res.status === 410) {
-            setRoomExpired(true);
+            const isClosed = data.code === "ROOM_CLOSED";
+            if (isClosed) setRoomClosed(true);
+            else setRoomExpired(true);
+            await clearRoomIdentity(roomId, isClosed ? "ROOM_CLOSED" : "ROOM_EXPIRED");
+            setSession(null);
+            setRoom(null);
+          } else if (res.status === 403 && data.code === "NOT_ROOM_MEMBER") {
+            await clearRoomIdentity(roomId, "NOT_ROOM_MEMBER");
+            setSession(null);
+            setRoom(null);
           }
           setRoomError(data.error || "Unable to load room.");
           return;
         }
         setRoom(data.room);
         setRoomExpired(false);
+        setRoomClosed(false);
       } catch {
         setRoomError("Network error while loading room.");
       } finally {
@@ -265,46 +416,163 @@ export default function TogetherRoomPage() {
     };
   }, [room?.merchantId, menuReloadSeq]);
 
+  const handleReclaimSession = async (override?: {
+    guestId: string;
+    useInviteToken?: boolean;
+  }) => {
+    if (!roomId || reclaiming || storageBlocked) return;
+    setReclaiming(true);
+    setRoomError(null);
+    try {
+      await withRoomJoinLock(roomId, async () => {
+        const keyRes = await getOrCreateClientJoinKey(roomId);
+        if (!keyRes.ok) {
+          setStorageBlocked(true);
+          return;
+        }
+
+        const targetGuestId = override?.guestId ?? reclaimCandidate?.guestId ?? durableIdentity?.guestId ?? "";
+        const useInvite = override?.useInviteToken ?? (reclaimCandidate?.canReclaimWithInvite && !keyRes.record.recoveryToken);
+        const bodyPayload: Record<string, unknown> = {
+          guestId: targetGuestId,
+          clientJoinKey: keyRes.record.clientJoinKey,
+        };
+        if (!useInvite && keyRes.record.recoveryToken) {
+          bodyPayload.recoveryToken = keyRes.record.recoveryToken;
+        } else if (joinTokenFromUrl) {
+          bodyPayload.joinToken = joinTokenFromUrl;
+        }
+
+        const res = await fetch(`/api/v1/together/rooms/${encodeURIComponent(roomId)}/reclaim`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bodyPayload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (res.status === 410) {
+            const isClosed = data.code === "ROOM_CLOSED";
+            if (isClosed) setRoomClosed(true);
+            else setRoomExpired(true);
+            await clearRoomIdentity(roomId, isClosed ? "ROOM_CLOSED" : "ROOM_EXPIRED");
+            setReclaimCandidate(null);
+            setDurableIdentity(null);
+          } else if (
+            res.status === 403 &&
+            (data.code === "INVALID_RECOVERY_CREDENTIAL" ||
+              data.code === "NOT_ROOM_MEMBER" ||
+              data.code === "HOST_RECLAIM_FORBIDDEN")
+          ) {
+            await clearRoomIdentity(roomId, data.code || "INVALID_RECOVERY_CREDENTIAL");
+            setReclaimCandidate(null);
+            setDurableIdentity(null);
+          } else if (res.status === 403 || res.status === 404) {
+            clearPendingJoinToken(roomId);
+          }
+          setRoomError(data.error || "Could not reconnect to room.");
+          showToast(data.error || "Could not reconnect to room.", "error");
+          return;
+        }
+
+        const expiresAtMs = data.room?.expiresAt
+          ? new Date(data.room.expiresAt).getTime()
+          : Date.now() + 45 * 60 * 1000;
+
+        const committed = await commitRotatedGuestSession({
+          roomId,
+          clientJoinKey: keyRes.record.clientJoinKey,
+          guestId: data.guestCredentials.guestId,
+          guestToken: data.guestCredentials.guestToken,
+          displayName: data.guestCredentials.displayName,
+          recoveryToken: data.guestCredentials.recoveryToken,
+          recoveryGeneration: Number(data.guestCredentials.recoveryGeneration ?? 1),
+          expiresAtMs,
+          backend: keyRes.backend,
+        });
+
+        setRecoveryDurability(committed.recoveryDurability);
+        setSession(committed.session);
+        setRoom(data.room);
+        setReclaimCandidate(null);
+        showToast("Reconnected to Together Room!", "success");
+      });
+    } catch {
+      showToast("Network error while reconnecting.", "error");
+    } finally {
+      setReclaiming(false);
+    }
+  };
+
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!roomId || !joinTokenFromUrl) {
+    if (!roomId || !joinTokenFromUrl || storageBlocked) {
       showToast("Missing invite token — ask the host for a fresh room link.", "error");
       return;
     }
     setJoining(true);
     setRoomError(null);
     try {
-      const res = await fetch(`/api/v1/together/rooms/${encodeURIComponent(roomId)}/join`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          joinToken: joinTokenFromUrl,
-          displayName: joinName.trim() || "Partner",
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        if (res.status === 410) setRoomExpired(true);
-        setRoomError(data.error || "Could not join room.");
-        showToast(data.error || "Could not join room", "error");
-        return;
-      }
+      await withRoomJoinLock(roomId, async () => {
+        const keyRes = await getOrCreateClientJoinKey(roomId);
+        if (!keyRes.ok) {
+          setStorageBlocked(true);
+          return;
+        }
 
-      const nextSession: StoredGuestSession = {
-        guestId: data.guestCredentials.guestId,
-        guestToken: data.guestCredentials.guestToken,
-        displayName: data.guestCredentials.displayName,
-        role: "guest",
-        joinToken: joinTokenFromUrl,
-      };
-      try {
-        window.sessionStorage.setItem(getSessionKey(roomId), JSON.stringify(nextSession));
-      } catch {
-        // Ignore
-      }
-      setSession(nextSession);
-      setRoom(data.room);
-      showToast("Joined Together Room!", "success");
+        const res = await fetch(`/api/v1/together/rooms/${encodeURIComponent(roomId)}/join`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            joinToken: joinTokenFromUrl,
+            clientJoinKey: keyRes.record.clientJoinKey,
+            displayName: joinName.trim() || "Partner",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (res.status === 409 && data.code === "ALREADY_JOINED" && data.existingGuestId) {
+            setReclaimCandidate({
+              guestId: String(data.existingGuestId),
+              displayName: String(data.existingDisplayName || "Partner"),
+              canReclaimWithInvite: Boolean(data.canReclaimWithInvite),
+            });
+            setRoomError("You already joined this room from this browser. Reconnect below.");
+            return;
+          }
+          if (res.status === 410) {
+            const isClosed = data.code === "ROOM_CLOSED";
+            if (isClosed) setRoomClosed(true);
+            else setRoomExpired(true);
+            await clearRoomIdentity(roomId, isClosed ? "ROOM_CLOSED" : "ROOM_EXPIRED");
+          } else if (res.status === 403 || res.status === 404) {
+            clearPendingJoinToken(roomId);
+          }
+          setRoomError(data.error || "Could not join room.");
+          showToast(data.error || "Could not join room", "error");
+          return;
+        }
+
+        const expiresAtMs = data.room?.expiresAt
+          ? new Date(data.room.expiresAt).getTime()
+          : Date.now() + 45 * 60 * 1000;
+
+        const committed = await commitRotatedGuestSession({
+          roomId,
+          clientJoinKey: keyRes.record.clientJoinKey,
+          guestId: data.guestCredentials.guestId,
+          guestToken: data.guestCredentials.guestToken,
+          displayName: data.guestCredentials.displayName,
+          recoveryToken: data.guestCredentials.recoveryToken,
+          recoveryGeneration: 1,
+          expiresAtMs,
+          backend: keyRes.backend,
+        });
+
+        setRecoveryDurability(committed.recoveryDurability);
+        setSession(committed.session);
+        setRoom(data.room);
+        showToast("Joined Together Room!", "success");
+      });
     } catch {
       showToast("Network error while joining room.", "error");
     } finally {
@@ -330,9 +598,28 @@ export default function TogetherRoomPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        if (res.status === 410) setRoomExpired(true);
+        if (res.status === 410) {
+          const isClosed = data.code === "ROOM_CLOSED";
+          if (isClosed) setRoomClosed(true);
+          else setRoomExpired(true);
+          await clearRoomIdentity(roomId, isClosed ? "ROOM_CLOSED" : "ROOM_EXPIRED");
+          setSession(null);
+          setRoom(null);
+        } else if (res.status === 403 && data.code === "NOT_ROOM_MEMBER") {
+          await clearRoomIdentity(roomId, "NOT_ROOM_MEMBER");
+          setSession(null);
+          setRoom(null);
+        }
         showToast(data.error || "Action failed", "error");
         return false;
+      }
+      if (payload.type === "CLOSE_ROOM") {
+        await clearRoomIdentity(roomId, "ROOM_CLOSED");
+        setRoomClosed(true);
+        setSession(null);
+        setRoom(null);
+        showToast("Room closed.", "success");
+        return true;
       }
       setRoom(data.room);
       if (successMsg) showToast(successMsg, "success");
@@ -406,12 +693,12 @@ export default function TogetherRoomPage() {
     }
   };
 
+  // Guest isolation (AUD-06): ONLY the room host sees invite links / WhatsApp share controls
   const inviteLink = useMemo(() => {
     if (typeof window === "undefined" || !roomId) return "";
-    const token = session?.joinToken || joinTokenFromUrl;
-    if (!token) return "";
-    return `${window.location.origin}/together/room/${roomId}#join=${encodeURIComponent(token)}`;
-  }, [roomId, session?.joinToken, joinTokenFromUrl]);
+    if (session?.role !== "host" || !session.joinToken) return "";
+    return `${window.location.origin}/together/room/${roomId}#join=${encodeURIComponent(session.joinToken)}`;
+  }, [roomId, session?.role, session?.joinToken]);
 
   const handleCopyInvite = async () => {
     if (!inviteLink) return;
@@ -578,15 +865,19 @@ export default function TogetherRoomPage() {
               Opening Together Room...
             </p>
           </div>
-        ) : roomExpired ? (
+        ) : roomClosed || roomExpired ? (
           <div
             className="rounded-2xl p-8 text-center border space-y-3"
             style={{ background: "var(--surface)", borderColor: "var(--border)" }}
           >
             <Clock className="w-10 h-10 mx-auto text-amber-500" />
-            <h1 className="text-xl font-bold">This Together Room Expired</h1>
+            <h1 className="text-xl font-bold">
+              {roomClosed ? "This Together Room Was Closed" : "This Together Room Expired"}
+            </h1>
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-              Shared rooms stay open for 45 minutes. Start a fresh room from /together!
+              {roomClosed
+                ? "The host closed this shared room. Start a new room from /together anytime!"
+                : "Shared rooms stay open for 45 minutes. Start a fresh room from /together!"}
             </p>
             <Link
               href="/together"
@@ -604,40 +895,113 @@ export default function TogetherRoomPage() {
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-pink-500/15 text-pink-600 dark:text-pink-400">
               <Heart className="w-3.5 h-3.5 fill-current" /> Zero-Login Shared Room
             </div>
-            <h1 className="text-2xl font-extrabold heading-tight">Join Your Partner&apos;s Room</h1>
-            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-              No login or app download needed. Enter your first name to pick dishes and swipe to match.
-            </p>
-            {roomError && (
-              <div className="p-3 rounded-xl bg-red-500/10 text-red-600 text-xs font-semibold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" /> {roomError}
-              </div>
-            )}
-            {!joinTokenFromUrl ? (
-              <p className="text-xs text-amber-600 font-semibold">
-                Invite link is incomplete. Ask your host to share the full WhatsApp invite link again.
-              </p>
-            ) : (
-              <form onSubmit={handleJoinRoom} className="space-y-3">
-                <input
-                  type="text"
-                  maxLength={32}
-                  value={joinName}
-                  onChange={(e) => setJoinName(e.target.value)}
-                  placeholder="Your name (e.g., Priya, Aman)"
-                  className="w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:border-[var(--primary)]"
-                  style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
-                />
+
+            {storageBlocked ? (
+              <div className="space-y-3">
+                <h1 className="text-xl font-extrabold heading-tight">Site Storage Required</h1>
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-start gap-2"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Browser site storage is blocked or unavailable. Please allow site storage for
+                    this page to join a Together Room safely.
+                  </span>
+                </div>
                 <button
-                  type="submit"
-                  disabled={joining}
+                  type="button"
+                  onClick={() => void checkAtomicStorage(true)}
+                  className="w-full py-2.5 rounded-xl text-xs font-bold text-white"
+                  style={{ background: "var(--primary)" }}
+                >
+                  Retry Storage Check
+                </button>
+              </div>
+            ) : reclaimCandidate ? (
+              <div className="space-y-3">
+                <h1 className="text-2xl font-extrabold heading-tight">Reconnect to Your Room</h1>
+                <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+                  Your previous guest session can be restored safely without taking an extra slot.
+                </p>
+                {roomError && (
+                  <div className="p-3 rounded-xl bg-red-500/10 text-red-600 text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" /> {roomError}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={reclaiming || storageBlocked}
+                  onClick={() => void handleReclaimSession()}
                   className="w-full py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
                   style={{ background: "var(--primary)" }}
                 >
-                  {joining ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
-                  Join Room Now
+                  {reclaiming ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-4 h-4" />
+                  )}
+                  Reconnect as {reclaimCandidate.displayName}
                 </button>
-              </form>
+              </div>
+            ) : !joinTokenFromUrl && !queryJoinRejected ? (
+              <div className="space-y-3">
+                <h1 className="text-xl font-extrabold heading-tight">Host Session Ended</h1>
+                <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+                  Host sessions remain active only while your browser tab stays open; friends
+                  already in the room can continue ordering until it expires in 45 minutes.
+                </p>
+                {roomError && (
+                  <div className="p-3 rounded-xl bg-red-500/10 text-red-600 text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" /> {roomError}
+                  </div>
+                )}
+                <Link
+                  href="/together"
+                  className="inline-flex w-full items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white"
+                  style={{ background: "var(--primary)" }}
+                >
+                  Create New Room
+                </Link>
+              </div>
+            ) : (
+              <>
+                <h1 className="text-2xl font-extrabold heading-tight">Join Your Partner&apos;s Room</h1>
+                <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+                  No login or app download needed. Enter your first name to pick dishes and swipe to match.
+                </p>
+                {roomError && (
+                  <div className="p-3 rounded-xl bg-red-500/10 text-red-600 text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" /> {roomError}
+                  </div>
+                )}
+                {!joinTokenFromUrl ? (
+                  <p className="text-xs text-amber-600 font-semibold">
+                    Ask the host to share a fresh #join= invite link.
+                  </p>
+                ) : (
+                  <form onSubmit={handleJoinRoom} className="space-y-3">
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={joinName}
+                      onChange={(e) => setJoinName(e.target.value)}
+                      placeholder="Your name (e.g., Priya, Aman)"
+                      className="w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none focus:border-[var(--primary)]"
+                      style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={joining || storageBlocked}
+                      className="w-full py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+                      style={{ background: "var(--primary)" }}
+                    >
+                      {joining ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
+                      Join Room Now
+                    </button>
+                  </form>
+                )}
+              </>
             )}
           </section>
         ) : !room ? (
@@ -658,6 +1022,31 @@ export default function TogetherRoomPage() {
           </div>
         ) : (
           <>
+            {/* Post-rotation degraded durability banners (AUD-15) */}
+            {recoveryDurability === "tab_only" && (
+              <div
+                role="status"
+                className="rounded-xl p-3 border border-amber-500/30 bg-amber-500/10 text-xs font-medium text-amber-700 dark:text-amber-300 flex items-center gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  Keep a room tab open — crash-recovery storage failed for this browser session.
+                </span>
+              </div>
+            )}
+            {recoveryDurability === "memory_only" && (
+              <div
+                role="alert"
+                className="rounded-xl p-3 border border-red-500/30 bg-red-500/10 text-xs font-medium text-red-700 dark:text-red-300 flex items-center gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  Do not refresh or close this tab — browser storage is unavailable, so your room
+                  session is held in memory only.
+                </span>
+              </div>
+            )}
+
             {/* Room Header */}
             <section
               className="rounded-2xl p-5 border space-y-4"
@@ -677,7 +1066,7 @@ export default function TogetherRoomPage() {
                   </h1>
                   <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs" style={{ color: "var(--text-secondary)" }}>
                     <span className="inline-flex items-center gap-1">
-                      <Users className="w-3.5 h-3.5" /> {room.memberCount}/{room.maxGuests} guests
+                      <Users className="w-3.5 h-3.5" /> {room.memberCount}/{room.maxGuests} participants
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <Sparkles className="w-3.5 h-3.5" /> {room.actionCount}/{room.maxActions} actions used
@@ -690,30 +1079,74 @@ export default function TogetherRoomPage() {
                   </div>
                 </div>
 
-                {inviteLink && (
+                {session.role === "host" && (
                   <div className="flex flex-wrap gap-2">
-                    <a
-                      href={`https://wa.me/?text=${encodeURIComponent(
-                        `🍽️ Join my Gangaram Together Room for ${room.merchantName} (no login needed!): ${inviteLink}`
-                      )}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500"
-                    >
-                      <Share2 className="w-3.5 h-3.5" /> Invite on WhatsApp
-                    </a>
+                    {inviteLink && (
+                      <>
+                        <a
+                          href={`https://wa.me/?text=${encodeURIComponent(
+                            `🍽️ Join my Gangaram Together Room for ${room.merchantName} (no login needed!): ${inviteLink}`
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500"
+                        >
+                          <Share2 className="w-3.5 h-3.5" /> Invite on WhatsApp
+                        </a>
+                        <button
+                          type="button"
+                          onClick={handleCopyInvite}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border"
+                          style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                        >
+                          {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedInvite ? "Copied" : "Copy Link"}
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
-                      onClick={handleCopyInvite}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border"
-                      style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                      disabled={busyAction}
+                      onClick={() => void runRoomAction({ type: "CLOSE_ROOM" })}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-red-500/30 text-red-600 hover:bg-red-500/10 disabled:opacity-50"
+                      style={{ background: "var(--surface)" }}
                     >
-                      {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copiedInvite ? "Copied" : "Copy Link"}
+                      <XCircle className="w-3.5 h-3.5" /> Close Room
                     </button>
                   </div>
                 )}
               </div>
+
+              {/* Host-Only Participant Moderation (AUD-18a) */}
+              {session.role === "host" && room.members.some((m) => m.role === "guest") && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {room.members
+                    .filter((m) => m.role === "guest")
+                    .map((guest) => (
+                      <span
+                        key={guest.guestId}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border"
+                        style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                      >
+                        <span>{guest.displayName}</span>
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() =>
+                            void runRoomAction(
+                              { type: "REMOVE_GUEST", targetGuestId: guest.guestId },
+                              `Removed ${guest.displayName}`
+                            )
+                          }
+                          className="inline-flex items-center gap-0.5 text-red-600 hover:opacity-80 font-bold disabled:opacity-50"
+                          aria-label={`Remove ${guest.displayName}`}
+                        >
+                          <UserX className="w-3 h-3" /> Remove
+                        </button>
+                      </span>
+                    ))}
+                </div>
+              )}
 
               {/* Matches Banner */}
               {room.matches.length > 0 && (

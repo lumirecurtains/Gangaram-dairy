@@ -12,19 +12,34 @@ import {
   TogetherRoomError,
   assertGuestAuthorized,
   assertTogetherEnabled,
+  buildTogetherErrorResponse,
   computeRoomMatches,
   extractGuestCredentials,
   getTogetherDb,
+  isRoomClosed,
   isRoomExpired,
   serializeRoomForGuest,
   validateActionId,
   validateRoomIdFormat,
   type TogetherRoomDoc,
 } from "@/lib/together/roomServer";
+import {
+  computeRetryAfterSeconds,
+  enforceAtomicRateLimit,
+  MAX_JSON_BODY_BYTES,
+  readBoundedJsonBody,
+} from "@/lib/security/rateLimiter";
 
 const VALID_ITEM_ID = /^[^/]{1,150}$/;
+const VALID_GUEST_ID = /^[A-Za-z0-9_-]{4,64}$/;
 
-type RoomActionType = "ADD_ITEM" | "REMOVE_ITEM" | "COPY_PARTNER_ITEM" | "SWIPE_BATCH";
+type RoomActionType =
+  | "ADD_ITEM"
+  | "REMOVE_ITEM"
+  | "COPY_PARTNER_ITEM"
+  | "SWIPE_BATCH"
+  | "CLOSE_ROOM"
+  | "REMOVE_GUEST";
 
 interface SwipeEntry {
   itemId: string;
@@ -85,13 +100,29 @@ export async function POST(
     const roomId = validateRoomIdFormat(rawRoomId);
     const { guestId, guestToken } = extractGuestCredentials(request);
 
-    let body: Record<string, unknown>;
-    try {
-      body = (await request.json()) as Record<string, unknown>;
-    } catch {
+    const parsedBody = await readBoundedJsonBody(request, MAX_JSON_BODY_BYTES);
+    if (!parsedBody.ok) {
       return NextResponse.json(
-        { error: "Invalid JSON body." },
-        { status: 400, headers: NO_STORE_HEADERS }
+        { error: parsedBody.error, code: parsedBody.code },
+        { status: parsedBody.status, headers: NO_STORE_HEADERS }
+      );
+    }
+    const body = parsedBody.body;
+
+    const db = getTogetherDb();
+    const rl = await enforceAtomicRateLimit({
+      request,
+      scope: "together:rooms:actions",
+      db,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: rl.error,
+          code: rl.code,
+          ...(rl.retryAfterSeconds !== null ? { retryAfterSeconds: rl.retryAfterSeconds } : {}),
+        },
+        { status: rl.status, headers: { ...NO_STORE_HEADERS, ...rl.headers } }
       );
     }
 
@@ -113,7 +144,9 @@ export async function POST(
       type !== "ADD_ITEM" &&
       type !== "REMOVE_ITEM" &&
       type !== "COPY_PARTNER_ITEM" &&
-      type !== "SWIPE_BATCH"
+      type !== "SWIPE_BATCH" &&
+      type !== "CLOSE_ROOM" &&
+      type !== "REMOVE_GUEST"
     ) {
       throw new TogetherRoomError("Unsupported room action type.", 400, "INVALID_ACTION_TYPE");
     }
@@ -122,6 +155,7 @@ export async function POST(
     let targetItemId = "";
     let targetQty = 1;
     let sourceGuestId = "";
+    let targetGuestId = "";
     let swipeEntries: SwipeEntry[] = [];
 
     if (type === "ADD_ITEM") {
@@ -158,9 +192,20 @@ export async function POST(
       }
     } else if (type === "SWIPE_BATCH") {
       swipeEntries = parseSwipeBatch(body.swipes, body.finalBatch === true);
+    } else if (type === "REMOVE_GUEST") {
+      targetGuestId = typeof body.targetGuestId === "string" ? body.targetGuestId.trim() : "";
+      if (!VALID_GUEST_ID.test(targetGuestId)) {
+        throw new TogetherRoomError("Valid targetGuestId is required.", 400, "INVALID_TARGET_GUEST");
+      }
+      if (targetGuestId === guestId) {
+        throw new TogetherRoomError(
+          "Host cannot remove themselves; use CLOSE_ROOM instead.",
+          400,
+          "CANNOT_REMOVE_HOST"
+        );
+      }
     }
 
-    const db = getTogetherDb();
     const roomRef = db.collection("togetherRooms").doc(roomId);
     const nowMs = Date.now();
     const nowTs = Timestamp.fromMillis(nowMs);
@@ -188,7 +233,11 @@ export async function POST(
         );
       }
 
-      assertGuestAuthorized(roomId, room, guestId, guestToken);
+      if (isRoomClosed(room)) {
+        throw new TogetherRoomError("This room has been closed by the host.", 410, "ROOM_CLOSED");
+      }
+
+      const callerMember = assertGuestAuthorized(roomId, room, guestId, guestToken);
 
       if (isRoomExpired(room, nowMs)) {
         throw new TogetherRoomError("This room has expired.", 410, "ROOM_EXPIRED");
@@ -202,12 +251,99 @@ export async function POST(
         return;
       }
 
+      const isHostModerationAction = type === "CLOSE_ROOM" || type === "REMOVE_GUEST";
+
+      if (isHostModerationAction) {
+        if (callerMember.role !== "host") {
+          throw new TogetherRoomError(
+            "Only the room host can perform this action.",
+            403,
+            "HOST_ONLY_ACTION"
+          );
+        }
+
+        const nextProcessed = [...processed, actionId].slice(-MAX_ROOM_ACTIONS);
+        const nextVersion = Number(room.version ?? 1) + 1;
+
+        if (type === "CLOSE_ROOM") {
+          tx.update(roomRef, {
+            closedAt: nowTs,
+            closedBy: guestId,
+            expiresAt: nowTs,
+            joinTokenHash: "",
+            processedActionIds: nextProcessed,
+            version: nextVersion,
+            updatedAt: nowTs,
+          });
+          resultRoom = {
+            ...room,
+            closedAt: nowTs,
+            closedBy: guestId,
+            expiresAt: nowTs,
+            joinTokenHash: "",
+            processedActionIds: nextProcessed,
+            version: nextVersion,
+            updatedAt: nowTs,
+          };
+          return;
+        }
+
+        // REMOVE_GUEST: bypasses MAX_ROOM_ACTIONS (AUD-18a), deletes guest + their items & swipes
+        const existingMembers = { ...(room.members ?? {}) };
+        if (!existingMembers[targetGuestId]) {
+          throw new TogetherRoomError("Target guest not found in room.", 404, "GUEST_NOT_FOUND");
+        }
+        delete existingMembers[targetGuestId];
+
+        const nextItems = { ...(room.items ?? {}) };
+        for (const [selKey, sel] of Object.entries(nextItems)) {
+          if (sel.guestId === targetGuestId) {
+            delete nextItems[selKey];
+          }
+        }
+
+        const nextSwipes: Record<string, Record<string, "like" | "pass">> = {
+          ...(room.swipes ?? {}),
+        };
+        delete nextSwipes[targetGuestId];
+
+        const nextMatches = computeRoomMatches(nextSwipes);
+        const nextMemberCount = Object.keys(existingMembers).length;
+
+        tx.update(roomRef, {
+          members: existingMembers,
+          memberCount: nextMemberCount,
+          items: nextItems,
+          swipes: nextSwipes,
+          matches: nextMatches,
+          processedActionIds: nextProcessed,
+          version: nextVersion,
+          updatedAt: nowTs,
+        });
+
+        resultRoom = {
+          ...room,
+          members: existingMembers,
+          memberCount: nextMemberCount,
+          items: nextItems,
+          swipes: nextSwipes,
+          matches: nextMatches,
+          processedActionIds: nextProcessed,
+          version: nextVersion,
+          updatedAt: nowTs,
+        };
+        return;
+      }
+
       const currentActionCount = Number(room.actionCount ?? 0);
       if (currentActionCount >= MAX_ROOM_ACTIONS) {
+        const roomExpiresMs =
+          typeof room.expiresAt?.toMillis === "function" ? room.expiresAt.toMillis() : nowMs + 60_000;
         throw new TogetherRoomError(
           `Room action limit (${MAX_ROOM_ACTIONS}) reached.`,
           429,
-          "ROOM_ACTION_LIMIT_REACHED"
+          "ROOM_ACTION_LIMIT_REACHED",
+          computeRetryAfterSeconds(roomExpiresMs, nowMs)
         );
       }
 
@@ -347,10 +483,7 @@ export async function POST(
     );
   } catch (err) {
     if (err instanceof TogetherRoomError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        { status: err.status, headers: NO_STORE_HEADERS }
-      );
+      return buildTogetherErrorResponse(err);
     }
     console.error("Together room action error:", err);
     return NextResponse.json(
