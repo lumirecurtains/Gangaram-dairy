@@ -361,4 +361,52 @@ describe("Super Admin /api/v1/admin/delivery-zones API (Batch 1)", () => {
     expect(rerunJson.summary.createdCount).toBe(0);
     expect(rerunJson.summary.skippedExisting).toBe(3);
   });
+
+  it("F-014: sets Cache-Control: private, no-store on GET and POST across 401, 403, 400, and 200 responses", async () => {
+    // 401 Unauthenticated GET & POST
+    mockRequireSuperAdmin.mockRejectedValueOnce(new AuthError("Missing Authorization", 401));
+    const get401 = await GET(makeReq("GET", "http://localhost/api/v1/admin/delivery-zones"));
+    expect(get401.status).toBe(401);
+    expect(get401.headers.get("cache-control")).toBe("private, no-store");
+
+    mockRequireSuperAdmin.mockRejectedValueOnce(new AuthError("Missing Authorization", 401));
+    const post401 = await POST(
+      makeReq("POST", "http://localhost/api/v1/admin/delivery-zones", { action: "delete_zone" })
+    );
+    expect(post401.status).toBe(401);
+    expect(post401.headers.get("cache-control")).toBe("private, no-store");
+
+    // 403 Forbidden GET
+    mockRequireSuperAdmin.mockRejectedValueOnce(new AuthError("Forbidden", 403));
+    const get403 = await GET(makeReq("GET", "http://localhost/api/v1/admin/delivery-zones"));
+    expect(get403.status).toBe(403);
+    expect(get403.headers.get("cache-control")).toBe("private, no-store");
+
+    // 400 Validation error GET & POST
+    const get400 = await GET(
+      makeReq("GET", "http://localhost/api/v1/admin/delivery-zones?merchantId=bad/id")
+    );
+    expect(get400.status).toBe(400);
+    expect(get400.headers.get("cache-control")).toBe("private, no-store");
+
+    const post400 = await POST(
+      makeReq("POST", "http://localhost/api/v1/admin/delivery-zones", { action: "invalid_action" })
+    );
+    expect(post400.status).toBe(400);
+    expect(post400.headers.get("cache-control")).toBe("private, no-store");
+
+    // 200 Authorized GET & POST
+    const get200 = await GET(makeReq("GET", "http://localhost/api/v1/admin/delivery-zones"));
+    expect(get200.status).toBe(200);
+    expect(get200.headers.get("cache-control")).toBe("private, no-store");
+
+    const post200 = await POST(
+      makeReq("POST", "http://localhost/api/v1/admin/delivery-zones", {
+        action: "import_legacy_geofences",
+        dryRun: true,
+      })
+    );
+    expect(post200.status).toBe(200);
+    expect(post200.headers.get("cache-control")).toBe("private, no-store");
+  });
 });

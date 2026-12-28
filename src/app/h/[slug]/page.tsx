@@ -11,6 +11,10 @@ import {
   mergeStorefrontLayoutConfig,
   type PlatformLayoutDefaults,
 } from "@/lib/storefront/storefrontHelpers";
+import {
+  isMerchantPubliclyVisible,
+  isMerchantSitemapEligible,
+} from "@/lib/seo/sitemapHelper";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -75,6 +79,15 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
     const doc = snapshot.docs[0];
     const data = doc.data() as StorefrontDoc;
+    const merchantSnap = await db.collection("merchants").doc(doc.id).get();
+    const merchantData = merchantSnap.exists ? merchantSnap.data() : null;
+
+    if (!isMerchantPubliclyVisible(data, merchantData)) {
+      return {
+        title: "Restaurant Not Found - Gangaram",
+        robots: { index: false },
+      };
+    }
 
     const title = data.metaTitleOverride
       ? data.metaTitleOverride
@@ -86,11 +99,13 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
     const canonicalUrl = `${siteUrl}/h/${slug}`;
     const ogImage = data.ogImageUrl || data.promoBanner || null;
+    const canIndex =
+      isMerchantSitemapEligible(data, merchantData) && data.seoIndexable !== false;
 
     return {
       title,
       description,
-      robots: data.seoIndexable !== false ? { index: true, follow: true } : { index: false },
+      robots: canIndex ? { index: true, follow: true } : { index: false },
       openGraph: {
         title,
         description,
@@ -211,23 +226,30 @@ export default async function RestaurantDetailPage({ params }: PageProps) {
     } else {
       const doc = snapshot.docs[0];
       const data = doc.data() as StorefrontDoc;
-      initialStorefront = {
-        id: doc.id,
-        merchantId: data.merchantId || doc.id,
-        name: data.name,
-        slug: data.slug,
-        city: data.city,
-        isOnline: data.isOnline ?? false,
-        brandColor: data.brandColor ?? null,
-        cuisine: data.cuisine ?? null,
-        openingHours: data.openingHours ?? null,
-        priceForTwo: data.priceForTwo ?? null,
-        promoBanner: data.promoBanner ?? null,
-        onboardingStatus: data.onboardingStatus,
-        averageRating: typeof data.averageRating === "number" ? data.averageRating : undefined,
-        reviewCount: typeof data.reviewCount === "number" ? data.reviewCount : undefined,
-        layoutConfig: mergeStorefrontLayoutConfig(data.layoutConfig, platformConfig),
-      };
+      const merchantSnap = await db.collection("merchants").doc(doc.id).get();
+      const merchantData = merchantSnap.exists ? merchantSnap.data() : null;
+
+      if (!isMerchantPubliclyVisible(data, merchantData)) {
+        initialError = "Restaurant not found";
+      } else {
+        initialStorefront = {
+          id: doc.id,
+          merchantId: data.merchantId || doc.id,
+          name: data.name,
+          slug: data.slug,
+          city: data.city,
+          isOnline: data.isOnline ?? false,
+          brandColor: data.brandColor ?? null,
+          cuisine: data.cuisine ?? null,
+          openingHours: data.openingHours ?? null,
+          priceForTwo: data.priceForTwo ?? null,
+          promoBanner: data.promoBanner ?? null,
+          onboardingStatus: data.onboardingStatus,
+          averageRating: typeof data.averageRating === "number" ? data.averageRating : undefined,
+          reviewCount: typeof data.reviewCount === "number" ? data.reviewCount : undefined,
+          layoutConfig: mergeStorefrontLayoutConfig(data.layoutConfig, platformConfig),
+        };
+      }
     }
   } catch {
     initialError = "Failed to load restaurant";

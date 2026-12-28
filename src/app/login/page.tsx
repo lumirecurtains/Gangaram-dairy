@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/contexts";
 import { OTPLogin } from "@/lib/components/auth/OTPLogin";
 import { Navbar } from "@/lib/components/layout/Navbar";
+import { isSafeSameOriginRedirect } from "@/lib/auth/recaptchaLifecycle";
 import { useEffect, useState } from "react";
 import { Loader2, AlertCircle } from "lucide-react";
 
@@ -63,12 +64,20 @@ export default function LoginPage() {
         targetRoute = "/driver";
       }
 
-      // 4. Session redirection
+      // 4. Session redirection (F-011: strict same-origin validation; clear unsafe keys)
       let finalRedirect = targetRoute;
-      const storedRedirect = typeof window !== "undefined" ? sessionStorage.getItem("loginRedirect") : null;
-      if (storedRedirect && storedRedirect.startsWith("/")) {
-        finalRedirect = storedRedirect;
-        sessionStorage.removeItem("loginRedirect");
+      if (typeof window !== "undefined") {
+        try {
+          const storedRedirect = sessionStorage.getItem("loginRedirect");
+          if (storedRedirect !== null) {
+            sessionStorage.removeItem("loginRedirect");
+            if (isSafeSameOriginRedirect(storedRedirect)) {
+              finalRedirect = storedRedirect;
+            }
+          }
+        } catch {
+          // Ignore restricted storage errors and fall back to role default
+        }
       }
 
       router.push(finalRedirect);
@@ -100,7 +109,11 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main id="main-content" className="flex-1 flex items-center justify-center px-4 py-16">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 flex items-center justify-center px-4 py-16 focus:outline-none"
+      >
         <div className="w-full max-w-sm mx-auto">
           {roleError && (
             <div className="mb-6 p-4 rounded-xl flex items-start gap-3 bg-red-50 text-red-600 border border-red-200">

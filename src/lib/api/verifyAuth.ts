@@ -62,6 +62,14 @@ interface CacheEntry {
 const BANNED_CACHE = new Map<string, CacheEntry>();
 const CACHE_TTL_MS = 60 * 1000; // 1 minute TTL
 
+/**
+ * Immediately evicts a user's cached ban status so banning/unbanning takes
+ * effect on the very next authenticated request without waiting for TTL (AUD-16b).
+ */
+export function evictBannedCache(uid: string): void {
+  BANNED_CACHE.delete(uid);
+}
+
 export async function verifyAuth(request: NextRequest): Promise<AuthenticatedUser> {
   const authHeader = request.headers.get("Authorization");
   if (!authHeader?.startsWith("Bearer ")) {

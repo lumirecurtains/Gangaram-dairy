@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
-import { buildSitemapEntry } from "@/lib/seo/ogTagBuilder";
+import { buildSitemapXml, getEligibleSitemapEntries } from "@/lib/seo/sitemapHelper";
 import { verifyCronSecret } from "@/lib/security/cronAuth";
 import { resolveAlertLock, upsertAlertLockAndIncidentTx } from "@/lib/dispatch/alerts";
 import {
@@ -88,53 +88,14 @@ export async function POST(request: NextRequest) {
       { merge: true }
     );
 
-    // ---- 4. Generate sitemap.xml and cache in Firestore (Module 11) ----
-    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000");
-    const urls: string[] = [];
+    // ---- 4. Generate sitemap.xml and cache in Firestore (Module 11 / F-002) ----
     const currentDate = new Date();
-
-    urls.push(buildSitemapEntry("/", currentDate, 1.0));
-    urls.push(buildSitemapEntry("/login", currentDate, 0.3));
-
-    // Batch-read merchant docs for seoIndexable check
-    const merchantRefs = merchantsSnap.docs.map((doc) =>
-      db.collection("merchants").doc(doc.id)
-    );
-
-    let merchantDocs: Array<FirebaseFirestore.DocumentSnapshot | null> = [];
-    if (merchantRefs.length > 0) {
-      merchantDocs = await db.getAll(...merchantRefs);
-    }
-
-    const merchantIndexableMap = new Map<string, boolean>();
-    merchantDocs.forEach((snap) => {
-      if (snap?.exists) {
-        const data = snap.data()!;
-        merchantIndexableMap.set(snap.id, data.seoIndexable !== false);
-      }
-    });
-
-    for (const doc of merchantsSnap.docs) {
-      const data = doc.data();
-      const slug = data.slug;
-      if (!slug) continue;
-      if (!(merchantIndexableMap.get(doc.id) ?? true)) continue;
-
-      const updatedAt = data.updatedAt?.toMillis
-        ? new Date(data.updatedAt.toMillis())
-        : currentDate;
-
-      urls.push(buildSitemapEntry(`/h/${slug}`, updatedAt, 0.8));
-    }
-
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.join("\n")}
-</urlset>`;
+    const eligibleEntries = await getEligibleSitemapEntries(db, currentDate);
+    const { xml, urlCount } = buildSitemapXml(eligibleEntries, currentDate);
 
     await db.collection("systemMeta").doc("sitemapCache").set({
       xml,
-      urlCount: urls.length,
+      urlCount,
       cachedAt: Timestamp.now(),
     });
 
@@ -176,7 +137,7 @@ ${urls.join("\n")}
       },
       sitemap: {
         generated: true,
-        urlCount: urls.length,
+        urlCount,
       },
       heartbeat,
       outboxBackstop,

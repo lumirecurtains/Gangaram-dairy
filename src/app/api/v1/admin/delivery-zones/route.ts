@@ -35,6 +35,15 @@ import { invalidateZoneCache } from "@/lib/location/zoneServer";
 
 export const dynamic = "force-dynamic";
 
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
+
+function jsonNoStore(body: unknown, init?: { status?: number }) {
+  return NextResponse.json(body, {
+    status: init?.status ?? 200,
+    headers: NO_STORE_HEADERS,
+  });
+}
+
 function toMillisSafe(ts: unknown): number {
   if (!ts || typeof ts !== "object") return 0;
   const record = ts as { toMillis?: () => number; seconds?: number; _seconds?: number };
@@ -93,7 +102,7 @@ export async function GET(request: NextRequest) {
     const filterMerchantId = searchParams.get("merchantId")?.trim() || null;
 
     if (filterMerchantId !== null && !isValidMerchantId(filterMerchantId)) {
-      return NextResponse.json({ error: "Invalid merchantId filter" }, { status: 400 });
+      return jsonNoStore({ error: "Invalid merchantId filter" }, { status: 400 });
     }
 
     const zonesQuery = filterMerchantId
@@ -183,11 +192,11 @@ export async function GET(request: NextRequest) {
         return a.name.localeCompare(b.name);
       });
 
-    return NextResponse.json({ success: true, zones, branches });
+    return jsonNoStore({ success: true, zones, branches });
   } catch (err: unknown) {
     const status = getAuthErrorStatus(err);
     const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status });
+    return jsonNoStore({ error: message }, { status });
   }
 }
 
@@ -199,11 +208,11 @@ export async function POST(request: NextRequest) {
     try {
       rawBody = await request.json();
     } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+      return jsonNoStore({ error: "Invalid JSON body" }, { status: 400 });
     }
 
     if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
-      return NextResponse.json({ error: "Request body must be a JSON object" }, { status: 400 });
+      return jsonNoStore({ error: "Request body must be a JSON object" }, { status: 400 });
     }
 
     const body = rawBody as Record<string, unknown>;
@@ -223,7 +232,7 @@ export async function POST(request: NextRequest) {
 
       const validated = validateDeliveryZonePayload(zoneInput);
       if (!validated.ok) {
-        return NextResponse.json(
+        return jsonNoStore(
           { error: validated.error, code: validated.code },
           { status: 400 }
         );
@@ -231,7 +240,7 @@ export async function POST(request: NextRequest) {
 
       const payload = validated.value;
       if (!isValidMerchantId(payload.merchantId)) {
-        return NextResponse.json(
+        return jsonNoStore(
           { error: "Valid merchantId is required", code: "INVALID_MERCHANT_ID" },
           { status: 400 }
         );
@@ -298,14 +307,14 @@ export async function POST(request: NextRequest) {
       });
 
       if (txResult.kind === "merchant_not_found") {
-        return NextResponse.json(
+        return jsonNoStore(
           { error: "Target merchant branch or storefront does not exist" },
           { status: 404 }
         );
       }
 
       if (txResult.kind === "ownership_conflict") {
-        return NextResponse.json(
+        return jsonNoStore(
           {
             error: `Zone ID '${payload.zoneId}' already belongs to merchant '${txResult.existingMerchantId}'`,
             code: "ZONE_OWNERSHIP_CONFLICT",
@@ -334,7 +343,7 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      return NextResponse.json({
+      return jsonNoStore({
         success: true,
         created: txResult.created,
         zone: payload,
@@ -349,10 +358,10 @@ export async function POST(request: NextRequest) {
       const isActive = body.isActive;
 
       if (!isValidZoneId(zoneId)) {
-        return NextResponse.json({ error: "Valid zoneId is required" }, { status: 400 });
+        return jsonNoStore({ error: "Valid zoneId is required" }, { status: 400 });
       }
       if (typeof isActive !== "boolean") {
-        return NextResponse.json({ error: "isActive must be a boolean" }, { status: 400 });
+        return jsonNoStore({ error: "isActive must be a boolean" }, { status: 400 });
       }
 
       const zoneRef = db.collection("deliveryZones").doc(zoneId);
@@ -390,10 +399,10 @@ export async function POST(request: NextRequest) {
       });
 
       if (txResult.kind === "not_found") {
-        return NextResponse.json({ error: "Delivery zone not found" }, { status: 404 });
+        return jsonNoStore({ error: "Delivery zone not found" }, { status: 404 });
       }
       if (txResult.kind === "coverage_required") {
-        return NextResponse.json(
+        return jsonNoStore(
           {
             error:
               "Cannot activate zone without valid coverage: add at least one valid 6-digit pincode or valid GeoFence first",
@@ -417,7 +426,7 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      return NextResponse.json({
+      return jsonNoStore({
         success: true,
         zoneId,
         isActive,
@@ -431,7 +440,7 @@ export async function POST(request: NextRequest) {
     if (action === "delete_zone") {
       const zoneId = typeof body.zoneId === "string" ? body.zoneId.trim() : "";
       if (!isValidZoneId(zoneId)) {
-        return NextResponse.json({ error: "Valid zoneId is required" }, { status: 400 });
+        return jsonNoStore({ error: "Valid zoneId is required" }, { status: 400 });
       }
 
       const zoneRef = db.collection("deliveryZones").doc(zoneId);
@@ -446,7 +455,7 @@ export async function POST(request: NextRequest) {
       });
 
       if (txResult.kind === "not_found") {
-        return NextResponse.json({ error: "Delivery zone not found" }, { status: 404 });
+        return jsonNoStore({ error: "Delivery zone not found" }, { status: 404 });
       }
 
       invalidateZoneCache();
@@ -459,7 +468,7 @@ export async function POST(request: NextRequest) {
         afterState: null,
       });
 
-      return NextResponse.json({ success: true, zoneId });
+      return jsonNoStore({ success: true, zoneId });
     }
 
     // --------------------------------------------------------
@@ -576,7 +585,7 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      return NextResponse.json({
+      return jsonNoStore({
         success: true,
         dryRun,
         summary,
@@ -584,7 +593,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    return NextResponse.json(
+    return jsonNoStore(
       {
         error:
           "Invalid action. Supported actions: upsert_zone, toggle_active, delete_zone, import_legacy_geofences",
@@ -595,6 +604,6 @@ export async function POST(request: NextRequest) {
     const status = getAuthErrorStatus(err);
     const message = err instanceof Error ? err.message : "Internal server error";
     console.error("Delivery zones API error:", err);
-    return NextResponse.json({ error: message }, { status });
+    return jsonNoStore({ error: message }, { status });
   }
 }

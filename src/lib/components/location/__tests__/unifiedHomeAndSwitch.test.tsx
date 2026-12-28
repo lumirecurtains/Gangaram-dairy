@@ -371,6 +371,23 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
     expect(barHtml).toContain(">Retry<");
   });
 
+  it("F-013: LocationPickerModal renders Clear / Reset Location (min-h-[44px]) only when location !== null", () => {
+    // Hidden when location === null
+    mockLocationState.location = null;
+    const withoutLocationHtml = renderToStaticMarkup(
+      React.createElement(LocationPickerModal, { isOpen: true, onClose: vi.fn() })
+    );
+    expect(withoutLocationHtml).not.toContain("Clear / Reset Location");
+
+    // Rendered with min-h-[44px] when location !== null
+    mockLocationState.location = LOC_A;
+    const withLocationHtml = renderToStaticMarkup(
+      React.createElement(LocationPickerModal, { isOpen: true, onClose: vi.fn() })
+    );
+    expect(withLocationHtml).toContain("Clear / Reset Location");
+    expect(withLocationHtml).toMatch(/min-h-\[44px\][^>]*>.*Clear \/ Reset Location/);
+  });
+
   // =========================================================================
   // 3. D4 CART BRANCH SWITCHING: REVALIDATION, CANCEL, CONFIRM, STALE GUARD & EMPTY CART
   // =========================================================================

@@ -173,6 +173,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // AUD-16c: Block non-Super-Admin mutations when merchant is frozen, deleted, or activating non-LIVE
+    const merchantData = merchantDoc.data() || {};
+    if (
+      !user.isSuperAdmin &&
+      (merchantData.isFrozen === true ||
+        Boolean(merchantData.deletedAt) ||
+        (body.isOnline === true && merchantData.onboardingStatus !== "LIVE"))
+    ) {
+      return NextResponse.json(
+        {
+          error: "Branch cannot be modified while suspended, frozen, or deleted.",
+          code: "MERCHANT_SUSPENDED_OR_FROZEN",
+        },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
     const merchantUpdates: Record<string, unknown> = { updatedAt: Timestamp.now() };
     const storefrontUpdates: Record<string, unknown> = { updatedAt: Timestamp.now() };
 

@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { collection, doc, getDoc, getDocs } from "firebase/firestore";
-import { Crosshair, Loader2, MapPin, Navigation, Search } from "lucide-react";
+import { Crosshair, Loader2, MapPin, Navigation, RotateCcw, Search } from "lucide-react";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { useAuth, useCart, useLocation } from "@/lib/contexts";
 import {
@@ -228,7 +228,7 @@ export interface LocationPickerModalProps {
 export function LocationPickerModal({ isOpen, onClose }: LocationPickerModalProps) {
   const { user } = useAuth();
   const { items: cartItems, merchantId: cartMerchantId, queueLocationBranchSwitch } = useCart();
-  const { selectLocation, stageBranchSwitch } = useLocation();
+  const { location, selectLocation, clearLocation, stageBranchSwitch } = useLocation();
 
   const [pincode, setPincode] = useState("");
   const [pincodeError, setPincodeError] = useState<string | null>(null);
@@ -440,6 +440,11 @@ export function LocationPickerModal({ isOpen, onClose }: LocationPickerModalProp
     await applyCandidateLocation(candidate);
   };
 
+  const handleClearLocation = () => {
+    clearLocation();
+    onClose();
+  };
+
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Choose Delivery Location">
       <div className="space-y-5">
@@ -628,6 +633,25 @@ export function LocationPickerModal({ isOpen, onClose }: LocationPickerModalProp
                 No saved addresses yet. Use GPS or enter a pincode above.
               </p>
             )}
+          </div>
+        )}
+
+        {location !== null && (
+          <div className="pt-3 border-t" style={{ borderColor: "var(--border)" }}>
+            <button
+              type="button"
+              onClick={handleClearLocation}
+              disabled={submitting || detectingGps}
+              className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl font-semibold text-sm transition-all disabled:opacity-50"
+              style={{
+                background: "var(--bg)",
+                color: "var(--text-secondary)",
+                border: "1px solid var(--border)",
+              }}
+            >
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              Clear / Reset Location
+            </button>
           </div>
         )}
 

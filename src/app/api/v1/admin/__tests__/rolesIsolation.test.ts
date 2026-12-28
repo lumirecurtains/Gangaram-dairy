@@ -444,5 +444,39 @@ describe("Batch 6 — POST /api/v1/admin/roles Merchant Scope, Rider Preservatio
     mockRevokeRefreshTokens.mockRejectedValueOnce(new Error("Auth backend unavailable"));
     const failRes = await rolesPOST(makeReq({ targetUid: "revoked-fail-u1", action: "revoke" }));
     expect(failRes.status).toBe(500);
+    expect(failRes.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  // =========================================================================
+  // 4. AUD-16b & RT-NEW-04: REVOKE_STAFF / REVOKE_RIDER TOKEN REVOCATION + NO-STORE
+  // =========================================================================
+  it("AUD-16b: revokes refresh tokens on revoke_staff and revoke_rider and sets private, no-store on all responses", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      uid: "staff-revoke-1",
+      customClaims: { merchant_staff: true, merchantId: "branch-a" },
+    });
+    const rStaff = await rolesPOST(
+      makeReq({ targetUid: "staff-revoke-1", action: "revoke_staff" })
+    );
+    expect(rStaff.status).toBe(200);
+    expect(rStaff.headers.get("cache-control")).toBe("private, no-store");
+    expect(mockRevokeRefreshTokens).toHaveBeenCalledWith("staff-revoke-1");
+
+    mockRevokeRefreshTokens.mockClear();
+    mockGetUser.mockResolvedValueOnce({
+      uid: "rider-revoke-1",
+      customClaims: { rider: true, merchantId: "branch-a" },
+    });
+    const rRider = await rolesPOST(
+      makeReq({ targetUid: "rider-revoke-1", action: "revoke_rider" })
+    );
+    expect(rRider.status).toBe(200);
+    expect(rRider.headers.get("cache-control")).toBe("private, no-store");
+    expect(mockRevokeRefreshTokens).toHaveBeenCalledWith("rider-revoke-1");
+
+    // Validation error 400 also carries Cache-Control: private, no-store
+    const rBad = await rolesPOST(makeReq({ targetUid: "", action: "" }));
+    expect(rBad.status).toBe(400);
+    expect(rBad.headers.get("cache-control")).toBe("private, no-store");
   });
 });

@@ -14,6 +14,15 @@ import { writeAuditLog } from "@/lib/admin/auditLogger";
 import { checkRateLimit } from "@/lib/security/rateLimiter";
 import { isValidMerchantId } from "@/lib/dispatch/presence";
 
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
+
+function jsonNoStore(body: unknown, init?: { status?: number }) {
+  return NextResponse.json(body, {
+    status: init?.status ?? 200,
+    headers: NO_STORE_HEADERS,
+  });
+}
+
 const VALID_ROLES = [
   "super_admin",
   "support_agent",
@@ -131,7 +140,7 @@ export async function POST(request: NextRequest) {
 
     const { allowed } = await checkRateLimit(admin.uid, "admin:role-change");
     if (!allowed) {
-      return NextResponse.json(
+      return jsonNoStore(
         { error: "Rate limited: 1 role operation per hour" },
         { status: 429 }
       );
@@ -142,7 +151,7 @@ export async function POST(request: NextRequest) {
     if (idempotencyKey) {
       const existingKey = await db.collection("idempotencyKeys").doc(idempotencyKey).get();
       if (existingKey.exists) {
-        return NextResponse.json(existingKey.data());
+        return jsonNoStore(existingKey.data());
       }
     }
 
@@ -153,14 +162,14 @@ export async function POST(request: NextRequest) {
     const rawMerchantId = body.merchantId;
 
     if (!targetUid || !action) {
-      return NextResponse.json(
+      return jsonNoStore(
         { error: "targetUid and action are required" },
         { status: 400 }
       );
     }
 
     if (!VALID_ACTIONS.includes(action as (typeof VALID_ACTIONS)[number])) {
-      return NextResponse.json(
+      return jsonNoStore(
         {
           error: `Invalid action: ${action}. Must be one of: ${VALID_ACTIONS.join(", ")}`,
         },
@@ -176,7 +185,7 @@ export async function POST(request: NextRequest) {
     // ---- grant: assign any role to a user ----
     if (action === "grant") {
       if (!role || !VALID_ROLES.includes(role as (typeof VALID_ROLES)[number])) {
-        return NextResponse.json(
+        return jsonNoStore(
           {
             error: `Valid role required for grant. Must be one of: ${VALID_ROLES.join(", ")}`,
           },
@@ -190,7 +199,7 @@ export async function POST(request: NextRequest) {
       if (MERCHANT_SCOPED_ROLES.has(role)) {
         const verified = await verifyMerchantBranch(db, rawMerchantId);
         if (!verified.ok) {
-          return NextResponse.json({ error: verified.error }, { status: verified.status });
+          return jsonNoStore({ error: verified.error }, { status: verified.status });
         }
         verifiedMerchantId = verified.merchantId;
         verifiedDispatchGroupId = verified.dispatchGroupId;
@@ -238,7 +247,7 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      return NextResponse.json({
+      return jsonNoStore({
         success: true,
         targetUid,
         action,
@@ -252,7 +261,7 @@ export async function POST(request: NextRequest) {
     if (action === "assign_staff") {
       const verified = await verifyMerchantBranch(db, rawMerchantId);
       if (!verified.ok) {
-        return NextResponse.json({ error: verified.error }, { status: verified.status });
+        return jsonNoStore({ error: verified.error }, { status: verified.status });
       }
 
       newClaims.merchant_staff = true;
@@ -283,7 +292,7 @@ export async function POST(request: NextRequest) {
         afterState: { merchant_staff: true, merchantId: verified.merchantId },
       });
 
-      return NextResponse.json({
+      return jsonNoStore({
         success: true,
         targetUid,
         action: "assign_staff",
@@ -291,7 +300,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // ---- revoke_staff: remove merchant_staff claim ----
+    // ---- revoke_staff: remove merchant_staff claim and revoke refresh tokens (AUD-16b) ----
     if (action === "revoke_staff") {
       newClaims.merchant_staff = false;
       const keepsMerchantScope =
@@ -301,6 +310,7 @@ export async function POST(request: NextRequest) {
       }
 
       await auth.setCustomUserClaims(targetUid, newClaims);
+      await auth.revokeRefreshTokens(targetUid);
       await db
         .collection("roleAssignments")
         .doc(targetUid)
@@ -313,7 +323,7 @@ export async function POST(request: NextRequest) {
           { merge: true }
         );
 
-      return NextResponse.json({
+      return jsonNoStore({
         success: true,
         targetUid,
         action: "revoke_staff",
@@ -325,7 +335,7 @@ export async function POST(request: NextRequest) {
     if (action === "assign_rider") {
       const verified = await verifyMerchantBranch(db, rawMerchantId);
       if (!verified.ok) {
-        return NextResponse.json({ error: verified.error }, { status: verified.status });
+        return jsonNoStore({ error: verified.error }, { status: verified.status });
       }
 
       newClaims.rider = true;
@@ -368,7 +378,7 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      return NextResponse.json({
+      return jsonNoStore({
         success: true,
         targetUid,
         action: "assign_rider",
@@ -377,7 +387,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // ---- revoke_rider: remove rider claim; clear merchantId ONLY if no other merchant role active ----
+    // ---- revoke_rider: remove rider claim, revoke refresh tokens (AUD-16b); clear merchantId ONLY if no other merchant role active ----
     if (action === "revoke_rider") {
       newClaims.rider = false;
       const keepsMerchantScope =
@@ -387,6 +397,7 @@ export async function POST(request: NextRequest) {
       }
 
       await auth.setCustomUserClaims(targetUid, newClaims);
+      await auth.revokeRefreshTokens(targetUid);
       await db
         .collection("roleAssignments")
         .doc(targetUid)
@@ -413,7 +424,7 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      return NextResponse.json({
+      return jsonNoStore({
         success: true,
         targetUid,
         action: "revoke_rider",
@@ -453,7 +464,7 @@ export async function POST(request: NextRequest) {
           .doc(idempotencyKey)
           .set({ result, createdAt: Timestamp.now() });
       }
-      return NextResponse.json(result);
+      return jsonNoStore(result);
     }
 
     // ---- revoke: canonical all-false boolean claims, omit merchantId, revoke refresh tokens ----
@@ -488,14 +499,14 @@ export async function POST(request: NextRequest) {
           .doc(idempotencyKey)
           .set({ result, createdAt: Timestamp.now() });
       }
-      return NextResponse.json(result);
+      return jsonNoStore(result);
     }
 
-    return NextResponse.json({ error: "Unexpected error" }, { status: 500 });
+    return jsonNoStore({ error: "Unexpected error" }, { status: 500 });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal server error";
     console.error("Roles API error:", err);
-    return NextResponse.json(
+    return jsonNoStore(
       { error: message },
       {
         status: getAuthErrorStatus(err),
