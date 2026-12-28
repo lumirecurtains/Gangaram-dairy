@@ -25,6 +25,44 @@ import {
   AlertTriangle,
 } from "lucide-react";
 
+const PARTNER_TRACK_STORAGE_KEY = "gangaram_partner_track_token";
+
+function readStoredPartnerToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.sessionStorage.getItem(PARTNER_TRACK_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredPartnerToken(token: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(PARTNER_TRACK_STORAGE_KEY, token);
+  } catch {
+    // Ignore storage quota or restricted-mode errors
+  }
+}
+
+function clearStoredPartnerToken(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(PARTNER_TRACK_STORAGE_KEY);
+  } catch {
+    // Ignore restricted-mode storage errors
+  }
+}
+
+function extractTokenFromHash(hash: string): string {
+  if (!hash.startsWith("#t=")) return "";
+  try {
+    return decodeURIComponent(hash.slice("#t=".length)).trim();
+  } catch {
+    return hash.slice("#t=".length).trim();
+  }
+}
+
 interface PartnerTrackPayload {
   status: PublicPartnerOrderStatus;
   statusLabel: string;
@@ -87,6 +125,10 @@ export default function PartnerTrackingPage() {
       const json = await res.json();
       if (!res.ok) {
         setData(null);
+        if (res.status === 403 || res.status === 410) {
+          clearStoredPartnerToken();
+          setToken("");
+        }
         setError(json.error || "Unable to verify partner tracking link.");
         return;
       }
@@ -99,16 +141,41 @@ export default function PartnerTrackingPage() {
     }
   }, []);
 
-  // Read token ONLY from URL fragment (#t=...) and immediately scrub hash to prevent Referer/URL leaks
+  // Read #t= fragment -> persist to sessionStorage BEFORE scrubbing URL hash, hydrate on reload,
+  // and listen to hashchange for fresh #t= tokens (TWP-003, TWP-011)
   useEffect(() => {
     if (typeof window === "undefined") return;
-    let extracted = "";
-    if (window.location.hash.startsWith("#t=")) {
-      extracted = decodeURIComponent(window.location.hash.slice("#t=".length)).trim();
-      window.history.replaceState(null, "", window.location.pathname);
-    }
-    setToken(extracted);
-    loadStatus(extracted, false);
+
+    const adoptFromHashOrStorage = (hash: string) => {
+      const fromHash = extractTokenFromHash(hash);
+      if (fromHash) {
+        writeStoredPartnerToken(fromHash);
+        window.history.replaceState(null, "", window.location.pathname);
+        setToken(fromHash);
+        loadStatus(fromHash, false);
+        return;
+      }
+      const stored = readStoredPartnerToken();
+      setToken(stored);
+      loadStatus(stored, false);
+    };
+
+    adoptFromHashOrStorage(window.location.hash);
+
+    const handleHashChange = () => {
+      const fresh = extractTokenFromHash(window.location.hash);
+      if (fresh) {
+        writeStoredPartnerToken(fresh);
+        window.history.replaceState(null, "", window.location.pathname);
+        setToken(fresh);
+        loadStatus(fresh, false);
+      }
+    };
+
+    window.addEventListener("hashchange", handleHashChange);
+    return () => {
+      window.removeEventListener("hashchange", handleHashChange);
+    };
   }, [loadStatus]);
 
   const triviaList = data?.trivia?.length ? data.trivia : COUPLE_TRIVIA_CARDS;
@@ -127,7 +194,7 @@ export default function PartnerTrackingPage() {
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-pink-500/15 text-pink-600 dark:text-pink-400">
             <ShieldCheck className="w-3.5 h-3.5" /> Safe Read-Only Partner View
           </div>
-          {token && (
+          {Boolean(token && data && !error) && (
             <button
               type="button"
               onClick={() => loadStatus(token, true)}

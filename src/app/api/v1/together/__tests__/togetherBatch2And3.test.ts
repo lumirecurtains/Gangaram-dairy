@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 
@@ -157,6 +159,7 @@ import {
 } from "../../orders/[id]/partner-share/route";
 import { POST as partnerTrackPOST } from "../partner-track/route";
 import { resetLocalRateLimitCacheForTests } from "@/lib/together/roomServer";
+import { MAX_JSON_BODY_BYTES, resetAtomicL1CacheForTests } from "@/lib/security/rateLimiter";
 import { sanitizeSurpriseNote } from "@/lib/together/trackingMagic";
 
 function seedMerchantAndMenus(merchantId = "demo-merchant-1") {
@@ -203,6 +206,8 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     store.clear();
     forceTransactionError = false;
     resetLocalRateLimitCacheForTests();
+    resetAtomicL1CacheForTests();
+    process.env.TRUSTED_PROXY_HOPS = "1";
     delete process.env.TOGETHER_ENABLED;
     delete process.env.TOGETHER_MAX_ROOMS_PER_HOUR;
     delete process.env.TOGETHER_MAX_ROOMS_PER_IP_HOUR;
@@ -211,6 +216,7 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
   });
 
   afterEach(() => {
+    delete process.env.TRUSTED_PROXY_HOPS;
     delete process.env.TOGETHER_ENABLED;
     delete process.env.TOGETHER_MAX_ROOMS_PER_HOUR;
     delete process.env.TOGETHER_MAX_ROOMS_PER_IP_HOUR;
@@ -737,7 +743,7 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     );
     expect(expiredTrack.status).toBe(410);
 
-    // Restore expiry, then revoke via owner DELETE -> returns 403/410
+    // Restore expiry, then revoke via owner DELETE -> keeps tokenHash + sets docType & ttlAt (TWP-011)
     storedShare.expiresAt = Timestamp.fromMillis(Date.now() + 60_000);
     const revokeRes = await partnerShareDELETE(
       makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "DELETE"),
@@ -745,17 +751,106 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     );
     expect(revokeRes.status).toBe(200);
 
+    const shareAfterRevoke = store.get(`orders/${orderId}/private/partnerShare`)!;
+    expect(typeof shareAfterRevoke.tokenHash).toBe("string");
+    expect(shareAfterRevoke.docType).toBe("partnerShare");
+    expect(shareAfterRevoke.ttlAt).toBeInstanceOf(Timestamp);
+
     const statusAfterRevoke = await partnerShareGET(
       makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "GET"),
       { params: Promise.resolve({ id: orderId }) }
     );
     expect((await statusAfterRevoke.json()).active).toBe(false);
 
+    // TWP-011: Genuine revoked token returns 410 PARTNER_TOKEN_REVOKED
     const revokedTrack = await partnerTrackPOST(
       makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
         token: shareToken,
       })
     );
-    expect(revokedTrack.status).toBe(403);
+    expect(revokedTrack.status).toBe(410);
+    expect((await revokedTrack.json()).code).toBe("PARTNER_TOKEN_REVOKED");
+
+    // TWP-011: Forged token against the SAME revoked share returns 403 INVALID_PARTNER_TOKEN (no revocation oracle)
+    const forgedAgainstRevoked = await partnerTrackPOST(
+      makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
+        token: `${orderId}.forged-secret-000000000000000000000000000`,
+      })
+    );
+    expect(forgedAgainstRevoked.status).toBe(403);
+    expect((await forgedAgainstRevoked.json()).code).toBe("INVALID_PARTNER_TOKEN");
+  });
+
+  it("enforces Part 2B 16 KiB body cap (413), atomic rate limits (429 + Retry-After >= 1 & 503 fail-closed), and /track/partner sessionStorage + Refresh gating (TWP-003, TWP-005, TWP-011, AUD-18b)", async () => {
+    const orderId = "order_partner_rl_1";
+    store.set(`orders/${orderId}`, {
+      userId: "customer-owner-1",
+      merchantId: "demo-merchant-1",
+      status: "preparing",
+      updatedAt: Timestamp.now(),
+    });
+
+    // 1. 16 KiB body cap on partner-share POST & partner-track POST -> 413 PAYLOAD_TOO_LARGE
+    const hugeBody = { surpriseNote: "a".repeat(MAX_JSON_BODY_BYTES + 256) };
+    const share413 = await partnerSharePOST(
+      makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "POST", hugeBody),
+      { params: Promise.resolve({ id: orderId }) }
+    );
+    expect(share413.status).toBe(413);
+    expect((await share413.json()).code).toBe("PAYLOAD_TOO_LARGE");
+
+    const track413 = await partnerTrackPOST(
+      makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
+        token: "x".repeat(MAX_JSON_BODY_BYTES + 256),
+      })
+    );
+    expect(track413.status).toBe(413);
+    expect((await track413.json()).code).toBe("PAYLOAD_TOO_LARGE");
+
+    // 2. partner-share enforces atomic per-UID limit (20/hr) -> 21st returns 429 UID_RATE_LIMITED with Retry-After >= 1
+    for (let i = 0; i < 20; i++) {
+      const r = await partnerSharePOST(
+        makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "POST", {}),
+        { params: Promise.resolve({ id: orderId }) }
+      );
+      expect(r.status).toBe(201);
+    }
+    const share429 = await partnerSharePOST(
+      makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "POST", {}),
+      { params: Promise.resolve({ id: orderId }) }
+    );
+    expect(share429.status).toBe(429);
+    expect((await share429.json()).code).toBe("UID_RATE_LIMITED");
+    expect(Number(share429.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(share429.headers.get("cache-control")).toContain("no-store");
+
+    // 3. partner-track fails closed with 503 QUOTA_CHECK_FAILED on Firestore failure
+    forceTransactionError = true;
+    const track503 = await partnerTrackPOST(
+      makeJsonReq(
+        "http://localhost/api/v1/together/partner-track",
+        "POST",
+        { token: `${orderId}.some-token-00000000000000000000000` },
+        { "x-forwarded-for": "198.51.100.88" }
+      )
+    );
+    expect(track503.status).toBe(503);
+    expect((await track503.json()).code).toBe("QUOTA_CHECK_FAILED");
+
+    // 4. /track/partner page persists #t= to sessionStorage BEFORE history.replaceState,
+    //    hydrates on reload, listens to hashchange, clears on 403/410, and gates Refresh Status on token && data && !error
+    const partnerPageSource = fs.readFileSync(
+      path.join(process.cwd(), "src/app/track/partner/page.tsx"),
+      "utf8"
+    );
+    expect(partnerPageSource).toContain('const PARTNER_TRACK_STORAGE_KEY = "gangaram_partner_track_token"');
+    const persistIdx = partnerPageSource.indexOf("writeStoredPartnerToken(fromHash)");
+    const scrubIdx = partnerPageSource.indexOf('window.history.replaceState(null, "", window.location.pathname)');
+    expect(persistIdx).toBeGreaterThan(-1);
+    expect(scrubIdx).toBeGreaterThan(persistIdx);
+    expect(partnerPageSource).toContain('window.addEventListener("hashchange", handleHashChange)');
+    expect(partnerPageSource).toContain("res.status === 403 || res.status === 410");
+    expect(partnerPageSource).toContain("clearStoredPartnerToken()");
+    expect(partnerPageSource).toContain("Boolean(token && data && !error)");
   });
 });

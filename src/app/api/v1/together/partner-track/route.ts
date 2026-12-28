@@ -14,6 +14,11 @@ import {
   timingSafeHashEquals,
 } from "@/lib/together/roomServer";
 import {
+  enforceAtomicRateLimit,
+  MAX_JSON_BODY_BYTES,
+  readBoundedJsonBody,
+} from "@/lib/security/rateLimiter";
+import {
   COUPLE_TRIVIA_CARDS,
   parsePartnerTrackToken,
   projectPublicPartnerStatus,
@@ -30,17 +35,46 @@ function toMillis(ts: unknown): number {
 
 export async function POST(request: NextRequest) {
   try {
+    // 1. Bounded 16 KiB JSON body guard BEFORE any Firestore reads (AUD-18b)
+    const parsedBody = await readBoundedJsonBody(request, MAX_JSON_BODY_BYTES, {
+      allowEmpty: true,
+    });
+    if (!parsedBody.ok) {
+      if (parsedBody.status === 413) {
+        return NextResponse.json(
+          { error: parsedBody.error, code: parsedBody.code },
+          { status: 413, headers: NO_STORE_HEADERS }
+        );
+      }
+      // If malformed JSON AND no header token, still reject cleanly after rate limit or immediately
+      if (!request.headers.get("x-partner-track-token")?.trim()) {
+        return NextResponse.json(
+          { error: parsedBody.error, code: parsedBody.code },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+    }
+
+    // 2. Globally authoritative atomic rate limit BEFORE any orders/partnerShare reads (TWP-005)
+    const rl = await enforceAtomicRateLimit({
+      request,
+      scope: "together:partner-track:ip",
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: rl.error,
+          code: rl.code,
+          ...(rl.retryAfterSeconds !== null ? { retryAfterSeconds: rl.retryAfterSeconds } : {}),
+        },
+        { status: rl.status, headers: { ...NO_STORE_HEADERS, ...rl.headers } }
+      );
+    }
+
     // Token accepted via header or JSON body only — never query string
     let rawToken = request.headers.get("x-partner-track-token")?.trim() ?? "";
-    if (!rawToken) {
-      try {
-        const body = (await request.json()) as Record<string, unknown>;
-        if (typeof body?.token === "string") {
-          rawToken = body.token.trim();
-        }
-      } catch {
-        // Ignore parse error; invalid token handled below
-      }
+    if (!rawToken && parsedBody.ok && typeof parsedBody.body.token === "string") {
+      rawToken = parsedBody.body.token.trim();
     }
 
     const parsed = parsePartnerTrackToken(rawToken);

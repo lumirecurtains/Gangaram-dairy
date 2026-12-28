@@ -12,9 +12,16 @@ import { getAdminApp } from "@/lib/firebaseAdmin";
 import { verifyAuth, getAuthErrorStatus } from "@/lib/api/verifyAuth";
 import { NO_STORE_HEADERS, sha256Hex } from "@/lib/together/roomServer";
 import {
+  enforceAtomicRateLimit,
+  MAX_JSON_BODY_BYTES,
+  readBoundedJsonBody,
+} from "@/lib/security/rateLimiter";
+import {
   PARTNER_SHARE_TTL_MS,
   sanitizeSurpriseNote,
 } from "@/lib/together/trackingMagic";
+
+const PARTNER_SHARE_CLEANUP_GRACE_MS = 24 * 60 * 60 * 1000;
 
 export function hashPartnerShareSecret(orderId: string, secret: string): string {
   return sha256Hex(`partner-track:${orderId}:${secret}`);
@@ -99,14 +106,31 @@ export async function POST(
       return NextResponse.json({ error: "Invalid order ID" }, { status: 400, headers: NO_STORE_HEADERS });
     }
 
-    let body: Record<string, unknown> = {};
-    try {
-      const text = await request.text();
-      if (text.trim()) {
-        body = JSON.parse(text) as Record<string, unknown>;
-      }
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400, headers: NO_STORE_HEADERS });
+    const parsedBody = await readBoundedJsonBody(request, MAX_JSON_BODY_BYTES, {
+      allowEmpty: true,
+    });
+    if (!parsedBody.ok) {
+      return NextResponse.json(
+        { error: parsedBody.error, code: parsedBody.code },
+        { status: parsedBody.status, headers: NO_STORE_HEADERS }
+      );
+    }
+    const body = parsedBody.body;
+
+    const rl = await enforceAtomicRateLimit({
+      request,
+      scope: "orders:partner-share:uid",
+      uid: user.uid,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: rl.error,
+          code: rl.code,
+          ...(rl.retryAfterSeconds !== null ? { retryAfterSeconds: rl.retryAfterSeconds } : {}),
+        },
+        { status: rl.status, headers: { ...NO_STORE_HEADERS, ...rl.headers } }
+      );
     }
 
     const hasSurpriseNoteField = Object.prototype.hasOwnProperty.call(body, "surpriseNote");
@@ -127,6 +151,7 @@ export async function POST(
     const nowMs = Date.now();
     const nowTs = Timestamp.fromMillis(nowMs);
     const expiresTs = Timestamp.fromMillis(nowMs + PARTNER_SHARE_TTL_MS);
+    const ttlAtTs = Timestamp.fromMillis(nowMs + PARTNER_SHARE_TTL_MS + PARTNER_SHARE_CLEANUP_GRACE_MS);
 
     const rawSecret = crypto.randomBytes(32).toString("base64url");
     const tokenHash = hashPartnerShareSecret(orderId, rawSecret);
@@ -152,6 +177,7 @@ export async function POST(
       tx.set(
         shareRef,
         {
+          docType: "partnerShare",
           userId: user.uid,
           tokenHash,
           surpriseNote: finalNote,
@@ -159,6 +185,7 @@ export async function POST(
           createdAt: existing?.createdAt ?? nowTs,
           updatedAt: nowTs,
           expiresAt: expiresTs,
+          ttlAt: ttlAtTs,
         },
         { merge: true }
       );
@@ -193,11 +220,29 @@ export async function DELETE(
       return NextResponse.json({ error: "Invalid order ID" }, { status: 400, headers: NO_STORE_HEADERS });
     }
 
+    const rl = await enforceAtomicRateLimit({
+      request,
+      scope: "orders:partner-share:uid",
+      uid: user.uid,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: rl.error,
+          code: rl.code,
+          ...(rl.retryAfterSeconds !== null ? { retryAfterSeconds: rl.retryAfterSeconds } : {}),
+        },
+        { status: rl.status, headers: { ...NO_STORE_HEADERS, ...rl.headers } }
+      );
+    }
+
     getAdminApp();
     const db = getFirestore();
     const orderRef = db.collection("orders").doc(orderId);
     const shareRef = orderRef.collection("private").doc("partnerShare");
-    const nowTs = Timestamp.now();
+    const nowMs = Date.now();
+    const nowTs = Timestamp.fromMillis(nowMs);
+    const ttlAtTs = Timestamp.fromMillis(nowMs + PARTNER_SHARE_CLEANUP_GRACE_MS);
 
     await db.runTransaction(async (tx) => {
       const [orderSnap, shareSnap] = await Promise.all([tx.get(orderRef), tx.get(shareRef)]);
@@ -209,9 +254,12 @@ export async function DELETE(
       }
       if (!shareSnap.exists) return;
 
+      // TWP-011: Keep tokenHash intact so genuine revoked tokens receive 410 PARTNER_TOKEN_REVOKED
+      // while forged tokens fail timingSafeHashEquals first with 403 INVALID_PARTNER_TOKEN.
       tx.update(shareRef, {
-        tokenHash: null,
+        docType: "partnerShare",
         revokedAt: nowTs,
+        ttlAt: ttlAtTs,
         updatedAt: nowTs,
       });
     });

@@ -673,4 +673,57 @@ describe("Batch 2 — POST /api/v1/orders Narrow D2 Delivery-Zone Validation Gua
     );
     expect(rConflict.status).toBe(409);
   });
+
+  it("Part 2B (AUD-17a + TWP-004): strips unknown/nested deliveryAddress keys to strict 7-key allowlist and stamps docType + ttlAt on pre-seeded partnerShare", async () => {
+    const res = await createOrderPOST(
+      makeOrderReq(
+        {
+          merchantId: "branch-a",
+          items: [{ itemId: "item-1", qty: 1 }],
+          surpriseNote: "Enjoy your paneer! ❤️",
+          deliveryAddress: {
+            flat: "  12B  ",
+            street: " Station Road ",
+            city: " Begusarai ",
+            pincode: "851101",
+            landmark: " Near Clock Tower ",
+            lat: 25.419,
+            lng: 86.128,
+            // Unknown / nested spoofed properties MUST be stripped
+            injectedRole: "super_admin",
+            nestedBomb: { huge: [1, 2, 3] },
+            discountOverride: 100,
+          },
+        },
+        "part2b-allowlist-idem-0001"
+      )
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const orderId = json.orderId as string;
+
+    const savedOrder = mockDocs[`orders/${orderId}`] as Record<string, unknown>;
+    expect(savedOrder).toBeDefined();
+    expect(savedOrder.deliveryAddress).toEqual({
+      flat: "12B",
+      street: "Station Road",
+      city: "Begusarai",
+      pincode: "851101",
+      landmark: "Near Clock Tower",
+      lat: 25.419,
+      lng: 86.128,
+    });
+    expect("injectedRole" in (savedOrder.deliveryAddress as Record<string, unknown>)).toBe(false);
+    expect("nestedBomb" in (savedOrder.deliveryAddress as Record<string, unknown>)).toBe(false);
+    expect("discountOverride" in (savedOrder.deliveryAddress as Record<string, unknown>)).toBe(false);
+
+    const savedPartnerShare = mockDocs[`orders/${orderId}/private/partnerShare`] as Record<
+      string,
+      unknown
+    >;
+    expect(savedPartnerShare).toBeDefined();
+    expect(savedPartnerShare.docType).toBe("partnerShare");
+    expect(savedPartnerShare.ttlAt).toBeDefined();
+    expect(savedPartnerShare.surpriseNote).toBe("Enjoy your paneer! ❤️");
+  });
 });

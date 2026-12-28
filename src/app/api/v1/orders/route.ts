@@ -57,14 +57,32 @@ export async function POST(request: NextRequest) {
     if (typeof merchantId !== "string" || !merchantId.trim() || merchantId.includes("/")) {
       return NextResponse.json({ error: "Merchant ID is required" }, { status: 400 });
     }
-    if (!deliveryAddress || !["flat", "street", "city", "pincode"].every(k => typeof deliveryAddress[k] === "string" && deliveryAddress[k].trim())) {
+    if (!deliveryAddress || typeof deliveryAddress !== "object" || Array.isArray(deliveryAddress) || !["flat", "street", "city", "pincode"].every(k => typeof deliveryAddress[k] === "string" && deliveryAddress[k].trim())) {
       return NextResponse.json({ error: "Complete delivery address is required" }, { status: 400 });
     }
-    if (!isValidIndianPincode(deliveryAddress.pincode.trim())) {
+    const sanitizedFlat = deliveryAddress.flat.trim();
+    const sanitizedStreet = deliveryAddress.street.trim();
+    const sanitizedCity = deliveryAddress.city.trim();
+    const sanitizedPincode = deliveryAddress.pincode.trim();
+    if (sanitizedFlat.length > 200 || sanitizedStreet.length > 200 || sanitizedCity.length > 100) {
+      return NextResponse.json({ error: "Delivery address fields exceed maximum allowed length" }, { status: 400 });
+    }
+    if (!isValidIndianPincode(sanitizedPincode)) {
       return NextResponse.json(
         { error: "A valid 6-digit delivery pincode is required", code: "INVALID_PINCODE" },
         { status: 400 }
       );
+    }
+    let sanitizedLandmark: string | null = null;
+    if (deliveryAddress.landmark !== undefined && deliveryAddress.landmark !== null) {
+      if (typeof deliveryAddress.landmark !== "string") {
+        return NextResponse.json({ error: "Invalid delivery address landmark" }, { status: 400 });
+      }
+      const trimmedLandmark = deliveryAddress.landmark.trim();
+      if (trimmedLandmark.length > 200) {
+        return NextResponse.json({ error: "Delivery address landmark exceeds maximum allowed length" }, { status: 400 });
+      }
+      sanitizedLandmark = trimmedLandmark || null;
     }
     const hasDeliveryLat = deliveryAddress.lat !== undefined && deliveryAddress.lat !== null;
     const hasDeliveryLng = deliveryAddress.lng !== undefined && deliveryAddress.lng !== null;
@@ -74,6 +92,23 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    const hasValidCoords = hasDeliveryLat && hasDeliveryLng;
+    const sanitizedDeliveryAddress: {
+      flat: string;
+      street: string;
+      city: string;
+      pincode: string;
+      landmark?: string;
+      lat?: number;
+      lng?: number;
+    } = {
+      flat: sanitizedFlat,
+      street: sanitizedStreet,
+      city: sanitizedCity,
+      pincode: sanitizedPincode,
+      ...(sanitizedLandmark ? { landmark: sanitizedLandmark } : {}),
+      ...(hasValidCoords ? { lat: Number(deliveryAddress.lat), lng: Number(deliveryAddress.lng) } : {}),
+    };
     if (couponCode !== undefined && (typeof couponCode !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(couponCode))) {
       return NextResponse.json({ error: "Invalid coupon code" }, { status: 400 });
     }
@@ -108,7 +143,7 @@ export async function POST(request: NextRequest) {
     const canonical = JSON.stringify({
       merchantId,
       items: items.map((i, idx) => ({ itemId: i.itemId, qty: i.qty, cookingNotes: validatedItemNotes[idx] })),
-      deliveryAddress: Object.fromEntries(Object.entries(deliveryAddress).sort(([a], [b]) => a.localeCompare(b))),
+      deliveryAddress: Object.fromEntries(Object.entries(sanitizedDeliveryAddress).sort(([a], [b]) => a.localeCompare(b))),
       couponCode: couponCode?.trim().toUpperCase() ?? null,
       orderNotes: sanitizedOrderNotes,
       surpriseNote: sanitizedSurpriseNote,
@@ -234,7 +269,7 @@ export async function POST(request: NextRequest) {
         riderId: null,
         items: freshItems.map(({ category: _c, ...item }) => item),
         status: "pending_payment",
-        deliveryAddress,
+        deliveryAddress: sanitizedDeliveryAddress,
         customerName,
         hasCustomerPhone: Boolean(customerPhone),
         orderNotes: sanitizedOrderNotes,
@@ -261,11 +296,13 @@ export async function POST(request: NextRequest) {
       });
       if (sanitizedSurpriseNote) {
         tx.create(partnerShareRef, {
+          docType: "partnerShare",
           userId: user.uid,
           tokenHash: null,
           surpriseNote: sanitizedSurpriseNote,
           revokedAt: null,
           expiresAt: null,
+          ttlAt: Timestamp.fromMillis(now.toMillis() + 24 * 60 * 60 * 1000),
           createdAt: now,
           updatedAt: now,
         });

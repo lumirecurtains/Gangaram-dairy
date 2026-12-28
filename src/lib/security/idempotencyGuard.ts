@@ -4,7 +4,7 @@
 // Prevents duplicate processing of the same request
 // ============================================================
 
-import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { getFirestore, Timestamp, type Firestore } from "firebase-admin/firestore";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 
 export interface IdempotencyRecord {
@@ -100,27 +100,48 @@ export async function storeIdempotencyResult(
     updatedAt: Timestamp.now()
   });
 }
+export interface BoundedCleanupBatchResult {
+  deleted: number;
+  hasMore: boolean;
+}
+
 /**
- * Deletes expired idempotency keys. Called by the daily cleanup cron.
- * Removes keys where ttl is in the past.
+ * Deletes one bounded, ordered batch (<= 400 docs) of expired idempotency keys.
+ * Uses limit(batchSize + 1) to report accurate resumable hasMore state (TWP-004).
  */
-export async function cleanupExpiredIdempotencyKeys(): Promise<number> {
-  getAdminApp();
-  const db = getFirestore();
-  const now = Timestamp.now();
+export async function cleanupExpiredIdempotencyKeys(options?: {
+  db?: Firestore;
+  nowMs?: number;
+  batchSize?: number;
+}): Promise<BoundedCleanupBatchResult> {
+  let db = options?.db;
+  if (!db) {
+    getAdminApp();
+    db = getFirestore();
+  }
+
+  const batchSize = Math.max(1, Math.min(400, options?.batchSize ?? 400));
+  const nowTs = Timestamp.fromMillis(options?.nowMs ?? Date.now());
 
   const expired = await db
     .collection("idempotencyKeys")
-    .where("ttl", "<", now)
+    .where("ttl", "<", nowTs)
+    .orderBy("ttl", "asc")
+    .limit(batchSize + 1)
     .get();
 
-  if (expired.empty) return 0;
+  if (expired.empty || expired.docs.length === 0) {
+    return { deleted: 0, hasMore: false };
+  }
+
+  const hasMore = expired.docs.length > batchSize;
+  const pageDocs = expired.docs.slice(0, batchSize);
 
   const batch = db.batch();
-  expired.docs.forEach((doc) => {
+  for (const doc of pageDocs) {
     batch.delete(doc.ref);
-  });
+  }
   await batch.commit();
 
-  return expired.size;
+  return { deleted: pageDocs.length, hasMore };
 }
