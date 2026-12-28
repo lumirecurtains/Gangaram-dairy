@@ -22,7 +22,7 @@ export function DriverCard({ name = "Assigned Rider", phone, vehicle = "Bike" }:
         <a
           href={`tel:${phone}`}
           className="p-3 rounded-xl text-white"
-          style={{ background: "var(--accent)" }}
+          style={{ background: "var(--accent-fill)" }}
         >
           <Phone className="w-5 h-5" />
         </a>

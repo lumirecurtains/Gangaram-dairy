@@ -96,6 +96,8 @@ describe("F-018: Global WCAG 2.1 AA composited theme tokens", () => {
   it("defines split semantic primary fill tokens, #main-content scroll-margin, and .theme-switching guard", () => {
     expect(globalsCss).toContain("--color-primary-fill: var(--primary-fill);");
     expect(globalsCss).toContain("--color-primary-fill-hover: var(--primary-fill-hover);");
+    expect(globalsCss).toContain("--color-accent-fill: var(--accent-fill);");
+    expect(globalsCss).toContain("--color-warning-fill: var(--warning-fill);");
     expect(globalsCss).toContain("--color-error-fill: var(--error-fill);");
     expect(globalsCss).toMatch(/#main-content\s*\{[\s\S]*scroll-margin-top:\s*5rem;/);
     expect(globalsCss).toMatch(/\.theme-switching,\s*\.theme-switching\s*\*\s*\{[\s\S]*transition:\s*none\s*!important;/);
@@ -105,15 +107,21 @@ describe("F-018: Global WCAG 2.1 AA composited theme tokens", () => {
     expect(light["--primary-fill"].toUpperCase()).toBe("#BC340E");
     expect(light["--primary-fill-hover"].toUpperCase()).toBe("#9F2B0A");
     expect(light["--accent"].toUpperCase()).toBe("#146C32");
+    expect(light["--accent-fill"].toUpperCase()).toBe("#146C32");
     expect(light["--warning"].toUpperCase()).toBe("#9A4407");
+    expect(light["--warning-fill"].toUpperCase()).toBe("#9A4407");
     expect(light["--error"].toUpperCase()).toBe("#B91C1C");
     expect(light["--error-fill"].toUpperCase()).toBe("#B91C1C");
 
-    // Dark tokens keep bright foreground --primary while white-text CTAs use --primary-fill & --error-fill
+    // Dark tokens keep bright foreground --primary while white-text CTAs use *-fill tokens
     expect(dark["--primary"].toUpperCase()).toBe("#FF6336");
     expect(dark["--primary-dark"].toUpperCase()).toBe("#BC340E");
     expect(dark["--primary-fill"].toUpperCase()).toBe("#BC340E");
     expect(dark["--primary-fill-hover"].toUpperCase()).toBe("#9F2B0A");
+    expect(dark["--accent"].toUpperCase()).toBe("#22C55E");
+    expect(dark["--accent-fill"].toUpperCase()).toBe("#146C32");
+    expect(dark["--warning"].toUpperCase()).toBe("#F59E0B");
+    expect(dark["--warning-fill"].toUpperCase()).toBe("#9A4407");
     expect(dark["--error"].toUpperCase()).toBe("#F87171");
     expect(dark["--error-fill"].toUpperCase()).toBe("#B91C1C");
   });
@@ -130,9 +138,11 @@ describe("F-018: Global WCAG 2.1 AA composited theme tokens", () => {
       expect(contrastRatio(light["--error"], surface)).toBeGreaterThanOrEqual(4.5);
     }
 
-    // White text on primary CTA fills (normal & hover) and destructive error fill
+    // White text on primary, accent, warning, and destructive error CTA fills
     expect(contrastRatio("#FFFFFF", light["--primary-fill"])).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#FFFFFF", light["--primary-fill-hover"])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#FFFFFF", light["--accent-fill"])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#FFFFFF", light["--warning-fill"])).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#FFFFFF", light["--error-fill"])).toBeGreaterThanOrEqual(4.5);
 
     // Composited semantic light tints over --surface and --bg
@@ -168,9 +178,11 @@ describe("F-018: Global WCAG 2.1 AA composited theme tokens", () => {
       expect(contrastRatio(dark["--error"], surface)).toBeGreaterThanOrEqual(4.5);
     }
 
-    // White text on dark CTA fills uses --primary-fill (#BC340E), --primary-fill-hover (#9F2B0A), and --error-fill (#B91C1C)
+    // White text on dark CTA fills uses --primary-fill, --primary-fill-hover, --accent-fill, --warning-fill, and --error-fill
     expect(contrastRatio("#FFFFFF", dark["--primary-fill"])).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#FFFFFF", dark["--primary-fill-hover"])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#FFFFFF", dark["--accent-fill"])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#FFFFFF", dark["--warning-fill"])).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#FFFFFF", dark["--error-fill"])).toBeGreaterThanOrEqual(4.5);
 
     // Composited dark semantic alpha tints over --bg and --surface

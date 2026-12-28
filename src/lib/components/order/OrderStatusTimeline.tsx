@@ -106,7 +106,7 @@ export function OrderStatusTimeline({ status }: OrderStatusTimelineProps) {
                   isCompleted ? "text-white" : ""
                 } ${isCurrent ? "animate-pulse-dot" : ""}`}
                 style={{
-                  background: isCompleted ? "var(--accent)" : "var(--bg)",
+                  background: isCompleted ? "var(--accent-fill)" : "var(--bg)",
                   border: isCurrent
                     ? `3px solid var(--accent)`
                     : isCompleted

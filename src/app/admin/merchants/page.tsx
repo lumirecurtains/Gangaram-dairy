@@ -95,7 +95,7 @@ export default function AdminMerchantsPage() {
                         <button
                           onClick={() => handleStatusChange(m.id, "activate")}
                           className="px-3 py-1 text-white rounded text-xs font-bold transition-all hover:opacity-90"
-                          style={{ background: "var(--accent)" }}
+                          style={{ background: "var(--accent-fill)" }}
                         >
                           Activate
                         </button>

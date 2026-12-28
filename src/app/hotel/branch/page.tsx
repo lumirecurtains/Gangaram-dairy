@@ -266,7 +266,7 @@ export default function HotelBranchPage() {
           style={
             profile.isOnline
               ? { borderColor: "var(--border)", color: "var(--text-secondary)" }
-              : { background: "var(--accent)" }
+              : { background: "var(--accent-fill)" }
           }
         >
           {toggling ? (
