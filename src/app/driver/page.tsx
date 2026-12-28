@@ -626,7 +626,7 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
                         (handoffCodes[order.id] ?? "").length !== 4
                       }
                       className="px-4 py-2.5 rounded-xl font-bold text-sm text-white disabled:opacity-50 flex items-center justify-center gap-2"
-                      style={{ background: "var(--primary)" }}
+                      style={{ background: "var(--primary-fill)" }}
                     >
                       {transitioningId === order.id ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -704,7 +704,7 @@ function RiderDashboard({ user, merchantId }: { user: User; merchantId: string |
               type="submit"
               disabled={submittingPin || (deliveryPin.length !== 4 && !proofImageUri)}
               className="w-full py-4 rounded-xl font-bold text-white transition-all hover:scale-[1.02] active:scale-95 disabled:opacity-50 disabled:hover:scale-100 flex items-center justify-center gap-2"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               {submittingPin ? (
                 <><Loader2 className="w-5 h-5 animate-spin" /> Verifying...</>

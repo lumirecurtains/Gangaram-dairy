@@ -313,5 +313,41 @@ describe("Final UI & Accessibility Polish Batch — Part A & Part B", () => {
     expect(globalsSrc).toContain("--color-surface-border: var(--border)");
     expect(globalsSrc).toContain("--color-text-secondary: var(--text-secondary)");
     expect(globalsSrc).toContain("--color-text: var(--text)");
+    expect(globalsSrc).toContain("--color-primary-fill: var(--primary-fill)");
+    expect(globalsSrc).toContain(".theme-switching");
+  });
+
+  it("Batch 4 Part 4A (F-015 & F-016): Admin Coupons binds 6 labels + paginated list, Admin Orders has #main-content, 44px controls, and dark-mode Load More", () => {
+    const adminCouponsSrc = readSource("src/app/admin/coupons/page.tsx");
+    for (const fieldId of [
+      "coupon-code",
+      "coupon-discount-percent",
+      "coupon-max-uses-total",
+      "coupon-max-uses-per-user",
+      "coupon-expires-days",
+      "coupon-merchant-id",
+    ]) {
+      expect(adminCouponsSrc, `Missing htmlFor="${fieldId}"`).toContain(`htmlFor="${fieldId}"`);
+      expect(adminCouponsSrc, `Missing id="${fieldId}"`).toContain(`id="${fieldId}"`);
+    }
+    expect(adminCouponsSrc).toContain("/api/v1/promotions/coupons?");
+    expect(adminCouponsSrc).toContain("Load More Coupons");
+    expect(adminCouponsSrc).toContain("more available");
+    expect(adminCouponsSrc).toContain("Showing all");
+    expect(adminCouponsSrc).toContain('style={{ background: "var(--primary-fill)" }}');
+
+    const adminOrdersSrc = readSource("src/app/admin/orders/page.tsx");
+    expect(adminOrdersSrc).toContain('id="main-content"');
+    expect(adminOrdersSrc).toContain("tabIndex={-1}");
+    expect(adminOrdersSrc).toContain("scroll-mt-20");
+    expect(adminOrdersSrc).toContain("min-h-[44px]");
+    expect(adminOrdersSrc).not.toContain("min-h-[40px]");
+    expect(adminOrdersSrc).not.toContain("hover:bg-gray-100");
+    expect(adminOrdersSrc).not.toContain("border-gray-200");
+    expect(adminOrdersSrc).not.toContain("text-gray-500");
+    expect(adminOrdersSrc).toContain("bg-[var(--surface)] border-[var(--border)] text-[var(--text)]");
+    // Preserve Batch 1 F-003 transitions & badges
+    expect(adminOrdersSrc).toContain("getAllowedAdminOverrideTargets");
+    expect(adminOrdersSrc).toContain("Partial refund — manual accounting required");
   });
 });

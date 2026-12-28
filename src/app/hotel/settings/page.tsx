@@ -176,7 +176,7 @@ export default function HotelSettingsPage() {
             type="button"
             onClick={() => void loadSettings()}
             className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-bold text-white"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             <RefreshCw className="w-4 h-4" aria-hidden="true" />
             Retry
@@ -367,7 +367,7 @@ export default function HotelSettingsPage() {
             disabled={!hasUnsavedChanges || saving}
             onClick={() => void handleSave()}
             className="inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-2.5 rounded-xl text-sm font-bold text-white transition-all hover:opacity-95 disabled:opacity-50"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             {saving ? (
               <>

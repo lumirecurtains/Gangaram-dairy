@@ -54,14 +54,14 @@ export default function RestaurantPageClient({
       <main
         id="main-content"
         tabIndex={-1}
-        className="flex-1 max-w-6xl mx-auto w-full px-4 py-6 pb-24 md:pb-12 focus:outline-none"
+        className="flex-1 max-w-7xl 2xl:max-w-[1440px] mx-auto w-full px-4 py-6 pb-24 md:pb-12 focus:outline-none"
       >
         <Link
           href="/"
-          className="inline-flex items-center gap-1 text-sm mb-4 hover:opacity-80 active:scale-[0.98]"
+          className="inline-flex items-center gap-1 min-h-[44px] px-2 -ml-2 rounded-lg text-sm mb-4 hover:opacity-80 active:scale-[0.98]"
           style={{ color: "var(--text-secondary)" }}
         >
-          <ArrowLeft className="w-4 h-4" /> Back
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back
         </Link>
 
         {initialStorefront && (

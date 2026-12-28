@@ -468,7 +468,7 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
       const pageHtml = renderToStaticMarkup(React.createElement(CartPage));
       expect(pageHtml).toContain('id="main-content"');
       expect(pageHtml).toContain('tabindex="-1"');
-      expect(pageHtml).toContain('aria-label="Back to restaurants"');
+      expect(pageHtml).toContain('aria-label="Back to menu"');
       expect(pageHtml).toContain('aria-label="Clear cart"');
       expect(pageHtml).toContain('role="list"');
     });

@@ -302,7 +302,7 @@ export default function HotelOrdersPage() {
                 target="_blank" 
                 rel="noopener noreferrer"
                 className="w-full flex items-center justify-center gap-2 py-3 rounded-lg font-bold text-white transition-all hover:opacity-90"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 View Live Public Tracker <ExternalLink className="w-4 h-4" />
               </a>

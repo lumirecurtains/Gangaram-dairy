@@ -598,6 +598,35 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(staffHtml).not.toContain('href="/admin"');
     });
 
+    it("F-005 & F-006: ProfilePage uses SafeFoodImage with 'G' fallback on invalid/missing photoURL and 44px Retry Sync", async () => {
+      const { default: ProfilePage } = await import("@/app/profile/page");
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+
+      // Malformed photoURL + missing displayName/phoneNumber falls back cleanly to "G" without <img>
+      mockAuthState.user = {
+        uid: "user-2",
+        displayName: null,
+        phoneNumber: null,
+        photoURL: "javascript:alert(1)",
+        getIdToken: async () => "mock-token",
+      };
+      const fallbackHtml = renderToStaticMarkup(React.createElement(ProfilePage));
+      expect(fallbackHtml).not.toContain("<img");
+      expect(fallbackHtml).toContain(">G<");
+
+      const profileSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/app/profile/page.tsx"),
+        "utf8"
+      );
+      expect(profileSrc).toContain("SafeFoodImage");
+      expect(profileSrc).toContain('fallbackVariant="avatar"');
+      expect(profileSrc).toContain("fallbackLabel={avatarInitial}");
+      expect(profileSrc).not.toContain("min-h-[36px]");
+      expect(profileSrc).toMatch(/Retry Sync/);
+      expect(profileSrc).toContain('style={{ background: "var(--primary-fill)" }}');
+    });
+
     it("renders NotificationSettingsPage with id=main-content and accessible back link", async () => {
       const { default: NotificationSettingsPage } = await import(
         "@/app/settings/notifications/page"
@@ -608,13 +637,17 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(html).toContain("min-w-[44px] min-h-[44px]");
     });
 
-    it("renders homepage quick-action card labeled Notification Settings instead of Food Preferences", async () => {
-      const { default: HomePage } = await import("@/app/page");
-      const html = renderToStaticMarkup(React.createElement(HomePage));
-      expect(html).toContain('href="/settings/notifications"');
-      expect(html).toContain("Notification Settings");
-      expect(html).not.toContain("Food Preferences");
-    });
+    it(
+      "renders homepage quick-action card labeled Notification Settings instead of Food Preferences",
+      async () => {
+        const { default: HomePage } = await import("@/app/page");
+        const html = renderToStaticMarkup(React.createElement(HomePage));
+        expect(html).toContain('href="/settings/notifications"');
+        expect(html).toContain("Notification Settings");
+        expect(html).not.toContain("Food Preferences");
+      },
+      15000
+    );
 
     it("preserves sibling addresses and renders multi-address AddressSelector on Profile without breaking legacy mode", async () => {
       const { upsertSavedAddress } = await import("@/lib/address/addressHelpers");

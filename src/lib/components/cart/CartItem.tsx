@@ -99,7 +99,7 @@ export const CartItemRow = memo(function CartItemRow({
           className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-lg flex items-center justify-center text-white transition-all hover:scale-110 active:scale-95 ${
             animatingId === "dec" ? "animate-scale-bounce" : ""
           }`}
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
           aria-label={`Remove one ${name}`}
         >
           {qty === 1 ? (
@@ -120,7 +120,7 @@ export const CartItemRow = memo(function CartItemRow({
           className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-lg flex items-center justify-center text-white transition-all hover:scale-110 active:scale-95 ${
             animatingId === "inc" ? "animate-scale-bounce" : ""
           }`}
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
           aria-label={`Add one more ${name}`}
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />

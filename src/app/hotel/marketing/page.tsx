@@ -80,7 +80,7 @@ export default function MarketingDashboardPage() {
         <Link 
           href="/hotel/branch"
           className="px-6 py-2.5 rounded-lg text-sm font-bold text-white transition-all hover:scale-105 whitespace-nowrap"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           Configure Layout
         </Link>

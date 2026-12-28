@@ -344,7 +344,7 @@ export default function MenuEditorPage() {
               setItemModalOpen(true);
             }}
             className="flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-95 shadow-lg"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             <Plus className="w-5 h-5" /> Add New Item
           </button>
@@ -625,7 +625,7 @@ export default function MenuEditorPage() {
               <span className="text-sm font-semibold">Available for Order</span>
             </label>
 
-            <button type="submit" disabled={saving} className="w-full py-3 rounded-lg text-white font-bold mt-4 flex items-center justify-center transition-all hover:opacity-90 disabled:opacity-50" style={{ background: "var(--primary)" }}>
+            <button type="submit" disabled={saving} className="w-full py-3 rounded-lg text-white font-bold mt-4 flex items-center justify-center transition-all hover:opacity-90 disabled:opacity-50" style={{ background: "var(--primary-fill)" }}>
               {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : "Save Menu Item"}
             </button>
           </form>
@@ -643,7 +643,7 @@ export default function MenuEditorPage() {
               <label className="block text-xs font-semibold mb-1">New Category Name *</label>
               <input type="text" required value={editingCategory.newName} onChange={e => setEditingCategory(p => p ? {...p, newName: e.target.value} : null)} className="w-full p-3 rounded-lg border text-sm outline-none" style={{ background: "var(--bg)", borderColor: "var(--border)" }} autoFocus />
             </div>
-            <button type="submit" disabled={saving || editingCategory.newName === editingCategory.oldName} className="w-full py-3 rounded-lg text-white font-bold flex items-center justify-center transition-all hover:opacity-90 disabled:opacity-50" style={{ background: "var(--primary)" }}>
+            <button type="submit" disabled={saving || editingCategory.newName === editingCategory.oldName} className="w-full py-3 rounded-lg text-white font-bold flex items-center justify-center transition-all hover:opacity-90 disabled:opacity-50" style={{ background: "var(--primary-fill)" }}>
               {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : "Rename Category"}
             </button>
           </form>

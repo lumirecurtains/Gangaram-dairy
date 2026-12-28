@@ -419,7 +419,7 @@ export function CustomerOrderCard({ order }: CustomerOrderCardProps) {
           <Link
             href={`/order/${order.id}`}
             className="inline-flex items-center justify-center gap-1.5 w-full min-h-[44px] py-2.5 px-4 rounded-xl text-white font-semibold text-sm transition-all hover:opacity-95"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             <CreditCard className="w-4 h-4" aria-hidden="true" />
             {isPaymentFailed ? "Retry Payment" : "Pay Now"}

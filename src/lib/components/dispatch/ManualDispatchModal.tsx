@@ -357,7 +357,7 @@ export function ManualDispatchModal({
                   onClick={handleAssign}
                   disabled={submitting || !selectedRiderUid}
                   className="w-full py-2.5 rounded-xl text-white font-bold text-sm disabled:opacity-50 flex items-center justify-center gap-2"
-                  style={{ background: "var(--primary)" }}
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bike className="w-4 h-4" />}
                   Assign Rider
@@ -379,7 +379,7 @@ export function ManualDispatchModal({
                       onClick={handleReassign}
                       disabled={submitting || !selectedRiderUid || reason.trim().length < 5}
                       className="py-2.5 rounded-xl text-white font-semibold text-xs disabled:opacity-50"
-                      style={{ background: "var(--primary)" }}
+                      style={{ background: "var(--primary-fill)" }}
                     >
                       Pre-Pickup Reassign
                     </button>

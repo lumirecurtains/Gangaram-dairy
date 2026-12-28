@@ -349,7 +349,7 @@ export default function OrderConfirmationPage() {
               onClick={handlePayNow}
               disabled={paying}
               className="w-full flex items-center justify-center gap-2 py-4 rounded-xl text-white font-bold text-lg transition-all hover:scale-[1.02] disabled:opacity-50 disabled:hover:scale-100 shadow-glow"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               {paying ? (
                 <>
@@ -413,7 +413,7 @@ export default function OrderConfirmationPage() {
                 href={share.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 transition-all whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 transition-all whitespace-nowrap"
               >
                 <Share2 className="w-3.5 h-3.5" /> Share on WhatsApp
               </a>
@@ -478,7 +478,7 @@ export default function OrderConfirmationPage() {
               disabled={partnerShareBusy}
               onClick={handleGeneratePartnerLink}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-50"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               {partnerShareBusy ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -496,7 +496,7 @@ export default function OrderConfirmationPage() {
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800"
                 >
                   <Share2 className="w-3.5 h-3.5" /> WhatsApp Partner
                 </a>
@@ -561,7 +561,7 @@ export default function OrderConfirmationPage() {
         <Link
           href={`/track/${order.id}`}
           className="block w-full text-center py-4 rounded-xl text-white font-bold text-lg mt-6 transition-all hover:scale-[1.02] active:scale-[0.98]"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           Track Order
         </Link>

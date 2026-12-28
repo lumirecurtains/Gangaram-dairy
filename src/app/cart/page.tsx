@@ -39,7 +39,7 @@ export default function CartPage() {
           <div className="flex items-center gap-3">
             <Link
               href="/"
-              aria-label="Back to restaurants"
+              aria-label="Back to menu"
               className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
               style={{ color: "var(--text-secondary)" }}
             >
@@ -68,7 +68,7 @@ export default function CartPage() {
             <Link
               href="/"
               className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-semibold transition-all hover:scale-105 active:scale-[0.98]"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               Browse Menu
             </Link>
@@ -118,7 +118,7 @@ export default function CartPage() {
               <Link
                 href="/checkout"
                 className="block w-full text-center py-4 rounded-xl text-white font-bold text-lg mt-6 transition-all hover:scale-[1.02] hover:shadow-lg active:scale-[0.98] shadow-glow"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 Proceed to Checkout · <IndianRupee className="w-4 h-4 inline" />{grandTotal}
               </Link>
@@ -126,7 +126,7 @@ export default function CartPage() {
               <Link
                 href="/login"
                 className="block w-full text-center py-4 rounded-xl text-white font-bold text-lg mt-6 transition-all hover:scale-[1.02] active:scale-[0.98]"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 Login to Checkout
               </Link>

@@ -642,7 +642,7 @@ export function AddressForm({
           onClick={handleSubmit}
           disabled={saving}
           className="flex-1 min-h-[44px] py-3 rounded-xl text-white font-semibold text-sm transition-all hover:scale-[1.02] disabled:opacity-50"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           {saving ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : "Save Address"}
         </button>

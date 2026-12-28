@@ -196,25 +196,31 @@ export default function AdminOrdersPage() {
   return (
     <>
       <Navbar />
-      <main className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-6xl mx-auto w-full focus:outline-none scroll-mt-20"
+      >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
           <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Bike className="w-6 h-6" style={{ color: "var(--primary)" }} />
+            <Bike className="w-6 h-6" style={{ color: "var(--primary)" }} aria-hidden="true" />
             Global Order Oversight
           </h1>
           <div className="flex flex-wrap gap-2">
             <button
+              type="button"
               onClick={() => setShowGroupPanel((prev) => !prev)}
-              className="px-3 py-2 rounded-lg text-xs font-semibold border flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold border flex items-center gap-1.5"
               style={{ borderColor: "var(--border)", background: "var(--surface)" }}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" /> Dispatch Zones
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" /> Dispatch Zones
             </button>
             <button
+              type="button"
               onClick={handleReconcileCapacity}
               disabled={reconciling}
-              className="px-3 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 disabled:opacity-50"
-              style={{ background: "var(--primary)" }}
+              className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 disabled:opacity-50"
+              style={{ background: "var(--primary-fill)" }}
             >
               {reconciling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
               Reconcile Rider Capacity
@@ -261,8 +267,8 @@ export default function AdminOrdersPage() {
             <button
               type="submit"
               disabled={savingGroup || !targetMerchantId.trim()}
-              className="px-4 py-2 rounded-lg text-xs font-bold text-white disabled:opacity-50"
-              style={{ background: "var(--primary)" }}
+              className="min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold text-white disabled:opacity-50"
+              style={{ background: "var(--primary-fill)" }}
             >
               {savingGroup ? "Saving..." : "Update Zone & Refresh Ready Orders"}
             </button>
@@ -350,10 +356,10 @@ export default function AdminOrdersPage() {
                           </span>
                           {score.tier !== "NORMAL" && (
                             <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
                                 score.tier === "URGENT"
-                                  ? "bg-red-100 text-red-800"
-                                  : "bg-amber-100 text-amber-800"
+                                  ? "bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-200"
+                                  : "bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200"
                               }`}
                             >
                               {score.tier}
@@ -362,29 +368,29 @@ export default function AdminOrdersPage() {
                           {(o.status === "ready" || o.status === "out_for_delivery") &&
                             score.metrics.readyWaitMin > 0 && (
                               <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                                   score.metrics.readyWaitSeverity === "critical"
-                                    ? "bg-red-100 text-red-700"
+                                    ? "bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-200"
                                     : score.metrics.readyWaitSeverity === "warn"
-                                      ? "bg-amber-100 text-amber-800"
-                                      : "bg-gray-100 text-gray-700"
+                                      ? "bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200"
+                                      : "bg-zinc-100 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200"
                                 }`}
                               >
                                 Ready {score.metrics.readyWaitMin}m
                               </span>
                             )}
                           {isPartialRefund && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
                               Partial refund — manual accounting required
                             </span>
                           )}
                           {isRefundReconcileRequired && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800">
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-200">
                               Refund reconciliation required
                             </span>
                           )}
                           {isLateCaptureRequired && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800">
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-200">
                               Late capture — reconciliation required
                             </span>
                           )}
@@ -395,7 +401,7 @@ export default function AdminOrdersPage() {
                           <div className="space-y-0.5">
                             <div className="font-mono">{o.riderId}</div>
                             {custody && (
-                              <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold text-[10px]">
+                              <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-blue-800 dark:bg-blue-950/70 dark:text-blue-200 font-semibold text-[11px]">
                                 {custody}
                               </span>
                             )}
@@ -405,7 +411,7 @@ export default function AdminOrdersPage() {
                         )}
                       </td>
                       <td className="p-4 font-semibold text-sm">₹{o.grandTotal}</td>
-                      <td className="p-4 text-xs text-gray-500">
+                      <td className="p-4 text-xs" style={{ color: "var(--text-secondary)" }}>
                         {o.createdAt?.toDate?.()?.toLocaleString()}
                       </td>
                       <td className="p-4 text-right">
@@ -414,8 +420,8 @@ export default function AdminOrdersPage() {
                             <button
                               type="button"
                               onClick={() => setDispatchOrder(o)}
-                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white inline-flex items-center gap-1"
-                              style={{ background: "var(--primary)" }}
+                              className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold text-white inline-flex items-center gap-1"
+                              style={{ background: "var(--primary-fill)" }}
                             >
                               <Bike className="w-3.5 h-3.5" aria-hidden="true" /> Dispatch
                             </button>
@@ -432,7 +438,7 @@ export default function AdminOrdersPage() {
                                 })
                               }
                               aria-label={`Override status for order ${o.id.slice(-8)}`}
-                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 hover:opacity-85"
+                              className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 hover:opacity-85"
                               style={{
                                 background: "var(--bg)",
                                 borderColor: "var(--border)",
@@ -454,7 +460,7 @@ export default function AdminOrdersPage() {
                                 })
                               }
                               aria-label={`Force cancel order ${o.id.slice(-8)}`}
-                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 hover:opacity-85"
+                              className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 hover:opacity-85"
                               style={{
                                 background: "var(--error-light)",
                                 borderColor: "var(--error)",
@@ -494,7 +500,7 @@ export default function AdminOrdersPage() {
                                       targetStatus: e.target.value,
                                     })
                                   }
-                                  className="min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-semibold"
+                                  className="min-h-[44px] px-3 py-2 rounded-lg border text-xs font-semibold"
                                   style={{ background: "var(--surface)", borderColor: "var(--border)" }}
                                 >
                                   {allowedOverrideTargets.map((st) => (
@@ -507,7 +513,7 @@ export default function AdminOrdersPage() {
                                   type="button"
                                   disabled={submittingAction}
                                   onClick={() => setInlineAction(null)}
-                                  className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border"
+                                  className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold border"
                                   style={{ background: "var(--surface)", borderColor: "var(--border)" }}
                                 >
                                   Cancel
@@ -519,8 +525,8 @@ export default function AdminOrdersPage() {
                                     inlineAction.targetStatus === inlineAction.currentStatus
                                   }
                                   onClick={() => void handleConfirmInlineAction()}
-                                  className="min-h-[40px] px-4 py-1.5 rounded-lg text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
-                                  style={{ background: "var(--primary)" }}
+                                  className="min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  style={{ background: "var(--primary-fill)" }}
                                 >
                                   {submittingAction && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                                   Confirm Override
@@ -550,14 +556,14 @@ export default function AdminOrdersPage() {
                                   }
                                   placeholder="Cancellation reason (optional)"
                                   aria-label="Cancellation reason"
-                                  className="min-h-[40px] px-3 py-1.5 rounded-lg border text-xs w-56"
+                                  className="min-h-[44px] px-3 py-2 rounded-lg border text-xs w-56"
                                   style={{ background: "var(--surface)", borderColor: "var(--border)" }}
                                 />
                                 <button
                                   type="button"
                                   disabled={submittingAction}
                                   onClick={() => setInlineAction(null)}
-                                  className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border"
+                                  className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold border"
                                   style={{ background: "var(--surface)", borderColor: "var(--border)" }}
                                 >
                                   Cancel
@@ -566,7 +572,7 @@ export default function AdminOrdersPage() {
                                   type="button"
                                   disabled={submittingAction}
                                   onClick={() => void handleConfirmInlineAction()}
-                                  className="min-h-[40px] px-4 py-1.5 rounded-lg text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  className="min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
                                   style={{ background: "var(--error)" }}
                                 >
                                   {submittingAction && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
@@ -587,8 +593,9 @@ export default function AdminOrdersPage() {
             
             {orders.length >= 50 && (
               <button 
+                type="button"
                 onClick={() => loadOrders(lastDoc)}
-                className="w-full py-3 rounded-lg font-bold transition-all hover:bg-gray-100 border border-gray-200"
+                className="w-full min-h-[44px] py-3 rounded-lg font-bold transition-all border bg-[var(--surface)] border-[var(--border)] text-[var(--text)] hover:opacity-90"
               >
                 Load More Orders
               </button>

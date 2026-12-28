@@ -366,7 +366,7 @@ export function JobCard({
           onClick={onMarkDelivered}
           disabled={isTransitioning}
           className="w-full flex items-center justify-center gap-1.5 py-3 rounded-lg text-white font-semibold text-sm transition-all hover:scale-[1.02] active:scale-95 disabled:opacity-60"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           {isTransitioning ? (
             <><Loader2 className="w-4 h-4 animate-spin" /> Processing...</>

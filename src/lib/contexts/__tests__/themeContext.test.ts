@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   THEME_STORAGE_KEY,
   applyThemeToDocument,
+  toggleThemeOnDocument,
   initThemeFromStorage,
   parseStoredTheme,
   readStoredTheme,
@@ -132,6 +133,35 @@ describe("ThemeContext — failure safety, storage contract & head init script",
 
     applyThemeToDocument("light", root);
     expect(root.classList.contains("dark")).toBe(false);
+  });
+
+  it("TWP-016: toggleThemeOnDocument adds .theme-switching synchronously and removes it after 2 rAF frames (safe fallback without rAF)", () => {
+    const root = { classList: createMockClassList() };
+    const queuedFrames: FrameRequestCallback[] = [];
+    const mockRaf = vi.fn((cb: FrameRequestCallback) => {
+      queuedFrames.push(cb);
+      return queuedFrames.length;
+    });
+
+    toggleThemeOnDocument("dark", root, mockRaf);
+    expect(root.classList.contains("theme-switching")).toBe(true);
+    expect(root.classList.contains("dark")).toBe(true);
+    expect(mockRaf).toHaveBeenCalledTimes(1);
+
+    // First frame schedules second frame; .theme-switching still present
+    queuedFrames[0](16);
+    expect(root.classList.contains("theme-switching")).toBe(true);
+    expect(mockRaf).toHaveBeenCalledTimes(2);
+
+    // Second frame removes .theme-switching
+    queuedFrames[1](32);
+    expect(root.classList.contains("theme-switching")).toBe(false);
+    expect(root.classList.contains("dark")).toBe(true);
+
+    // Without rAF (Node/SSR environment), swaps class cleanly without adding stuck .theme-switching
+    toggleThemeOnDocument("light", root, null);
+    expect(root.classList.contains("dark")).toBe(false);
+    expect(root.classList.contains("theme-switching")).toBe(false);
   });
 
   it("renders ThemeProvider children immediately without visibility:hidden wrapper", () => {

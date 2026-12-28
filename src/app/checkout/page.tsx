@@ -460,7 +460,7 @@ export default function CheckoutPage() {
             <CartIcon className="w-20 h-20 mx-auto mb-4 opacity-20" style={{ color: "var(--text-secondary)" }} />
             <h2 className="text-xl font-bold mb-2 heading-tight">Your cart is empty</h2>
             <p className="mb-6" style={{ color: "var(--text-secondary)" }}>Add items from the menu to get started.</p>
-            <Link href="/" className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]" style={{ background: "var(--primary)" }}>
+            <Link href="/" className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]" style={{ background: "var(--primary-fill)" }}>
               Browse Menu
             </Link>
           </div>
@@ -542,7 +542,7 @@ export default function CheckoutPage() {
                   disabled={switchingBranch}
                   onClick={() => void handleCheckoutBranchSwitch()}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl text-xs font-bold text-white disabled:opacity-50"
-                  style={{ background: "var(--primary)" }}
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   {switchingBranch ? (
                     <>
@@ -674,7 +674,7 @@ export default function CheckoutPage() {
               onClick={discountPercent > 0 ? () => { setDiscountPercent(0); setCouponCode(""); } : handleApplyCoupon}
               disabled={validatingCoupon || (!couponCode && discountPercent === 0)}
               className="min-h-[44px] px-4 rounded-lg font-bold text-sm transition-all text-white hover:opacity-90 disabled:opacity-50"
-              style={{ background: discountPercent > 0 ? "var(--error)" : "var(--primary)" }}
+              style={{ background: discountPercent > 0 ? "var(--error)" : "var(--primary-fill)" }}
             >
               {validatingCoupon ? "..." : discountPercent > 0 ? "Remove" : "Apply"}
             </button>
@@ -692,7 +692,7 @@ export default function CheckoutPage() {
           onClick={handlePlaceOrder}
           disabled={loading || !checkoutBranchEligibility.allowed}
           className="w-full flex items-center justify-center gap-2 py-4 rounded-xl text-white font-bold text-lg transition-all hover:scale-[1.02] hover:shadow-lg disabled:opacity-50 disabled:hover:scale-100 shadow-glow"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           {loading ? (
             <>

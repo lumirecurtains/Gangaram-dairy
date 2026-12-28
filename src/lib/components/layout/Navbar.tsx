@@ -87,7 +87,7 @@ export function Navbar() {
           >
             <div
               className="w-9 h-9 rounded-lg flex items-center justify-center text-white text-sm font-bold"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
               aria-hidden="true"
             >
               G
@@ -131,7 +131,7 @@ export function Navbar() {
                 className={`absolute top-1 right-1 w-5 h-5 rounded-full text-white text-xs flex items-center justify-center transition-all duration-300 ${
                   showBadge ? "scale-100 opacity-100" : "scale-0 opacity-0"
                 }`}
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 {unreadCount > 9 ? "9+" : unreadCount}
               </span>
@@ -153,7 +153,7 @@ export function Navbar() {
                 className={`absolute top-1 right-1 w-5 h-5 rounded-full text-white text-xs flex items-center justify-center transition-all duration-300 ${
                   itemCount > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"
                 }`}
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 {itemCount > 9 ? "9+" : itemCount}
               </span>
@@ -218,7 +218,7 @@ export function Navbar() {
               <Link
                 href="/login"
                 className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-xl text-white text-sm font-bold transition-all hover:scale-[1.02]"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 Login
               </Link>
@@ -272,7 +272,7 @@ export function Navbar() {
             >
               <Bell className="w-4 h-4" aria-hidden="true" /> Notifications
               {showBadge && (
-                <span className="px-1.5 py-0.5 rounded-full text-xs text-white font-bold" style={{ background: "var(--primary)" }}>
+                <span className="px-1.5 py-0.5 rounded-full text-xs text-white font-bold" style={{ background: "var(--primary-fill)" }}>
                   {unreadCount}
                 </span>
               )}
@@ -287,7 +287,7 @@ export function Navbar() {
             >
               <ShoppingCart className="w-4 h-4" aria-hidden="true" /> Cart
               {itemCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full text-xs text-white font-bold" style={{ background: "var(--primary)" }}>
+                <span className="px-1.5 py-0.5 rounded-full text-xs text-white font-bold" style={{ background: "var(--primary-fill)" }}>
                   {itemCount}
                 </span>
               )}
@@ -334,7 +334,7 @@ export function Navbar() {
               <Link
                 href="/login"
                 className="flex items-center justify-center min-h-[44px] px-4 rounded-xl text-white text-sm font-bold"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
                 onClick={() => setMobileOpen(false)}
               >
                 Login

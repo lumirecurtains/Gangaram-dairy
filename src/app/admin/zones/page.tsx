@@ -514,7 +514,7 @@ export default function AdminDeliveryZonesPage() {
               type="button"
               onClick={() => openCreateModal()}
               className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl text-xs font-bold text-white transition-all hover:opacity-95"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               <Plus className="w-4 h-4" /> Create Delivery Zone
             </button>
@@ -692,7 +692,7 @@ export default function AdminDeliveryZonesPage() {
                 disabled={migrating}
                 onClick={() => void handleRunLegacyMigration(false)}
                 className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-lg text-xs font-bold text-white transition-all hover:opacity-95 disabled:opacity-50"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 Apply Safe Migration
               </button>
@@ -808,7 +808,7 @@ export default function AdminDeliveryZonesPage() {
               type="button"
               onClick={() => void loadData()}
               className="px-4 py-2 rounded-lg text-xs font-bold text-white"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               Retry
             </button>
@@ -827,7 +827,7 @@ export default function AdminDeliveryZonesPage() {
               type="button"
               onClick={() => openCreateModal()}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold text-white"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               <Plus className="w-4 h-4" /> Create First Delivery Zone
             </button>
@@ -1287,7 +1287,7 @@ export default function AdminDeliveryZonesPage() {
                 type="submit"
                 disabled={saving}
                 className="flex-1 min-h-[44px] rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Zone"}
               </button>

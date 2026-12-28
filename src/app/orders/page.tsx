@@ -205,7 +205,7 @@ export default function MyOrdersPage() {
                   <Link
                     href="/"
                     className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]"
-                    style={{ background: "var(--primary)" }}
+                    style={{ background: "var(--primary-fill)" }}
                   >
                     Browse Menu
                   </Link>
@@ -217,7 +217,7 @@ export default function MyOrdersPage() {
                       setSearch("");
                     }}
                     className="inline-flex items-center justify-center min-h-[44px] gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]"
-                    style={{ background: "var(--primary)" }}
+                    style={{ background: "var(--primary-fill)" }}
                   >
                     Clear Filters
                   </button>

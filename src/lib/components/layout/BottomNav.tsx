@@ -47,10 +47,10 @@ export function BottomNav() {
           <span aria-hidden="true">Cart</span>
           <span
             aria-hidden="true"
-            className={`absolute top-0.5 right-1 w-4 h-4 rounded-full text-white text-[10px] flex items-center justify-center transition-all duration-300 ${
+            className={`absolute top-0.5 right-1 min-w-[18px] h-[18px] px-1 rounded-full text-white text-[11px] flex items-center justify-center transition-all duration-300 ${
               itemCount > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"
             }`}
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             {itemCount > 9 ? "9+" : itemCount}
           </span>

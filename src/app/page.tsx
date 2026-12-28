@@ -106,7 +106,7 @@ export default function HomePage() {
       <main
         id="main-content"
         tabIndex={-1}
-        className="flex-1 px-4 py-6 max-w-7xl mx-auto w-full pb-24 md:pb-12 space-y-6 focus:outline-none"
+        className="flex-1 px-4 py-6 max-w-7xl 2xl:max-w-[1440px] mx-auto w-full pb-24 md:pb-12 space-y-6 focus:outline-none"
       >
         {/* Global Delivery Location Bar */}
         <LocationPickerBar
@@ -151,7 +151,7 @@ export default function HomePage() {
               <Link
                 href="/login"
                 className="inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-2.5 rounded-xl text-white text-sm font-bold transition-all hover:scale-105 hover:shadow-lg shadow-glow"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 Login to Order
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -236,7 +236,7 @@ export default function HomePage() {
             </div>
             <span
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-white flex-shrink-0"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               Explore <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </span>
@@ -247,7 +247,7 @@ export default function HomePage() {
         <section aria-label="Unified Gangaram Menu">
           {/* State: resolving */}
           {locationStatus === "resolving" && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
               {Array.from({ length: 6 }).map((_, i) => (
                 <MenuItemSkeleton key={i} />
               ))}
@@ -287,7 +287,7 @@ export default function HomePage() {
                   type="button"
                   onClick={() => setPickerOpen(true)}
                   className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-bold text-white mt-2"
-                  style={{ background: "var(--primary)" }}
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   <MapPin className="w-4 h-4" aria-hidden="true" />
                   Change Location
@@ -327,7 +327,7 @@ export default function HomePage() {
                 type="button"
                 onClick={() => setPickerOpen(true)}
                 className="inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-3 rounded-xl text-sm font-bold text-white mt-2"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 <MapPin className="w-4 h-4" aria-hidden="true" />
                 Try Another Pincode or Address
@@ -366,7 +366,7 @@ export default function HomePage() {
                   type="button"
                   onClick={() => setPickerOpen(true)}
                   className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-xl text-sm font-bold text-white"
-                  style={{ background: "var(--primary)" }}
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   Change Location
                 </button>
@@ -397,7 +397,7 @@ export default function HomePage() {
                   type="button"
                   onClick={() => setPickerOpen(true)}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl text-xs font-bold text-white flex-shrink-0"
-                  style={{ background: "var(--primary)" }}
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   <MapPin className="w-4 h-4" aria-hidden="true" />
                   Select Location to Order
@@ -405,7 +405,7 @@ export default function HomePage() {
               </div>
 
               {previewLoading ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
                   {Array.from({ length: 6 }).map((_, i) => (
                     <MenuItemSkeleton key={i} />
                   ))}
@@ -439,7 +439,7 @@ export default function HomePage() {
                     type="button"
                     onClick={() => setPickerOpen(true)}
                     className="inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-3 rounded-xl text-sm font-bold text-white"
-                    style={{ background: "var(--primary)" }}
+                    style={{ background: "var(--primary-fill)" }}
                   >
                     <MapPin className="w-4 h-4" aria-hidden="true" />
                     Choose Location

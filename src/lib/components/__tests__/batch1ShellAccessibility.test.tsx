@@ -118,7 +118,7 @@ describe("Batch 1 Global Shell Accessibility", () => {
   });
 
   describe("BottomNav — landmarks, accessible names & 44px touch targets", () => {
-    it("renders accessible names and >=44px touch targets on all bottom nav items", () => {
+    it("renders accessible names, >=44px touch targets, and F-007 11px primary-fill cart badge", () => {
       const html = renderToStaticMarkup(React.createElement(BottomNav));
 
       expect(html).toContain('aria-label="Bottom navigation"');
@@ -126,6 +126,22 @@ describe("Batch 1 Global Shell Accessibility", () => {
       expect(html).toContain('aria-label="Alerts, 3 unread"');
       expect(html).toContain('href="/profile"');
       expect(html).toContain("min-w-[44px] min-h-[44px]");
+      // F-007: cart badge uses >= 11px typography and --primary-fill
+      expect(html).toContain("text-[11px]");
+      expect(html).toContain("min-w-[18px] h-[18px] px-1");
+      expect(html).toContain("var(--primary-fill)");
+      expect(html).not.toContain("text-[10px]");
+    });
+
+    it("F-010: CartPage back link uses aria-label='Back to menu'", async () => {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const cartSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/app/cart/page.tsx"),
+        "utf8"
+      );
+      expect(cartSrc).toContain('aria-label="Back to menu"');
+      expect(cartSrc).not.toContain('aria-label="Back to restaurants"');
     });
   });
 

@@ -514,7 +514,7 @@ export function BranchMenuExperience({
       {layoutConfig.showMenu && (
         <div className="pt-2">
           {menuLoading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
               {Array.from({ length: 6 }).map((_, i) => (
                 <MenuItemSkeleton key={i} />
               ))}
@@ -534,7 +534,7 @@ export function BranchMenuExperience({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
               {filteredItems.map((item) => (
                 <MenuItemCard
                   key={item.id}

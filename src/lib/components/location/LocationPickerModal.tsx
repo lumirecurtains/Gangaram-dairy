@@ -515,7 +515,7 @@ export function LocationPickerModal({ isOpen, onClose }: LocationPickerModalProp
               disabled={submitting || detectingGps}
               onClick={() => void handlePincodeSubmit()}
               className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl text-sm font-bold text-white disabled:opacity-50"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               {submitting ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

@@ -134,7 +134,7 @@ export function ReviewForm({ orderId, merchantId, onSuccess }: ReviewFormProps) 
         onClick={handleSubmit}
         disabled={submitting || rating === 0 || (!!comment.trim() && !charValid)}
         className="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-white font-bold transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:hover:scale-100"
-        style={{ background: "var(--primary)" }}
+        style={{ background: "var(--primary-fill)" }}
       >
         {submitting ? (
           <>

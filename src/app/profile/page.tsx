@@ -1,8 +1,8 @@
 "use client";
 
-import Image from "next/image";
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
 import { updateProfile } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
@@ -275,7 +275,7 @@ export default function ProfilePage() {
   }
 
   const displayNameHeading = savedName || user.displayName?.trim() || "Customer";
-  const avatarInitial = (savedName || user.displayName?.trim() || user.phoneNumber || "U")[0].toUpperCase();
+  const avatarInitial = (savedName || user.displayName?.trim() || user.phoneNumber || "G")[0].toUpperCase();
   const activeStaffRoles = getActiveStaffRoles(claims);
   const accessibleDashboards = getAccessibleDashboards(claims);
 
@@ -300,17 +300,14 @@ export default function ProfilePage() {
                 className="relative overflow-hidden w-20 h-20 rounded-2xl flex items-center justify-center mx-auto mb-4"
                 style={{ background: "var(--primary-light)", color: "var(--primary)" }}
               >
-                {user.photoURL ? (
-                  <Image
-                    src={user.photoURL}
-                    alt=""
-                    fill
-                    sizes="80px"
-                    className="object-cover rounded-2xl"
-                  />
-                ) : (
-                  <span className="text-2xl font-bold">{avatarInitial}</span>
-                )}
+                <SafeFoodImage
+                  src={user.photoURL}
+                  alt=""
+                  sizes="80px"
+                  className="object-cover rounded-2xl"
+                  fallbackVariant="avatar"
+                  fallbackLabel={avatarInitial}
+                />
               </div>
               <h1 className="text-2xl font-bold heading-tight">{displayNameHeading}</h1>
               <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>{user.phoneNumber}</p>
@@ -370,7 +367,7 @@ export default function ProfilePage() {
                       type="button"
                       onClick={() => void handleSaveName()}
                       disabled={saving}
-                      className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg font-semibold underline flex-shrink-0"
+                      className="inline-flex items-center gap-1 min-h-[44px] px-2.5 rounded-lg font-semibold underline flex-shrink-0"
                     >
                       <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                       Retry Sync
@@ -381,7 +378,7 @@ export default function ProfilePage() {
                   type="submit"
                   disabled={!loaded || saving}
                   className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] py-2.5 px-4 rounded-xl text-white font-semibold text-sm transition-all hover:opacity-95 disabled:opacity-50"
-                  style={{ background: "var(--primary)" }}
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   {saving ? (
                     <>

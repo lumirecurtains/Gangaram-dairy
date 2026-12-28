@@ -209,7 +209,7 @@ export default function CampaignsPage() {
         <button
           onClick={() => { resetForm(); setIsModalOpen(true); }}
           className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-95 shadow-md"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           <Plus className="w-5 h-5" /> Create Campaign
         </button>
@@ -343,7 +343,7 @@ export default function CampaignsPage() {
               <button type="button" onClick={() => setIsModalOpen(false)} disabled={submitting} className="flex-1 py-3 rounded-xl font-semibold text-sm border hover:bg-gray-50 transition-all" style={{ borderColor: "var(--border)", color: "var(--text)" }}>
                 Cancel
               </button>
-              <button type="submit" disabled={submitting} className="flex-1 py-3 rounded-xl text-white font-semibold text-sm transition-all hover:scale-[1.02] disabled:opacity-50 flex items-center justify-center" style={{ background: "var(--primary)" }}>
+              <button type="submit" disabled={submitting} className="flex-1 py-3 rounded-xl text-white font-semibold text-sm transition-all hover:scale-[1.02] disabled:opacity-50 flex items-center justify-center" style={{ background: "var(--primary-fill)" }}>
                 {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : "Save Campaign"}
               </button>
             </div>

@@ -120,7 +120,7 @@ export default function HotelStaffPage() {
         <button 
           onClick={() => setIsModalOpen(true)}
           className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-95 shadow-md"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           <Plus className="w-5 h-5" /> Add Kitchen Staff
         </button>
@@ -288,7 +288,7 @@ export default function HotelStaffPage() {
                 onClick={() => handleAction("assign_staff", targetUid)}
                 disabled={submitting || !targetUid}
                 className="flex-1 py-3 rounded-xl text-white font-semibold text-sm transition-all hover:scale-[1.02] disabled:opacity-50 flex items-center justify-center gap-2"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : "Grant Access"}
               </button>

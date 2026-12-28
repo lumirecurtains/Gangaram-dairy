@@ -98,7 +98,7 @@ export default function HotelReviewsPage() {
             type="button"
             onClick={loadReviews}
             className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             <RotateCcw className="w-4 h-4" />
             Retry

@@ -182,7 +182,7 @@ export function OTPLogin({ onSuccess }: { onSuccess?: () => void }) {
             onClick={sendOTP}
             disabled={loading || phone.length < 10}
             className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02] disabled:opacity-50 disabled:hover:scale-100"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <><span>Send OTP</span> <ArrowRight className="w-5 h-5" /></>}
           </button>
@@ -225,7 +225,7 @@ export function OTPLogin({ onSuccess }: { onSuccess?: () => void }) {
             onClick={verifyOTP}
             disabled={loading || otp.join("").length !== 6}
             className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02] disabled:opacity-50 disabled:hover:scale-100"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : "Verify & Login"}
           </button>

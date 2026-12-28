@@ -104,7 +104,7 @@ export const MenuItemCard = memo(function MenuItemCard({
         className={`inline-flex items-center justify-center min-h-[44px] px-5 rounded-xl text-sm font-semibold text-white transition-transform ${
           animating ? "animate-scale-bounce" : "hover:scale-105"
         } disabled:opacity-40 disabled:cursor-not-allowed`}
-        style={{ background: "var(--primary)" }}
+        style={{ background: "var(--primary-fill)" }}
         aria-label={
           orderingDisabled
             ? `Select delivery location to add ${name}`
@@ -119,7 +119,7 @@ export const MenuItemCard = memo(function MenuItemCard({
           type="button"
           onClick={() => (qty === 1 ? removeItem(itemId) : updateQty(itemId, qty - 1))}
           className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl flex items-center justify-center text-white transition-transform hover:scale-105 active:scale-95"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
           aria-label={`Decrease quantity of ${name}`}
         >
           <Minus className="w-4 h-4" aria-hidden="true" />
@@ -135,7 +135,7 @@ export const MenuItemCard = memo(function MenuItemCard({
           }}
           disabled={!isAvailable}
           className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl flex items-center justify-center text-white transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
           aria-label={`Increase quantity of ${name}`}
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
