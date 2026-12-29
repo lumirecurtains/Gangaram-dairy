@@ -103,7 +103,11 @@ export default function NotificationSettingsPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main id="main-content" className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 focus:outline-none"
+      >
         <div className="flex items-center gap-3 mb-6">
           <Link
             href="/profile"

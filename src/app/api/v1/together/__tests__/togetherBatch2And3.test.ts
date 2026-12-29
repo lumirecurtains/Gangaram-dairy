@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import fs from "node:fs";
+import path from "node:path";
 import { NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
+import { VegIndicator } from "@/lib/components/menu/DishCardShell";
 
 // ---- In-memory Firestore mock supporting doc(), collection(), get(), set(), create(), update(), runTransaction() ----
 
@@ -148,6 +153,7 @@ vi.mock("@/lib/api/verifyAuth", async () => {
 
 import { POST as createRoomPOST } from "../rooms/route";
 import { POST as joinRoomPOST } from "../rooms/[roomId]/join/route";
+import { POST as reclaimRoomPOST } from "../rooms/[roomId]/reclaim/route";
 import { GET as getRoomGET } from "../rooms/[roomId]/route";
 import { POST as actionRoomPOST } from "../rooms/[roomId]/actions/route";
 import {
@@ -157,6 +163,7 @@ import {
 } from "../../orders/[id]/partner-share/route";
 import { POST as partnerTrackPOST } from "../partner-track/route";
 import { resetLocalRateLimitCacheForTests } from "@/lib/together/roomServer";
+import { MAX_JSON_BODY_BYTES, resetAtomicL1CacheForTests } from "@/lib/security/rateLimiter";
 import { sanitizeSurpriseNote } from "@/lib/together/trackingMagic";
 
 function seedMerchantAndMenus(merchantId = "demo-merchant-1") {
@@ -186,6 +193,10 @@ function seedMerchantAndMenus(merchantId = "demo-merchant-1") {
   });
 }
 
+function makeClientKey(tag: string): string {
+  return `client_join_key_${tag}_0123456789abcdef0123456789`;
+}
+
 function makeJsonReq(url: string, method: string, body?: unknown, headers?: Record<string, string>) {
   return new NextRequest(url, {
     method,
@@ -203,6 +214,8 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     store.clear();
     forceTransactionError = false;
     resetLocalRateLimitCacheForTests();
+    resetAtomicL1CacheForTests();
+    process.env.TRUSTED_PROXY_HOPS = "1";
     delete process.env.TOGETHER_ENABLED;
     delete process.env.TOGETHER_MAX_ROOMS_PER_HOUR;
     delete process.env.TOGETHER_MAX_ROOMS_PER_IP_HOUR;
@@ -211,6 +224,7 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
   });
 
   afterEach(() => {
+    delete process.env.TRUSTED_PROXY_HOPS;
     delete process.env.TOGETHER_ENABLED;
     delete process.env.TOGETHER_MAX_ROOMS_PER_HOUR;
     delete process.env.TOGETHER_MAX_ROOMS_PER_IP_HOUR;
@@ -243,6 +257,7 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     const badJoinRes = await joinRoomPOST(
       makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
         joinToken: "wrong-token-00000000000000000000",
+        clientJoinKey: makeClientKey("intruder1"),
         displayName: "Intruder",
       }),
       { params: Promise.resolve({ roomId }) }
@@ -253,6 +268,7 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     const joinRes = await joinRoomPOST(
       makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
         joinToken,
+        clientJoinKey: makeClientKey("partner1"),
         displayName: "Diya",
       }),
       { params: Promise.resolve({ roomId }) }
@@ -364,6 +380,7 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
       const r = await joinRoomPOST(
         makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
           joinToken,
+          clientJoinKey: makeClientKey(`guest_${i}`),
           displayName: `Guest ${i}`,
         }),
         { params: Promise.resolve({ roomId }) }
@@ -375,6 +392,7 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     const fifth = await joinRoomPOST(
       makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
         joinToken,
+        clientJoinKey: makeClientKey("guest_5"),
         displayName: "Guest 5",
       }),
       { params: Promise.resolve({ roomId }) }
@@ -460,6 +478,7 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     const joinRes = await joinRoomPOST(
       makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
         joinToken,
+        clientJoinKey: makeClientKey("swipe_partner"),
         displayName: "Partner",
       }),
       { params: Promise.resolve({ roomId }) }
@@ -737,7 +756,7 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     );
     expect(expiredTrack.status).toBe(410);
 
-    // Restore expiry, then revoke via owner DELETE -> returns 403/410
+    // Restore expiry, then revoke via owner DELETE -> keeps tokenHash + sets docType & ttlAt (TWP-011)
     storedShare.expiresAt = Timestamp.fromMillis(Date.now() + 60_000);
     const revokeRes = await partnerShareDELETE(
       makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "DELETE"),
@@ -745,17 +764,607 @@ describe("/together Batch 2 & Batch 3 — Security, Quota & Privacy Suite", () =
     );
     expect(revokeRes.status).toBe(200);
 
+    const shareAfterRevoke = store.get(`orders/${orderId}/private/partnerShare`)!;
+    expect(typeof shareAfterRevoke.tokenHash).toBe("string");
+    expect(shareAfterRevoke.docType).toBe("partnerShare");
+    expect(shareAfterRevoke.ttlAt).toBeInstanceOf(Timestamp);
+
     const statusAfterRevoke = await partnerShareGET(
       makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "GET"),
       { params: Promise.resolve({ id: orderId }) }
     );
     expect((await statusAfterRevoke.json()).active).toBe(false);
 
+    // TWP-011: Genuine revoked token returns 410 PARTNER_TOKEN_REVOKED
     const revokedTrack = await partnerTrackPOST(
       makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
         token: shareToken,
       })
     );
-    expect(revokedTrack.status).toBe(403);
+    expect(revokedTrack.status).toBe(410);
+    expect((await revokedTrack.json()).code).toBe("PARTNER_TOKEN_REVOKED");
+
+    // TWP-011: Forged token against the SAME revoked share returns 403 INVALID_PARTNER_TOKEN (no revocation oracle)
+    const forgedAgainstRevoked = await partnerTrackPOST(
+      makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
+        token: `${orderId}.forged-secret-000000000000000000000000000`,
+      })
+    );
+    expect(forgedAgainstRevoked.status).toBe(403);
+    expect((await forgedAgainstRevoked.json()).code).toBe("INVALID_PARTNER_TOKEN");
+  });
+
+  it("enforces Part 2B 16 KiB body cap (413), atomic rate limits (429 + Retry-After >= 1 & 503 fail-closed), and /track/partner sessionStorage + Refresh gating (TWP-003, TWP-005, TWP-011, AUD-18b)", async () => {
+    const orderId = "order_partner_rl_1";
+    store.set(`orders/${orderId}`, {
+      userId: "customer-owner-1",
+      merchantId: "demo-merchant-1",
+      status: "preparing",
+      updatedAt: Timestamp.now(),
+    });
+
+    // 1. 16 KiB body cap on partner-share POST & partner-track POST -> 413 PAYLOAD_TOO_LARGE
+    const hugeBody = { surpriseNote: "a".repeat(MAX_JSON_BODY_BYTES + 256) };
+    const share413 = await partnerSharePOST(
+      makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "POST", hugeBody),
+      { params: Promise.resolve({ id: orderId }) }
+    );
+    expect(share413.status).toBe(413);
+    expect((await share413.json()).code).toBe("PAYLOAD_TOO_LARGE");
+
+    const track413 = await partnerTrackPOST(
+      makeJsonReq("http://localhost/api/v1/together/partner-track", "POST", {
+        token: "x".repeat(MAX_JSON_BODY_BYTES + 256),
+      })
+    );
+    expect(track413.status).toBe(413);
+    expect((await track413.json()).code).toBe("PAYLOAD_TOO_LARGE");
+
+    // 2. partner-share enforces atomic per-UID limit (20/hr) -> 21st returns 429 UID_RATE_LIMITED with Retry-After >= 1
+    for (let i = 0; i < 20; i++) {
+      const r = await partnerSharePOST(
+        makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "POST", {}),
+        { params: Promise.resolve({ id: orderId }) }
+      );
+      expect(r.status).toBe(201);
+    }
+    const share429 = await partnerSharePOST(
+      makeJsonReq(`http://localhost/api/v1/orders/${orderId}/partner-share`, "POST", {}),
+      { params: Promise.resolve({ id: orderId }) }
+    );
+    expect(share429.status).toBe(429);
+    expect((await share429.json()).code).toBe("UID_RATE_LIMITED");
+    expect(Number(share429.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(share429.headers.get("cache-control")).toContain("no-store");
+
+    // 3. partner-track fails closed with 503 QUOTA_CHECK_FAILED on Firestore failure
+    forceTransactionError = true;
+    const track503 = await partnerTrackPOST(
+      makeJsonReq(
+        "http://localhost/api/v1/together/partner-track",
+        "POST",
+        { token: `${orderId}.some-token-00000000000000000000000` },
+        { "x-forwarded-for": "198.51.100.88" }
+      )
+    );
+    expect(track503.status).toBe(503);
+    expect((await track503.json()).code).toBe("QUOTA_CHECK_FAILED");
+
+    // 4. /track/partner page persists #t= to sessionStorage BEFORE history.replaceState,
+    //    hydrates on reload, listens to hashchange, clears on 403/410, and gates Refresh Status on token && data && !error
+    const partnerPageSource = fs.readFileSync(
+      path.join(process.cwd(), "src/app/track/partner/page.tsx"),
+      "utf8"
+    );
+    expect(partnerPageSource).toContain('const PARTNER_TRACK_STORAGE_KEY = "gangaram_partner_track_token"');
+    const persistIdx = partnerPageSource.indexOf("writeStoredPartnerToken(fromHash)");
+    const scrubIdx = partnerPageSource.indexOf('window.history.replaceState(null, "", window.location.pathname)');
+    expect(persistIdx).toBeGreaterThan(-1);
+    expect(scrubIdx).toBeGreaterThan(persistIdx);
+    expect(partnerPageSource).toContain('window.addEventListener("hashchange", handleHashChange)');
+    expect(partnerPageSource).toContain("res.status === 403 || res.status === 410");
+    expect(partnerPageSource).toContain("clearStoredPartnerToken()");
+    expect(partnerPageSource).toContain("Boolean(token && data && !error)");
+  });
+
+  it("Part 2C (AUD-04, AUD-09, AUD-17c, AUD-18a, AUD-18b, TWP-003): verified-guest Step 4 ordering, shared-NAT 300/hr, 16 KiB caps, host 30/30 moderation exemption, reclaim allowlist, and room page guards", async () => {
+    const createRes = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", {
+        merchantId: "demo-merchant-1",
+        hostName: "Aarav",
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    const roomId: string = created.room.roomId;
+    const host = created.guestCredentials;
+
+    const guestKey = makeClientKey("part2c_guest");
+    const joinRes = await joinRoomPOST(
+      makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
+        joinToken: created.joinToken,
+        clientJoinKey: guestKey,
+        displayName: "Diya",
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(joinRes.status).toBe(200);
+    const guest = (await joinRes.json()).guestCredentials;
+
+    // 1. AUD-04: 20 GET requests rotating arbitrary x-together-guest-id with forged tokens -> 403 with 0 per-guest counter docs written!
+    for (let i = 0; i < 20; i++) {
+      const forged = await getRoomGET(
+        new NextRequest(`http://localhost/api/v1/together/rooms/${roomId}`, {
+          headers: {
+            "x-forwarded-for": `198.51.100.${i + 10}`,
+            "x-together-guest-id": `forged_guest_${i}`,
+            "x-together-guest-token": "forged_token_000000000000000000000",
+          },
+        }),
+        { params: Promise.resolve({ roomId }) }
+      );
+      expect(forged.status).toBe(403);
+    }
+    const guestCounterDocs = [...store.keys()].filter((k) =>
+      k.includes("together_room-read_guest_guest_")
+    );
+    expect(guestCounterDocs).toHaveLength(0);
+
+    // Valid verified guest writes [guestRef] only and hits L1 15/min burst on 16th call
+    resetAtomicL1CacheForTests();
+    for (let i = 0; i < 15; i++) {
+      const okGet = await getRoomGET(
+        new NextRequest(`http://localhost/api/v1/together/rooms/${roomId}`, {
+          headers: {
+            "x-forwarded-for": `198.51.100.${i + 50}`,
+            "x-together-guest-id": guest.guestId,
+            "x-together-guest-token": guest.guestToken,
+          },
+        }),
+        { params: Promise.resolve({ roomId }) }
+      );
+      expect(okGet.status).toBe(200);
+    }
+    const burstGuest = await getRoomGET(
+      new NextRequest(`http://localhost/api/v1/together/rooms/${roomId}`, {
+        headers: {
+          "x-forwarded-for": "198.51.100.200",
+          "x-together-guest-id": guest.guestId,
+          "x-together-guest-token": guest.guestToken,
+        },
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(burstGuest.status).toBe(429);
+    expect((await burstGuest.json()).code).toBe("BURST_RATE_LIMITED");
+    expect(Number(burstGuest.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+
+    // 2. AUD-09: Shared-NAT proof (1 IP, 240 GET/hr <= 300/hr passes; 301st GET/hr -> 429 IP_RATE_LIMITED + Retry-After >= 1)
+    resetAtomicL1CacheForTests();
+    const natIp = "203.0.113.77";
+    const { hashClientIpKey } = await import("@/lib/security/clientIp");
+    const { formatUtcHourBucket } = await import("@/lib/security/rateLimiter");
+    const bucket = formatUtcHourBucket(Date.now());
+    const natIpHash = hashClientIpKey(natIp, "together:rooms:read");
+    const natDocKey = `rateLimitCounters/together_rooms_read_ip_${natIpHash}_${bucket}`;
+
+    // Pre-seed NAT IP at 239 (representing 3 concurrent 4-member rooms = 240 GET/hr total) -> 240th succeeds!
+    store.set(natDocKey, { count: 239 });
+    const nat240 = await getRoomGET(
+      new NextRequest(`http://localhost/api/v1/together/rooms/${roomId}`, {
+        headers: {
+          "x-forwarded-for": natIp,
+          "x-together-guest-id": host.guestId,
+          "x-together-guest-token": host.guestToken,
+        },
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(nat240.status).toBe(200);
+
+    // At 300 -> 301st GET/hr returns 429 IP_RATE_LIMITED with clamped Retry-After >= 1
+    store.set(natDocKey, { count: 300 });
+    const nat301 = await getRoomGET(
+      new NextRequest(`http://localhost/api/v1/together/rooms/${roomId}`, {
+        headers: {
+          "x-forwarded-for": natIp,
+          "x-together-guest-id": host.guestId,
+          "x-together-guest-token": host.guestToken,
+        },
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(nat301.status).toBe(429);
+    expect((await nat301.json()).code).toBe("IP_RATE_LIMITED");
+    expect(Number(nat301.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+
+    // 3. AUD-18b: 16 KiB body cap (413 PAYLOAD_TOO_LARGE) across POST /rooms, /join, /reclaim, /actions
+    const huge = { pad: "x".repeat(MAX_JSON_BODY_BYTES + 128) };
+    expect(
+      (await createRoomPOST(makeJsonReq("http://localhost/api/v1/together/rooms", "POST", huge))).status
+    ).toBe(413);
+    expect(
+      (
+        await joinRoomPOST(
+          makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", huge),
+          { params: Promise.resolve({ roomId }) }
+        )
+      ).status
+    ).toBe(413);
+    expect(
+      (
+        await reclaimRoomPOST(
+          makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/reclaim`, "POST", huge),
+          { params: Promise.resolve({ roomId }) }
+        )
+      ).status
+    ).toBe(413);
+    expect(
+      (
+        await actionRoomPOST(
+          makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/actions`, "POST", huge, {
+            "x-together-guest-id": host.guestId,
+            "x-together-guest-token": host.guestToken,
+          }),
+          { params: Promise.resolve({ roomId }) }
+        )
+      ).status
+    ).toBe(413);
+
+    // 4. AUD-17c: Strict 4-key allowlist on POST /reclaim ignores injected role:"host" / memberCount:1
+    const reclaimRes = await reclaimRoomPOST(
+      makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/reclaim`, "POST", {
+        guestId: guest.guestId,
+        clientJoinKey: guestKey,
+        recoveryToken: guest.recoveryToken,
+        role: "host",
+        memberCount: 1,
+        recoveryGeneration: 999,
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(reclaimRes.status).toBe(200);
+    const reclaimedJson = await reclaimRes.json();
+    expect(reclaimedJson.guestCredentials.role).toBe("guest");
+    expect(reclaimedJson.guestCredentials.recoveryGeneration).toBe(2);
+    expect(store.get(`togetherRooms/${roomId}`)?.memberCount).toBe(2);
+    const updatedGuest = reclaimedJson.guestCredentials;
+
+    // 5. AUD-18a: Host moderation exemption at actionCount === 30/30
+    store.get(`togetherRooms/${roomId}`)!.actionCount = 30;
+    const guestRemoveFail = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "non_host_remove_0001", type: "REMOVE_GUEST", targetGuestId: host.guestId },
+        { "x-together-guest-id": updatedGuest.guestId, "x-together-guest-token": updatedGuest.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(guestRemoveFail.status).toBe(403);
+    expect((await guestRemoveFail.json()).code).toBe("HOST_ONLY_ACTION");
+
+    // Host REMOVE_GUEST succeeds at 30/30 and evicts guest (subsequent GET -> 403 NOT_ROOM_MEMBER)
+    const hostRemove = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "host_remove_at_30_01", type: "REMOVE_GUEST", targetGuestId: updatedGuest.guestId },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(hostRemove.status).toBe(200);
+    const evictedGet = await getRoomGET(
+      new NextRequest(`http://localhost/api/v1/together/rooms/${roomId}`, {
+        headers: {
+          "x-forwarded-for": "198.51.100.210",
+          "x-together-guest-id": updatedGuest.guestId,
+          "x-together-guest-token": updatedGuest.guestToken,
+        },
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(evictedGet.status).toBe(403);
+    expect((await evictedGet.json()).code).toBe("NOT_ROOM_MEMBER");
+
+    // Host CLOSE_ROOM succeeds at 30/30 -> GET / join / reclaim / actions all return 410 ROOM_CLOSED
+    const hostClose = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "host_close_at_30_001", type: "CLOSE_ROOM" },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(hostClose.status).toBe(200);
+
+    const closedGet = await getRoomGET(
+      new NextRequest(`http://localhost/api/v1/together/rooms/${roomId}`, {
+        headers: {
+          "x-forwarded-for": "198.51.100.211",
+          "x-together-guest-id": host.guestId,
+          "x-together-guest-token": host.guestToken,
+        },
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(closedGet.status).toBe(410);
+    expect((await closedGet.json()).code).toBe("ROOM_CLOSED");
+
+    const closedJoin = await joinRoomPOST(
+      makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/join`, "POST", {
+        joinToken: created.joinToken,
+        clientJoinKey: makeClientKey("after_close"),
+        displayName: "Late",
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(closedJoin.status).toBe(410);
+    expect((await closedJoin.json()).code).toBe("ROOM_CLOSED");
+
+    const closedReclaim = await reclaimRoomPOST(
+      makeJsonReq(`http://localhost/api/v1/together/rooms/${roomId}/reclaim`, "POST", {
+        guestId: updatedGuest.guestId,
+        clientJoinKey: guestKey,
+        recoveryToken: updatedGuest.recoveryToken,
+      }),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(closedReclaim.status).toBe(410);
+    expect((await closedReclaim.json()).code).toBe("ROOM_CLOSED");
+
+    const closedAction = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "action_after_close_1", type: "ADD_ITEM", itemId: "dish-1", qty: 1 },
+        { "x-together-guest-id": host.guestId, "x-together-guest-token": host.guestToken }
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(closedAction.status).toBe(410);
+    expect((await closedAction.json()).code).toBe("ROOM_CLOSED");
+
+    // 6. TWP-003 & AUD-06/15 room page static contract checks
+    const roomPageSource = fs.readFileSync(
+      path.join(process.cwd(), "src/app/together/room/[roomId]/page.tsx"),
+      "utf8"
+    );
+    expect(roomPageSource).toContain('if (sp.has("join"))');
+    expect(roomPageSource).toContain("setQueryJoinRejected(true)");
+    const pendingWriteIdx = roomPageSource.indexOf("writePendingJoinToken(roomId, fragmentToken)");
+    const hashScrubIdx = roomPageSource.indexOf('window.history.replaceState(null, "", window.location.pathname)');
+    expect(pendingWriteIdx).toBeGreaterThan(-1);
+    expect(hashScrubIdx).toBeGreaterThan(pendingWriteIdx);
+    expect(roomPageSource).toContain('window.addEventListener("hashchange", handleHashChange)');
+    expect(roomPageSource).toContain('session?.role !== "host" || !session.joinToken');
+    expect(roomPageSource).toContain("Host Session Ended");
+    expect(roomPageSource).toContain('recoveryDurability === "tab_only"');
+    expect(roomPageSource).toContain('recoveryDurability === "memory_only"');
+    expect(roomPageSource).toContain("Retry Storage Check");
+    expect(roomPageSource).toContain("participants");
+    // Stale recovery trap fix: clears reclaimCandidate, durableIdentity, and calls clearRoomIdentity on 403 recovery rejection
+    expect(roomPageSource).toContain('data.code === "INVALID_RECOVERY_CREDENTIAL"');
+    expect(roomPageSource).toContain('data.code === "HOST_RECLAIM_FORBIDDEN"');
+    expect(roomPageSource).toContain("setReclaimCandidate(null)");
+    expect(roomPageSource).toContain("setDurableIdentity(null)");
+    expect(roomPageSource).toContain("setInMemoryRoomSession(roomId, probed)");
+  });
+
+  it("Batch 3 (TWP-006, TWP-007, TWP-009): backward-compatible ADD_ITEM set/increment + strict allowlist, SWIPE_BATCH unavailableItemIds, VegIndicator, and UI contracts", async () => {
+    const createRes = await createRoomPOST(
+      makeJsonReq("http://localhost/api/v1/together/rooms", "POST", {
+        merchantId: "demo-merchant-1",
+        hostName: "Aarav",
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    const roomId: string = created.room.roomId;
+    const host = created.guestCredentials;
+    const hostHeaders = {
+      "x-together-guest-id": host.guestId,
+      "x-together-guest-token": host.guestToken,
+    };
+
+    // 1. Legacy ADD_ITEM (omitted mode) sets exact qty (default 1, or explicit qty) — NEVER increments on repeat
+    const legacy1 = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_legacy_set_00001", type: "ADD_ITEM", itemId: "dish-1" },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(legacy1.status).toBe(200);
+    expect((await legacy1.json()).room.items[0].qty).toBe(1);
+
+    const legacyRepeat = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_legacy_set_00002", type: "ADD_ITEM", itemId: "dish-1" },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(legacyRepeat.status).toBe(200);
+    expect((await legacyRepeat.json()).room.items[0].qty).toBe(1);
+
+    // 2. Explicit mode: "increment" increments 1 -> 2, and overflow > 10 returns 400 MAX_ITEM_QTY_EXCEEDED
+    const inc1 = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_increment_000001", type: "ADD_ITEM", itemId: "dish-1", mode: "increment", delta: 1 },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(inc1.status).toBe(200);
+    expect((await inc1.json()).room.items[0].qty).toBe(2);
+
+    const incOverflow = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_increment_over01", type: "ADD_ITEM", itemId: "dish-1", mode: "increment", delta: 9 },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(incOverflow.status).toBe(400);
+    expect((await incOverflow.json()).code).toBe("MAX_ITEM_QTY_EXCEEDED");
+
+    // 3. Explicit mode: "set" updates qty cleanly (2 -> 5) and REMOVE_ITEM removes it
+    const explicitSet = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_explicit_set_001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 5 },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(explicitSet.status).toBe(200);
+    expect((await explicitSet.json()).room.items[0].qty).toBe(5);
+
+    const removeOk = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        { actionId: "b3_remove_item_0001", type: "REMOVE_ITEM", itemId: "dish-1" },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(removeOk.status).toBe(200);
+    expect((await removeOk.json()).room.items).toHaveLength(0);
+
+    // 4. Reject invalid mode, invalid qty/delta, conflicting qty+delta, and unknown top-level keys
+    const invalidCases: Array<{ payload: Record<string, unknown>; expectedCode: string }> = [
+      {
+        payload: { actionId: "b3_bad_mode_0000001", type: "ADD_ITEM", itemId: "dish-1", mode: "multiply", qty: 2 },
+        expectedCode: "INVALID_ADD_MODE",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_zero0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 0 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_neg00001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: -1 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_frac0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 1.5 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_over0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 11 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_qty_str00001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: "bad" },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_conflict_set0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 1, delta: 1 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_conflict_inc0001", type: "ADD_ITEM", itemId: "dish-1", mode: "increment", qty: 1, delta: 1 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_bad_delta_000001", type: "ADD_ITEM", itemId: "dish-1", mode: "increment", delta: 0 },
+        expectedCode: "INVALID_QTY",
+      },
+      {
+        payload: { actionId: "b3_unknown_key_0001", type: "ADD_ITEM", itemId: "dish-1", mode: "set", qty: 1, ourPrice: 0 },
+        expectedCode: "UNKNOWN_ACTION_FIELDS",
+      },
+    ];
+    for (const tc of invalidCases) {
+      const r = await actionRoomPOST(
+        makeJsonReq(
+          `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+          "POST",
+          tc.payload,
+          hostHeaders
+        ),
+        { params: Promise.resolve({ roomId }) }
+      );
+      expect(r.status, tc.expectedCode).toBe(400);
+      expect(r.headers.get("cache-control")).toContain("no-store");
+      expect((await r.json()).code).toBe(tc.expectedCode);
+    }
+
+    // 5. SWIPE_BATCH returns HTTP 400 with exact unavailableItemIds collecting ALL unavailable items (no short-circuit)
+    store.get("merchants/demo-merchant-1/menus/dish-2")!.isAvailable = false;
+    store.get("merchants/demo-merchant-1/menus/dish-4")!.isAvailable = false;
+    const swipeErr = await actionRoomPOST(
+      makeJsonReq(
+        `http://localhost/api/v1/together/rooms/${roomId}/actions`,
+        "POST",
+        {
+          actionId: "b3_swipe_unavail_01",
+          type: "SWIPE_BATCH",
+          swipes: [
+            { itemId: "dish-1", decision: "like" },
+            { itemId: "dish-2", decision: "like" },
+            { itemId: "dish-3", decision: "pass" },
+            { itemId: "dish-4", decision: "like" },
+            { itemId: "dish-5", decision: "pass" },
+          ],
+        },
+        hostHeaders
+      ),
+      { params: Promise.resolve({ roomId }) }
+    );
+    expect(swipeErr.status).toBe(400);
+    const swipeErrJson = await swipeErr.json();
+    expect(swipeErrJson.code).toBe("ITEM_UNAVAILABLE_OR_WRONG_MERCHANT");
+    expect(swipeErrJson.unavailableItemIds).toEqual(["dish-2", "dish-4"]);
+
+    // 6. Reusable VegIndicator renders accessible Vegetarian / Non-vegetarian markers
+    const vegHtml = renderToStaticMarkup(React.createElement(VegIndicator, { veg: true }));
+    const nonVegHtml = renderToStaticMarkup(React.createElement(VegIndicator, { veg: false }));
+    expect(vegHtml).toContain('aria-label="Vegetarian"');
+    expect(nonVegHtml).toContain('aria-label="Non-vegetarian"');
+
+    // 7. UI contract checks for /together (TWP-006 & TWP-007) and /together/room/[roomId] (TWP-009)
+    const togetherPageSource = fs.readFileSync(
+      path.join(process.cwd(), "src/app/together/page.tsx"),
+      "utf8"
+    );
+    expect(togetherPageSource).toContain('viewBox="0 0 240 240"');
+    expect(togetherPageSource).toContain("buildWheelSliceGeometry(activeWheelLabels)");
+    expect(togetherPageSource).toContain("spinTimerRef");
+    expect(togetherPageSource).toContain("spinGenerationRef");
+    expect(togetherPageSource).toContain("(prefers-reduced-motion: reduce)");
+    expect(togetherPageSource).toContain("validateSplitTotalInput(customSplitTotal, activeCartGrandTotal)");
+    expect(togetherPageSource).toContain("Using your current cart total");
+    expect(togetherPageSource).toContain("Using ₹499 sample total");
+    expect(togetherPageSource).toContain("for whole-rupee UPI split.");
+
+    const roomPageSource = fs.readFileSync(
+      path.join(process.cwd(), "src/app/together/room/[roomId]/page.tsx"),
+      "utf8"
+    );
+    expect(roomPageSource).toContain('mode: "increment", delta: 1');
+    expect(roomPageSource).toContain('mode: "set"');
+    expect(roomPageSource).toContain("min-h-[44px] min-w-[44px]");
+    expect(roomPageSource).toContain("together_room_swipes_");
+    expect(roomPageSource).toContain("unavailableItemIds");
+    expect(roomPageSource).toContain("Removed unavailable dish from swipe batch");
+    expect(roomPageSource).toContain("Matches appear when 2+ guests like a dish");
+    expect(roomPageSource).not.toContain("Matches show only when both like");
+    expect(roomPageSource).toContain("<SafeFoodImage");
+    expect(roomPageSource).toContain("<VegIndicator");
+    expect(roomPageSource).toContain('touchAction: "pan-y"');
+    expect(roomPageSource).toContain("onPointerDown={handleSwipePointerDown}");
   });
 });

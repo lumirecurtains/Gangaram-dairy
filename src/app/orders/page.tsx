@@ -42,7 +42,7 @@ export default function MyOrdersPage() {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      router.push("/login?redirect=/orders");
+      router.replace("/login?redirect=" + encodeURIComponent("/orders"));
     }
   }, [user, authLoading, router]);
 
@@ -121,10 +121,22 @@ export default function MyOrdersPage() {
     return result;
   }, [orders, statusFilter, search]);
 
-  if (authLoading) {
+  if (authLoading || !user) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} />
+      <div className="min-h-screen flex flex-col">
+        <Navbar />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
+          <div className="flex flex-col items-center gap-3" role="status">
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {authLoading ? "Checking your session..." : "Redirecting to login..."}
+            </p>
+          </div>
+        </main>
       </div>
     );
   }
@@ -193,7 +205,7 @@ export default function MyOrdersPage() {
                   <Link
                     href="/"
                     className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]"
-                    style={{ background: "var(--primary)" }}
+                    style={{ background: "var(--primary-fill)" }}
                   >
                     Browse Menu
                   </Link>
@@ -205,7 +217,7 @@ export default function MyOrdersPage() {
                       setSearch("");
                     }}
                     className="inline-flex items-center justify-center min-h-[44px] gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]"
-                    style={{ background: "var(--primary)" }}
+                    style={{ background: "var(--primary-fill)" }}
                   >
                     Clear Filters
                   </button>

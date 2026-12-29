@@ -10,9 +10,12 @@ import {
   useEffect,
   type ReactNode,
 } from "react";
+import { showToast } from "@/lib/components/common/Toast";
 
 export const CART_STORAGE_KEY = "gangaram_cart";
 export const CART_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const MAX_CART_ITEM_QTY = 99;
+export const MAX_CART_DISTINCT_ITEMS = 50;
 
 export interface CartItem {
   itemId: string;
@@ -26,7 +29,25 @@ export interface CartItem {
   veg?: boolean;
 }
 
-export type MerchantSwitchSource = "single_item" | "craving_pair" | "reorder";
+export type MerchantSwitchSource =
+  | "single_item"
+  | "craving_pair"
+  | "reorder"
+  | "location_switch"
+  | "room_checkout";
+
+export interface PendingSwitchRemovedItem {
+  itemId: string;
+  name: string;
+  reason: string;
+}
+
+export interface PendingSwitchPriceChange {
+  itemId: string;
+  name: string;
+  oldPrice: number;
+  newPrice: number;
+}
 
 export interface PendingMerchantSwitch {
   requestId: string;
@@ -38,6 +59,8 @@ export interface PendingMerchantSwitch {
   existingMerchantName: string;
   existingItemCount: number;
   createdAtMs: number;
+  removedItems?: PendingSwitchRemovedItem[];
+  priceChanges?: PendingSwitchPriceChange[];
 }
 
 export interface CartState {
@@ -64,6 +87,16 @@ export type CartAction =
       requestId: string;
       nowMs: number;
     }
+  | {
+      type: "QUEUE_LOCATION_BRANCH_SWITCH";
+      targetMerchantId: string;
+      targetMerchantName: string;
+      validItems: CartItem[];
+      removedItems: PendingSwitchRemovedItem[];
+      priceChanges: PendingSwitchPriceChange[];
+      requestId: string;
+      nowMs: number;
+    }
   | { type: "CONFIRM_MERCHANT_SWITCH"; requestId: string }
   | { type: "CANCEL_MERCHANT_SWITCH"; requestId?: string }
   | { type: "UPDATE_QTY"; itemId: string; qty: number }
@@ -86,39 +119,131 @@ export const INITIAL_CART_STATE: CartState = {
   hydrated: false,
 };
 
-function normalizeQty(rawQty: unknown): number {
+export interface CartLimitAdjustment {
+  clampedQtyItems: Array<{
+    itemId: string;
+    name: string;
+    requestedQty: number;
+    appliedQty: number;
+  }>;
+  droppedDistinctItems: Array<{
+    itemId: string;
+    name: string;
+  }>;
+}
+
+function normalizePositiveQty(rawQty: unknown): number {
   const n = Math.floor(Number(rawQty));
   return Number.isFinite(n) && n >= 1 ? n : 1;
 }
 
+function normalizeQty(rawQty: unknown): number {
+  return Math.min(MAX_CART_ITEM_QTY, normalizePositiveQty(rawQty));
+}
+
 /**
- * Normalizes quantities to integers >= 1 and merges duplicate itemIds
- * within a batch by summing their quantities.
+ * Normalizes quantities to integers in [1, MAX_CART_ITEM_QTY], merges duplicate
+ * itemIds by summing quantities (clamping at MAX_CART_ITEM_QTY), and enforces
+ * MAX_CART_DISTINCT_ITEMS — returning both the normalized items and any limit adjustments.
  */
-export function normalizeCartItems(rawItems: ReadonlyArray<CartItem>): CartItem[] {
+export function normalizeCartItemsWithLimits(
+  rawItems: ReadonlyArray<CartItem>
+): { items: CartItem[]; adjustment: CartLimitAdjustment } {
   const merged: CartItem[] = [];
   const indexById = new Map<string, number>();
+  const clampedById = new Map<
+    string,
+    { itemId: string; name: string; requestedQty: number; appliedQty: number }
+  >();
+  const droppedById = new Map<string, { itemId: string; name: string }>();
 
   for (const item of rawItems) {
     if (!item || typeof item.itemId !== "string" || !item.itemId.trim()) continue;
-    const qty = normalizeQty(item.qty);
+    const rawQty = normalizePositiveQty(item.qty);
     const existingIdx = indexById.get(item.itemId);
+
     if (existingIdx !== undefined) {
       const prev = merged[existingIdx];
+      const combined = prev.qty + rawQty;
+      const capped = Math.min(MAX_CART_ITEM_QTY, combined);
+      if (combined > MAX_CART_ITEM_QTY) {
+        const priorClamp = clampedById.get(item.itemId);
+        const requestedQty = priorClamp
+          ? Math.max(priorClamp.requestedQty, combined)
+          : combined;
+        clampedById.set(item.itemId, {
+          itemId: item.itemId,
+          name: item.name || prev.name,
+          requestedQty,
+          appliedQty: MAX_CART_ITEM_QTY,
+        });
+      }
       merged[existingIdx] = {
         ...prev,
         ...item,
-        qty: prev.qty + qty,
+        qty: capped,
         veg: item.veg !== undefined ? item.veg : prev.veg,
         imageUrl: item.imageUrl !== undefined ? item.imageUrl : prev.imageUrl,
       };
+    } else if (merged.length >= MAX_CART_DISTINCT_ITEMS) {
+      if (!droppedById.has(item.itemId)) {
+        droppedById.set(item.itemId, { itemId: item.itemId, name: item.name });
+      }
     } else {
+      const capped = Math.min(MAX_CART_ITEM_QTY, rawQty);
+      if (rawQty > MAX_CART_ITEM_QTY) {
+        clampedById.set(item.itemId, {
+          itemId: item.itemId,
+          name: item.name,
+          requestedQty: rawQty,
+          appliedQty: MAX_CART_ITEM_QTY,
+        });
+      }
       indexById.set(item.itemId, merged.length);
-      merged.push({ ...item, qty });
+      merged.push({ ...item, qty: capped });
     }
   }
 
-  return merged;
+  return {
+    items: merged,
+    adjustment: {
+      clampedQtyItems: Array.from(clampedById.values()),
+      droppedDistinctItems: Array.from(droppedById.values()),
+    },
+  };
+}
+
+/**
+ * Formats a concise user-facing warning when cart resource caps clamp quantities
+ * or drop distinct items beyond MAX_CART_DISTINCT_ITEMS.
+ */
+export function formatCartLimitNotice(adjustment: CartLimitAdjustment): string | null {
+  const clampedCount = adjustment.clampedQtyItems.length;
+  const droppedCount = adjustment.droppedDistinctItems.length;
+
+  if (clampedCount === 0 && droppedCount === 0) return null;
+
+  if (clampedCount > 0 && droppedCount > 0) {
+    return `Cart limits applied: capped ${clampedCount} item${clampedCount === 1 ? "" : "s"} at qty ${MAX_CART_ITEM_QTY} and skipped ${droppedCount} extra item${droppedCount === 1 ? "" : "s"} (max ${MAX_CART_DISTINCT_ITEMS} distinct items).`;
+  }
+
+  if (clampedCount > 0) {
+    const label =
+      clampedCount === 1
+        ? adjustment.clampedQtyItems[0].name
+        : `${clampedCount} items`;
+    return `Maximum quantity is ${MAX_CART_ITEM_QTY} per item — adjusted quantity for ${label}.`;
+  }
+
+  return `Cart limit is ${MAX_CART_DISTINCT_ITEMS} distinct items — ${droppedCount} extra item${droppedCount === 1 ? "" : "s"} could not be added.`;
+}
+
+/**
+ * Normalizes quantities to integers in [1, MAX_CART_ITEM_QTY], merges duplicate
+ * itemIds within a batch by summing their quantities, and enforces MAX_CART_DISTINCT_ITEMS.
+ */
+export function normalizeCartItems(rawItems: ReadonlyArray<CartItem>): CartItem[] {
+  return normalizeCartItemsWithLimits(rawItems).items;
 }
 
 function mergeCartItemLists(
@@ -223,6 +348,32 @@ export function cartReducer(state: CartState, action: CartAction): CartState {
           existingMerchantName: state.merchantName || "your current restaurant",
           existingItemCount: countTotalItems(state.items),
           createdAtMs: action.nowMs,
+        },
+      };
+    }
+
+    case "QUEUE_LOCATION_BRANCH_SWITCH": {
+      if (state.items.length === 0 || !state.merchantId) {
+        return state;
+      }
+      if (state.merchantId === action.targetMerchantId) {
+        return { ...state, pendingSwitch: null };
+      }
+      const normalized = normalizeCartItems(action.validItems);
+      return {
+        ...state,
+        pendingSwitch: {
+          requestId: action.requestId,
+          source: "location_switch",
+          targetMerchantId: action.targetMerchantId,
+          targetMerchantName: action.targetMerchantName,
+          incomingItems: normalized,
+          existingMerchantId: state.merchantId,
+          existingMerchantName: state.merchantName || "your current branch",
+          existingItemCount: countTotalItems(state.items),
+          createdAtMs: action.nowMs,
+          removedItems: action.removedItems,
+          priceChanges: action.priceChanges,
         },
       };
     }
@@ -404,6 +555,13 @@ interface CartContextType {
     merchantName: string,
     source?: MerchantSwitchSource
   ) => AddItemsOutcome;
+  queueLocationBranchSwitch: (params: {
+    targetMerchantId: string;
+    targetMerchantName: string;
+    validItems: CartItem[];
+    removedItems: PendingSwitchRemovedItem[];
+    priceChanges: PendingSwitchPriceChange[];
+  }) => string | null;
   confirmMerchantSwitch: (requestId: string) => boolean;
   cancelMerchantSwitch: (requestId?: string) => void;
   removeItem: (itemId: string) => void;
@@ -507,6 +665,25 @@ export function CartProvider({ children }: { children: ReactNode }) {
       });
 
       if (next === prev) return "noop";
+
+      const isSameMerchantMerge =
+        prev.items.length > 0 && Boolean(prev.merchantId) && prev.merchantId === mId;
+      const isCoalescedPendingSwitch =
+        prev.pendingSwitch !== null && prev.pendingSwitch.targetMerchantId === mId;
+
+      const limitSourceItems = isSameMerchantMerge
+        ? [...prev.items, ...incomingItems]
+        : isCoalescedPendingSwitch && prev.pendingSwitch
+          ? [...prev.pendingSwitch.incomingItems, ...incomingItems]
+          : incomingItems;
+
+      const limitNotice = formatCartLimitNotice(
+        normalizeCartItemsWithLimits(limitSourceItems).adjustment
+      );
+      if (limitNotice) {
+        showToast(limitNotice, "warning");
+      }
+
       if (next.pendingSwitch && next.pendingSwitch.requestId === requestId) {
         return "pending_switch";
       }
@@ -520,6 +697,34 @@ export function CartProvider({ children }: { children: ReactNode }) {
       return addItems([item], mId, mName, "single_item");
     },
     [addItems]
+  );
+
+  const queueLocationBranchSwitch = useCallback(
+    (params: {
+      targetMerchantId: string;
+      targetMerchantName: string;
+      validItems: CartItem[];
+      removedItems: PendingSwitchRemovedItem[];
+      priceChanges: PendingSwitchPriceChange[];
+    }): string | null => {
+      const requestId = createSwitchRequestId();
+      const nowMs = Date.now();
+      const { next } = dispatchSynced({
+        type: "QUEUE_LOCATION_BRANCH_SWITCH",
+        targetMerchantId: params.targetMerchantId,
+        targetMerchantName: params.targetMerchantName,
+        validItems: params.validItems,
+        removedItems: params.removedItems,
+        priceChanges: params.priceChanges,
+        requestId,
+        nowMs,
+      });
+      if (next.pendingSwitch && next.pendingSwitch.requestId === requestId) {
+        return requestId;
+      }
+      return null;
+    },
+    [dispatchSynced]
   );
 
   const confirmMerchantSwitch = useCallback(
@@ -553,7 +758,22 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const updateQty = useCallback(
     (itemId: string, qty: number) => {
+      const targetItem = stateRef.current.items.find((i) => i.itemId === itemId);
       dispatchSynced({ type: "UPDATE_QTY", itemId, qty });
+      if (targetItem && Math.floor(Number(qty)) > MAX_CART_ITEM_QTY) {
+        const notice = formatCartLimitNotice({
+          clampedQtyItems: [
+            {
+              itemId,
+              name: targetItem.name,
+              requestedQty: Math.floor(Number(qty)),
+              appliedQty: MAX_CART_ITEM_QTY,
+            },
+          ],
+          droppedDistinctItems: [],
+        });
+        if (notice) showToast(notice, "warning");
+      }
     },
     [dispatchSynced]
   );
@@ -573,6 +793,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
         merchantId: mId,
         merchantName: mName,
       });
+      const limitNotice = formatCartLimitNotice(
+        normalizeCartItemsWithLimits(newItems).adjustment
+      );
+      if (limitNotice) {
+        showToast(limitNotice, "warning");
+      }
     },
     [dispatchSynced]
   );
@@ -589,6 +815,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         pendingSwitch: state.pendingSwitch,
         addItem,
         addItems,
+        queueLocationBranchSwitch,
         confirmMerchantSwitch,
         cancelMerchantSwitch,
         removeItem,

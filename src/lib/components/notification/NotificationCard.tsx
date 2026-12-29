@@ -4,7 +4,7 @@ import Link from "next/link";
 import {
   ShoppingBag, CheckCircle, AlertCircle, ChefHat, CookingPot,
   Package, Bike, XCircle, RotateCcw, Gift, Bell, Store, Star,
-  Clock
+  Clock, Trash2,
 } from "lucide-react";
 import type { NotificationType } from "@/lib/firestoreSchema";
 
@@ -73,54 +73,63 @@ export function NotificationCard({
   const Icon = ICON_MAP[type] || Bell;
 
   return (
-    <Link
-      href={link}
-      onClick={(e) => {
-        if (!read) onMarkRead(id);
-      }}
-      className="group flex items-start gap-3 p-4 rounded-xl transition-all hover:-translate-y-0.5 hover:shadow-sm"
+    <article
+      className="group flex items-stretch gap-2 p-3 sm:p-4 rounded-xl transition-all hover:-translate-y-0.5 hover:shadow-sm"
       style={{
         background: read ? "var(--surface)" : "var(--bg)",
         border: "1px solid var(--border)",
-        opacity: read ? 0.75 : 1,
+        opacity: read ? 0.78 : 1,
       }}
     >
-      {/* Icon */}
-      <div
-        className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5"
-        style={{
-          background: read ? "var(--border)" : "var(--primary-light)",
-          color: read ? "var(--text-secondary)" : "var(--primary)",
+      <Link
+        href={link}
+        onClick={() => {
+          if (!read) onMarkRead(id);
         }}
+        className="flex-1 min-w-0 flex items-start gap-3 rounded-lg focus:outline-none"
       >
-        <Icon className="w-5 h-5" />
-      </div>
+        {/* Icon */}
+        <div
+          className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5"
+          style={{
+            background: read ? "var(--border)" : "var(--primary-light)",
+            color: read ? "var(--text-secondary)" : "var(--primary)",
+          }}
+        >
+          <Icon className="w-5 h-5" aria-hidden="true" />
+        </div>
 
-      {/* Content */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-start justify-between gap-2">
-          <p className={`text-sm ${read ? "" : "font-semibold"}`}>{title}</p>
-          <span className="text-xs whitespace-nowrap flex-shrink-0" style={{ color: "var(--text-secondary)" }}>
-            {getRelativeTime(createdAt)}
-          </span>
+        {/* Content */}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <p className={`text-sm ${read ? "" : "font-semibold"}`}>{title}</p>
+            <span className="text-xs whitespace-nowrap flex-shrink-0" style={{ color: "var(--text-secondary)" }}>
+              {getRelativeTime(createdAt)}
+            </span>
+          </div>
+          <p className="text-xs mt-0.5 line-clamp-2" style={{ color: "var(--text-secondary)" }}>
+            {body}
+          </p>
+          <div className="flex items-center gap-2 mt-2">
+            <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
+              <Clock className="w-3 h-3 inline mr-1" aria-hidden="true" />
+              {getExactTime(createdAt)}
+            </span>
+          </div>
         </div>
-        <p className="text-xs mt-0.5 line-clamp-2" style={{ color: "var(--text-secondary)" }}>
-          {body}
-        </p>
-        <div className="flex items-center gap-3 mt-2">
-          <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
-            <Clock className="w-3 h-3 inline mr-0.5" />
-            {getExactTime(createdAt)}
-          </span>
-          <button
-            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDelete(id); }}
-            className="text-[10px] font-medium hover:opacity-70 transition-opacity"
-            style={{ color: "var(--error)" }}
-          >
-            Delete
-          </button>
-        </div>
-      </div>
-    </Link>
+      </Link>
+
+      {/* Sibling Delete control (no nested interactive element inside <Link>) */}
+      <button
+        type="button"
+        onClick={() => onDelete(id)}
+        aria-label="Delete notification"
+        title="Delete notification"
+        className="self-center flex-shrink-0 inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl hover:opacity-80 active:scale-95 transition-all"
+        style={{ color: "var(--error)", background: "var(--error-light)" }}
+      >
+        <Trash2 className="w-4 h-4" aria-hidden="true" />
+      </button>
+    </article>
   );
 }

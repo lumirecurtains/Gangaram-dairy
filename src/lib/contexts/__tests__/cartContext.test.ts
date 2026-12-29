@@ -3,9 +3,13 @@ import {
   CART_EXPIRY_MS,
   CART_STORAGE_KEY,
   INITIAL_CART_STATE,
+  MAX_CART_DISTINCT_ITEMS,
+  MAX_CART_ITEM_QTY,
   cartReducer,
   deserializeCartFromStorage,
+  formatCartLimitNotice,
   normalizeCartItems,
+  normalizeCartItemsWithLimits,
   serializeCartForStorage,
   type CartItem,
   type CartState,
@@ -451,6 +455,174 @@ describe("Batch 4 — CartContext pure reducer, merchant-switch lifecycle & stor
       expect(hydratedAfterAdd.hydrated).toBe(true);
       expect(hydratedAfterAdd.merchantId).toBe("m-b");
       expect(hydratedAfterAdd.items).toEqual([ITEM_B1]);
+    });
+  });
+
+  describe("TWP-002 — Cart resource limits (99 qty / 50 distinct) & room_checkout switch safety", () => {
+    it("enforces MAX_CART_ITEM_QTY = 99 across normalizeCartItems, ADD_ITEMS, REPLACE_CART, and UPDATE_QTY", () => {
+      expect(MAX_CART_ITEM_QTY).toBe(99);
+      expect(MAX_CART_DISTINCT_ITEMS).toBe(50);
+
+      // normalizeCartItems clamps individual and merged quantities
+      const normalized = normalizeCartItems([
+        makeItem({ itemId: "a1", name: "Paneer Tikka", qty: 70 }),
+        makeItem({ itemId: "a1", name: "Paneer Tikka", qty: 50 }),
+        makeItem({ itemId: "a2", name: "Naan", qty: 150 }),
+      ]);
+      expect(normalized.find((i) => i.itemId === "a1")?.qty).toBe(99);
+      expect(normalized.find((i) => i.itemId === "a2")?.qty).toBe(99);
+
+      // Same-merchant ADD_ITEMS merge clamps at 99
+      let state = cartReducer(INITIAL_CART_STATE, {
+        type: "ADD_ITEMS",
+        items: [makeItem({ itemId: "a1", name: "Paneer Tikka", qty: 60 })],
+        merchantId: "m-a",
+        merchantName: "Merchant A",
+        source: "room_checkout",
+        requestId: "req-1",
+        nowMs: 1000,
+      });
+      state = cartReducer(state, {
+        type: "ADD_ITEMS",
+        items: [makeItem({ itemId: "a1", name: "Paneer Tikka", qty: 60 })],
+        merchantId: "m-a",
+        merchantName: "Merchant A",
+        source: "room_checkout",
+        requestId: "req-2",
+        nowMs: 1001,
+      });
+      expect(state.items[0].qty).toBe(99);
+
+      // UPDATE_QTY clamps at 99
+      const updated = cartReducer(state, {
+        type: "UPDATE_QTY",
+        itemId: "a1",
+        qty: 250,
+      });
+      expect(updated.items[0].qty).toBe(99);
+
+      // REPLACE_CART clamps at 99
+      const replaced = cartReducer(updated, {
+        type: "REPLACE_CART",
+        items: [makeItem({ itemId: "b1", name: "Dosa", qty: 120 })],
+        merchantId: "m-b",
+        merchantName: "Merchant B",
+      });
+      expect(replaced.items[0].qty).toBe(99);
+    });
+
+    it("enforces MAX_CART_DISTINCT_ITEMS = 50 across normalizeCartItems, ADD_ITEMS, and REPLACE_CART and formats clamp notices", () => {
+      const fiftyFive = Array.from({ length: 55 }, (_, i) =>
+        makeItem({ itemId: `item-${i + 1}`, name: `Dish ${i + 1}`, qty: i === 0 ? 120 : 1 })
+      );
+
+      const { items, adjustment } = normalizeCartItemsWithLimits(fiftyFive);
+      expect(items).toHaveLength(50);
+      expect(items[0].qty).toBe(99);
+      expect(adjustment.clampedQtyItems).toHaveLength(1);
+      expect(adjustment.droppedDistinctItems).toHaveLength(5);
+
+      const combinedNotice = formatCartLimitNotice(adjustment);
+      expect(combinedNotice).toContain("99");
+      expect(combinedNotice).toContain("50");
+      expect(combinedNotice).toContain("5 extra items");
+
+      const qtyOnlyNotice = formatCartLimitNotice({
+        clampedQtyItems: [{ itemId: "a1", name: "Paneer", requestedQty: 120, appliedQty: 99 }],
+        droppedDistinctItems: [],
+      });
+      expect(qtyOnlyNotice).toContain("99");
+      expect(qtyOnlyNotice).toContain("Paneer");
+
+      const distinctOnlyNotice = formatCartLimitNotice({
+        clampedQtyItems: [],
+        droppedDistinctItems: [{ itemId: "i51", name: "Extra Dish" }],
+      });
+      expect(distinctOnlyNotice).toContain("50 distinct items");
+      expect(distinctOnlyNotice).toContain("1 extra item");
+
+      expect(
+        formatCartLimitNotice({ clampedQtyItems: [], droppedDistinctItems: [] })
+      ).toBeNull();
+
+      // Same-merchant ADD_ITEMS merge caps total distinct items at 50
+      const base50 = cartReducer(INITIAL_CART_STATE, {
+        type: "REPLACE_CART",
+        items: fiftyFive.slice(0, 50),
+        merchantId: "m-a",
+        merchantName: "Merchant A",
+      });
+      const merged = cartReducer(base50, {
+        type: "ADD_ITEMS",
+        items: [makeItem({ itemId: "item-51", name: "Overflow Dish", qty: 1 })],
+        merchantId: "m-a",
+        merchantName: "Merchant A",
+        source: "room_checkout",
+        requestId: "req-overflow",
+        nowMs: 2000,
+      });
+      expect(merged.items).toHaveLength(50);
+      expect(merged.items.some((i) => i.itemId === "item-51")).toBe(false);
+    });
+
+    it("handles room_checkout same-merchant merge and cross-merchant pendingSwitch confirm & cancel", () => {
+      const existingA = cartReducer(INITIAL_CART_STATE, {
+        type: "ADD_ITEMS",
+        items: [ITEM_A1],
+        merchantId: "m-a",
+        merchantName: "Merchant A",
+        source: "single_item",
+        requestId: "req-init",
+        nowMs: 1000,
+      });
+
+      // Same-merchant room_checkout merges cleanly
+      const mergedSame = cartReducer(existingA, {
+        type: "ADD_ITEMS",
+        items: [ITEM_A1, ITEM_A2],
+        merchantId: "m-a",
+        merchantName: "Merchant A",
+        source: "room_checkout",
+        requestId: "req-room-same",
+        nowMs: 1500,
+      });
+      expect(mergedSame.pendingSwitch).toBeNull();
+      expect(mergedSame.items.find((i) => i.itemId === "a1")?.qty).toBe(2);
+      expect(mergedSame.items.find((i) => i.itemId === "a2")?.qty).toBe(2);
+
+      // Cross-merchant room_checkout queues pendingSwitch and preserves existing cart
+      const pendingCross = cartReducer(existingA, {
+        type: "ADD_ITEMS",
+        items: [ITEM_B1, ITEM_B2],
+        merchantId: "m-b",
+        merchantName: "Merchant B",
+        source: "room_checkout",
+        requestId: "req-room-cross",
+        nowMs: 2000,
+      });
+      expect(pendingCross.merchantId).toBe("m-a");
+      expect(pendingCross.items).toEqual([ITEM_A1]);
+      expect(pendingCross.pendingSwitch?.source).toBe("room_checkout");
+      expect(pendingCross.pendingSwitch?.incomingItems).toEqual([ITEM_B1, ITEM_B2]);
+
+      // Cancel preserves existing cart untouched
+      const cancelled = cartReducer(pendingCross, {
+        type: "CANCEL_MERCHANT_SWITCH",
+        requestId: "req-room-cross",
+      });
+      expect(cancelled.merchantId).toBe("m-a");
+      expect(cancelled.items).toEqual([ITEM_A1]);
+      expect(cancelled.pendingSwitch).toBeNull();
+
+      // Confirm switches cart to Merchant B items
+      const confirmed = cartReducer(pendingCross, {
+        type: "CONFIRM_MERCHANT_SWITCH",
+        requestId: "req-room-cross",
+      });
+      expect(confirmed.merchantId).toBe("m-b");
+      expect(confirmed.merchantName).toBe("Merchant B");
+      expect(confirmed.items).toEqual([ITEM_B1, ITEM_B2]);
+      expect(confirmed.pendingSwitch).toBeNull();
     });
   });
 });

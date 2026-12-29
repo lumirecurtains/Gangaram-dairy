@@ -66,6 +66,24 @@ vi.mock("@/lib/contexts", () => ({
   useAuth: () => mockAuthState,
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
   useCart: () => mockCartState,
+  useLocation: () => ({
+    status: "unset",
+    location: null,
+    resolvedBranch: null,
+    reason: null,
+    errorMessage: null,
+    hydrated: true,
+    pendingBranchSwitch: null,
+    selectLocation: vi.fn(),
+    selectPincode: vi.fn(),
+    selectGpsLocation: vi.fn(),
+    selectSavedAddress: vi.fn(),
+    retryResolution: vi.fn(),
+    clearLocation: vi.fn(),
+    stageBranchSwitch: vi.fn(),
+    confirmBranchSwitch: vi.fn(),
+    cancelBranchSwitch: vi.fn(),
+  }),
   useNotification: () => ({ unreadCount: 0, loading: false }),
 }));
 
@@ -450,7 +468,7 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
       const pageHtml = renderToStaticMarkup(React.createElement(CartPage));
       expect(pageHtml).toContain('id="main-content"');
       expect(pageHtml).toContain('tabindex="-1"');
-      expect(pageHtml).toContain('aria-label="Back to restaurants"');
+      expect(pageHtml).toContain('aria-label="Back to menu"');
       expect(pageHtml).toContain('aria-label="Clear cart"');
       expect(pageHtml).toContain('role="list"');
     });

@@ -112,6 +112,51 @@ export function initThemeFromStorage(
   return resolved;
 }
 
+let themeSwitchSeq = 0;
+
+/**
+ * Applies a theme switch synchronously while temporarily suppressing CSS transitions
+ * via `.theme-switching` for two animation frames (TWP-016) to eliminate dark-mode
+ * flicker when running in a browser with requestAnimationFrame.
+ * A monotonic sequence guard ensures rapid double-toggles never let an older rAF
+ * prematurely clear `.theme-switching` before the latest toggle settles.
+ */
+export function toggleThemeOnDocument(
+  theme: Theme,
+  docRoot?: DocumentRootLike | null,
+  raf?: ((cb: FrameRequestCallback) => number) | null
+): void {
+  const root =
+    docRoot !== undefined
+      ? docRoot
+      : typeof document !== "undefined"
+        ? document.documentElement
+        : null;
+  const scheduleFrame =
+    raf !== undefined
+      ? raf
+      : typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame.bind(window)
+        : null;
+
+  const seq = ++themeSwitchSeq;
+
+  if (root?.classList && scheduleFrame) {
+    root.classList.add("theme-switching");
+    applyThemeToDocument(theme, root);
+    scheduleFrame(() => {
+      scheduleFrame(() => {
+        if (seq === themeSwitchSeq) {
+          root.classList.remove("theme-switching");
+        }
+      });
+    });
+    return;
+  }
+
+  applyThemeToDocument(theme, root);
+}
+
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
@@ -130,7 +175,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const next: Theme = themeRef.current === "light" ? "dark" : "light";
     themeRef.current = next;
     setThemeState(next);
-    applyThemeToDocument(next);
+    toggleThemeOnDocument(next);
     writeStoredTheme(next);
   }, []);
 

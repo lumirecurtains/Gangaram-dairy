@@ -67,6 +67,7 @@ vi.mock("@/lib/admin/auditLogger", () => ({
 
 vi.mock("@/lib/notify/createNotification", () => ({
   createNotification: (...args: unknown[]) => mockCreateNotification(...args),
+  createNotificationOrThrow: (...args: unknown[]) => mockCreateNotification(...args),
 }));
 
 vi.mock("@/lib/dispatch/alerts", () => ({
@@ -76,6 +77,8 @@ vi.mock("@/lib/dispatch/alerts", () => ({
 vi.mock("@/lib/dispatch/outbox", () => ({
   writeDispatchEventTx: () => "evt-1",
   enqueueNotificationOutboxTx: () => "out-1",
+  enqueueAlertLockResolutionOutboxTx: () => "out-alert-1",
+  processOutboxJobWithLease: vi.fn().mockResolvedValue({ kind: "sent" }),
   flushOutboxNotification: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -153,6 +156,10 @@ describe("Coupon Redemption Rollback — Financial Correctness Gate", () => {
       merchantId: "demo-merchant-1",
       status: "paid",
       paymentId: "pay_123",
+      grandTotal: 250,
+      capturedAmountPaise: 25000,
+      capturedCurrency: "INR",
+      paidAt: { _seconds: 1_700_000_000, _nanoseconds: 0 },
       couponCode: "SAVE20",
       fulfillmentEffects: { paymentId: "pay_123", coupon: "completed" },
     };
@@ -177,7 +184,13 @@ describe("Coupon Redemption Rollback — Financial Correctness Gate", () => {
     // 2. Subsequent trigger-refund on the already-cancelled order MUST NOT roll back twice
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(
-        JSON.stringify({ id: "rfnd_1", payment_id: "pay_123", status: "processed" }),
+        JSON.stringify({
+          id: "rfnd_1",
+          payment_id: "pay_123",
+          status: "processed",
+          amount: 25000,
+          currency: "INR",
+        }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       )
     );
@@ -198,6 +211,9 @@ describe("Coupon Redemption Rollback — Financial Correctness Gate", () => {
       merchantId: "demo-merchant-1",
       status: "paid",
       paymentId: "pay_456",
+      grandTotal: 180,
+      capturedAmountPaise: 18000,
+      capturedCurrency: "INR",
       couponCode: "WELCOME10",
       fulfillmentEffects: { paymentId: "pay_456", coupon: "completed" },
     };
@@ -206,7 +222,13 @@ describe("Coupon Redemption Rollback — Financial Correctness Gate", () => {
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(
-        JSON.stringify({ id: "rfnd_2", payment_id: "pay_456", status: "processed" }),
+        JSON.stringify({
+          id: "rfnd_2",
+          payment_id: "pay_456",
+          status: "processed",
+          amount: 18000,
+          currency: "INR",
+        }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       )
     );

@@ -12,19 +12,46 @@ import {
   TogetherRoomError,
   assertGuestAuthorized,
   assertTogetherEnabled,
+  buildTogetherErrorResponse,
   computeRoomMatches,
   extractGuestCredentials,
   getTogetherDb,
+  isRoomClosed,
   isRoomExpired,
   serializeRoomForGuest,
   validateActionId,
   validateRoomIdFormat,
   type TogetherRoomDoc,
 } from "@/lib/together/roomServer";
+import {
+  computeRetryAfterSeconds,
+  enforceAtomicRateLimit,
+  MAX_JSON_BODY_BYTES,
+  readBoundedJsonBody,
+} from "@/lib/security/rateLimiter";
 
 const VALID_ITEM_ID = /^[^/]{1,150}$/;
+const VALID_GUEST_ID = /^[A-Za-z0-9_-]{4,64}$/;
+const ADD_ITEM_ALLOWED_KEYS = new Set([
+  "actionId",
+  "type",
+  "itemId",
+  "mode",
+  "qty",
+  "delta",
+  "guestId",
+  "merchantId",
+]);
 
-type RoomActionType = "ADD_ITEM" | "REMOVE_ITEM" | "COPY_PARTNER_ITEM" | "SWIPE_BATCH";
+type AddItemMode = "set" | "increment";
+
+type RoomActionType =
+  | "ADD_ITEM"
+  | "REMOVE_ITEM"
+  | "COPY_PARTNER_ITEM"
+  | "SWIPE_BATCH"
+  | "CLOSE_ROOM"
+  | "REMOVE_GUEST";
 
 interface SwipeEntry {
   itemId: string;
@@ -85,13 +112,29 @@ export async function POST(
     const roomId = validateRoomIdFormat(rawRoomId);
     const { guestId, guestToken } = extractGuestCredentials(request);
 
-    let body: Record<string, unknown>;
-    try {
-      body = (await request.json()) as Record<string, unknown>;
-    } catch {
+    const parsedBody = await readBoundedJsonBody(request, MAX_JSON_BODY_BYTES);
+    if (!parsedBody.ok) {
       return NextResponse.json(
-        { error: "Invalid JSON body." },
-        { status: 400, headers: NO_STORE_HEADERS }
+        { error: parsedBody.error, code: parsedBody.code },
+        { status: parsedBody.status, headers: NO_STORE_HEADERS }
+      );
+    }
+    const body = parsedBody.body;
+
+    const db = getTogetherDb();
+    const rl = await enforceAtomicRateLimit({
+      request,
+      scope: "together:rooms:actions",
+      db,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: rl.error,
+          code: rl.code,
+          ...(rl.retryAfterSeconds !== null ? { retryAfterSeconds: rl.retryAfterSeconds } : {}),
+        },
+        { status: rl.status, headers: { ...NO_STORE_HEADERS, ...rl.headers } }
       );
     }
 
@@ -113,27 +156,94 @@ export async function POST(
       type !== "ADD_ITEM" &&
       type !== "REMOVE_ITEM" &&
       type !== "COPY_PARTNER_ITEM" &&
-      type !== "SWIPE_BATCH"
+      type !== "SWIPE_BATCH" &&
+      type !== "CLOSE_ROOM" &&
+      type !== "REMOVE_GUEST"
     ) {
       throw new TogetherRoomError("Unsupported room action type.", 400, "INVALID_ACTION_TYPE");
     }
 
     // Pre-validate action payload outside transaction
     let targetItemId = "";
+    let addItemMode: AddItemMode = "set";
     let targetQty = 1;
+    let targetDelta = 1;
     let sourceGuestId = "";
+    let targetGuestId = "";
     let swipeEntries: SwipeEntry[] = [];
 
     if (type === "ADD_ITEM") {
+      // Strict top-level key allowlist for ADD_ITEM (AUD-17c / TWP-009)
+      const unknownKeys = Object.keys(body).filter((k) => !ADD_ITEM_ALLOWED_KEYS.has(k));
+      if (unknownKeys.length > 0) {
+        throw new TogetherRoomError(
+          `Unknown field(s) in ADD_ITEM payload: ${unknownKeys.join(", ")}.`,
+          400,
+          "UNKNOWN_ACTION_FIELDS"
+        );
+      }
+
       targetItemId = typeof body.itemId === "string" ? body.itemId.trim() : "";
       if (!VALID_ITEM_ID.test(targetItemId)) {
         throw new TogetherRoomError("Valid itemId is required.", 400, "INVALID_ITEM_ID");
       }
-      const rawQty = body.qty === undefined ? 1 : Number(body.qty);
-      if (!Number.isInteger(rawQty) || rawQty < 1 || rawQty > 10) {
-        throw new TogetherRoomError("qty must be an integer between 1 and 10.", 400, "INVALID_QTY");
+
+      const rawMode = body.mode;
+      if (rawMode === undefined || rawMode === "set") {
+        addItemMode = "set";
+        if (body.delta !== undefined) {
+          throw new TogetherRoomError(
+            "delta is not allowed when mode is 'set'; provide qty instead.",
+            400,
+            "INVALID_QTY"
+          );
+        }
+        if (body.qty === undefined) {
+          targetQty = 1;
+        } else {
+          if (
+            typeof body.qty !== "number" ||
+            !Number.isInteger(body.qty) ||
+            body.qty < 1 ||
+            body.qty > 10
+          ) {
+            throw new TogetherRoomError(
+              "qty must be an integer between 1 and 10.",
+              400,
+              "INVALID_QTY"
+            );
+          }
+          targetQty = body.qty;
+        }
+      } else if (rawMode === "increment") {
+        addItemMode = "increment";
+        if (body.qty !== undefined) {
+          throw new TogetherRoomError(
+            "qty is not allowed when mode is 'increment'; provide delta instead.",
+            400,
+            "INVALID_QTY"
+          );
+        }
+        if (
+          typeof body.delta !== "number" ||
+          !Number.isInteger(body.delta) ||
+          body.delta < 1 ||
+          body.delta > 10
+        ) {
+          throw new TogetherRoomError(
+            "delta must be an integer between 1 and 10.",
+            400,
+            "INVALID_QTY"
+          );
+        }
+        targetDelta = body.delta;
+      } else {
+        throw new TogetherRoomError(
+          "Invalid mode for ADD_ITEM. Must be 'set' or 'increment'.",
+          400,
+          "INVALID_ADD_MODE"
+        );
       }
-      targetQty = rawQty;
     } else if (type === "REMOVE_ITEM") {
       targetItemId = typeof body.itemId === "string" ? body.itemId.trim() : "";
       if (!VALID_ITEM_ID.test(targetItemId)) {
@@ -158,9 +268,20 @@ export async function POST(
       }
     } else if (type === "SWIPE_BATCH") {
       swipeEntries = parseSwipeBatch(body.swipes, body.finalBatch === true);
+    } else if (type === "REMOVE_GUEST") {
+      targetGuestId = typeof body.targetGuestId === "string" ? body.targetGuestId.trim() : "";
+      if (!VALID_GUEST_ID.test(targetGuestId)) {
+        throw new TogetherRoomError("Valid targetGuestId is required.", 400, "INVALID_TARGET_GUEST");
+      }
+      if (targetGuestId === guestId) {
+        throw new TogetherRoomError(
+          "Host cannot remove themselves; use CLOSE_ROOM instead.",
+          400,
+          "CANNOT_REMOVE_HOST"
+        );
+      }
     }
 
-    const db = getTogetherDb();
     const roomRef = db.collection("togetherRooms").doc(roomId);
     const nowMs = Date.now();
     const nowTs = Timestamp.fromMillis(nowMs);
@@ -188,7 +309,11 @@ export async function POST(
         );
       }
 
-      assertGuestAuthorized(roomId, room, guestId, guestToken);
+      if (isRoomClosed(room)) {
+        throw new TogetherRoomError("This room has been closed by the host.", 410, "ROOM_CLOSED");
+      }
+
+      const callerMember = assertGuestAuthorized(roomId, room, guestId, guestToken);
 
       if (isRoomExpired(room, nowMs)) {
         throw new TogetherRoomError("This room has expired.", 410, "ROOM_EXPIRED");
@@ -202,12 +327,99 @@ export async function POST(
         return;
       }
 
+      const isHostModerationAction = type === "CLOSE_ROOM" || type === "REMOVE_GUEST";
+
+      if (isHostModerationAction) {
+        if (callerMember.role !== "host") {
+          throw new TogetherRoomError(
+            "Only the room host can perform this action.",
+            403,
+            "HOST_ONLY_ACTION"
+          );
+        }
+
+        const nextProcessed = [...processed, actionId].slice(-MAX_ROOM_ACTIONS);
+        const nextVersion = Number(room.version ?? 1) + 1;
+
+        if (type === "CLOSE_ROOM") {
+          tx.update(roomRef, {
+            closedAt: nowTs,
+            closedBy: guestId,
+            expiresAt: nowTs,
+            joinTokenHash: "",
+            processedActionIds: nextProcessed,
+            version: nextVersion,
+            updatedAt: nowTs,
+          });
+          resultRoom = {
+            ...room,
+            closedAt: nowTs,
+            closedBy: guestId,
+            expiresAt: nowTs,
+            joinTokenHash: "",
+            processedActionIds: nextProcessed,
+            version: nextVersion,
+            updatedAt: nowTs,
+          };
+          return;
+        }
+
+        // REMOVE_GUEST: bypasses MAX_ROOM_ACTIONS (AUD-18a), deletes guest + their items & swipes
+        const existingMembers = { ...(room.members ?? {}) };
+        if (!existingMembers[targetGuestId]) {
+          throw new TogetherRoomError("Target guest not found in room.", 404, "GUEST_NOT_FOUND");
+        }
+        delete existingMembers[targetGuestId];
+
+        const nextItems = { ...(room.items ?? {}) };
+        for (const [selKey, sel] of Object.entries(nextItems)) {
+          if (sel.guestId === targetGuestId) {
+            delete nextItems[selKey];
+          }
+        }
+
+        const nextSwipes: Record<string, Record<string, "like" | "pass">> = {
+          ...(room.swipes ?? {}),
+        };
+        delete nextSwipes[targetGuestId];
+
+        const nextMatches = computeRoomMatches(nextSwipes);
+        const nextMemberCount = Object.keys(existingMembers).length;
+
+        tx.update(roomRef, {
+          members: existingMembers,
+          memberCount: nextMemberCount,
+          items: nextItems,
+          swipes: nextSwipes,
+          matches: nextMatches,
+          processedActionIds: nextProcessed,
+          version: nextVersion,
+          updatedAt: nowTs,
+        });
+
+        resultRoom = {
+          ...room,
+          members: existingMembers,
+          memberCount: nextMemberCount,
+          items: nextItems,
+          swipes: nextSwipes,
+          matches: nextMatches,
+          processedActionIds: nextProcessed,
+          version: nextVersion,
+          updatedAt: nowTs,
+        };
+        return;
+      }
+
       const currentActionCount = Number(room.actionCount ?? 0);
       if (currentActionCount >= MAX_ROOM_ACTIONS) {
+        const roomExpiresMs =
+          typeof room.expiresAt?.toMillis === "function" ? room.expiresAt.toMillis() : nowMs + 60_000;
         throw new TogetherRoomError(
           `Room action limit (${MAX_ROOM_ACTIONS}) reached.`,
           429,
-          "ROOM_ACTION_LIMIT_REACHED"
+          "ROOM_ACTION_LIMIT_REACHED",
+          computeRetryAfterSeconds(roomExpiresMs, nowMs)
         );
       }
 
@@ -233,14 +445,27 @@ export async function POST(
           throw new TogetherRoomError("Invalid menu item price.", 400, "INVALID_MENU_PRICE");
         }
         const selectionKey = `${guestId}:${targetItemId}`;
+        const existingSelection = nextItems[selectionKey];
+        let nextQty = targetQty;
+        if (addItemMode === "increment") {
+          const existingQty = existingSelection?.qty ?? 0;
+          nextQty = existingQty + targetDelta;
+          if (nextQty > 10) {
+            throw new TogetherRoomError(
+              "Maximum quantity per item is 10.",
+              400,
+              "MAX_ITEM_QTY_EXCEEDED"
+            );
+          }
+        }
         nextItems[selectionKey] = {
           selectionKey,
           guestId,
           itemId: targetItemId,
           name: String(m.name),
           ourPrice,
-          qty: targetQty,
-          copiedFromGuestId: null,
+          qty: nextQty,
+          copiedFromGuestId: existingSelection?.copiedFromGuestId ?? null,
           updatedAt: nowTs,
         };
       } else if (type === "REMOVE_ITEM") {
@@ -290,15 +515,22 @@ export async function POST(
           db.doc(`merchants/${room.merchantId}/menus/${entry.itemId}`)
         );
         const menuSnaps = await Promise.all(menuRefs.map((ref) => tx.get(ref)));
+        const unavailableItemIds: string[] = [];
         for (let i = 0; i < menuSnaps.length; i++) {
           const snap = menuSnaps[i];
           if (!snap.exists || snap.data()?.isAvailable !== true) {
-            throw new TogetherRoomError(
-              `Menu item ${swipeEntries[i].itemId} is not available at this restaurant.`,
-              400,
-              "ITEM_UNAVAILABLE_OR_WRONG_MERCHANT"
-            );
+            unavailableItemIds.push(swipeEntries[i].itemId);
           }
+        }
+        if (unavailableItemIds.length > 0) {
+          throw new TogetherRoomError(
+            "One or more menu items are not available at this restaurant.",
+            400,
+            "ITEM_UNAVAILABLE_OR_WRONG_MERCHANT",
+            undefined,
+            undefined,
+            { unavailableItemIds }
+          );
         }
         const guestSwipeMap = { ...(nextSwipes[guestId] ?? {}) };
         for (const entry of swipeEntries) {
@@ -347,10 +579,7 @@ export async function POST(
     );
   } catch (err) {
     if (err instanceof TogetherRoomError) {
-      return NextResponse.json(
-        { error: err.message, code: err.code },
-        { status: err.status, headers: NO_STORE_HEADERS }
-      );
+      return buildTogetherErrorResponse(err);
     }
     console.error("Together room action error:", err);
     return NextResponse.json(

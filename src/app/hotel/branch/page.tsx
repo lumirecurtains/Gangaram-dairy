@@ -215,7 +215,7 @@ export default function HotelBranchPage() {
           <button
             onClick={loadBranch}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-white font-medium transition-all hover:scale-105"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             <RefreshCw className="w-4 h-4" />
             Retry
@@ -266,7 +266,7 @@ export default function HotelBranchPage() {
           style={
             profile.isOnline
               ? { borderColor: "var(--border)", color: "var(--text-secondary)" }
-              : { background: "var(--accent)" }
+              : { background: "var(--accent-fill)" }
           }
         >
           {toggling ? (
@@ -397,7 +397,7 @@ export default function HotelBranchPage() {
             type="submit"
             disabled={saving}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold text-white transition-all hover:scale-[1.02] disabled:opacity-50 disabled:scale-100"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
             Save Changes
@@ -446,7 +446,7 @@ export default function HotelBranchPage() {
             type="submit"
             disabled={saving}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold text-white transition-all hover:scale-[1.02] disabled:opacity-50 disabled:scale-100"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
             Save Changes
@@ -520,7 +520,7 @@ export default function HotelBranchPage() {
             type="submit"
             disabled={saving}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold text-white transition-all hover:scale-[1.02] disabled:opacity-50 disabled:scale-100"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
             Save Changes

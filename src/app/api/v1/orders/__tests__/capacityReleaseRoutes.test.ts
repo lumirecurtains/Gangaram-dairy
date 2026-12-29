@@ -31,6 +31,7 @@ vi.mock("@/lib/security/idempotencyGuard", () => ({
 
 vi.mock("@/lib/notify/createNotification", () => ({
   createNotification: (...args: unknown[]) => mockCreateNotification(...args),
+  createNotificationOrThrow: (...args: unknown[]) => mockCreateNotification(...args),
 }));
 
 vi.mock("@/lib/admin/auditLogger", () => ({
@@ -78,6 +79,22 @@ vi.mock("firebase-admin/firestore", () => ({
       doc: (docId?: string) => ({
         __col: colName,
         id: docId ?? `auto_${++releaseAutoId}`,
+        get: async () => {
+          const d = docId ? mockCollections[colName]?.[docId] : undefined;
+          return {
+            exists: Boolean(d),
+            id: docId ?? "",
+            data: () => (d ? cloneDeep(d) : undefined),
+          };
+        },
+        update: async (payload: Record<string, unknown>) => {
+          if (docId && mockCollections[colName]?.[docId]) {
+            mockCollections[colName][docId] = {
+              ...mockCollections[colName][docId],
+              ...payload,
+            };
+          }
+        },
         delete: async () => {
           if (docId && mockCollections[colName]) delete mockCollections[colName][docId];
         },
@@ -370,6 +387,9 @@ describe("Batch 2 Capacity Release Across Completion, Status, Cancel, Override, 
     process.env.RAZORPAY_KEY_SECRET = "rzp_test_secret";
 
     mockCollections.orders["order-1"]!.paymentId = "pay_123";
+    mockCollections.orders["order-1"]!.grandTotal = 150;
+    mockCollections.orders["order-1"]!.capturedAmountPaise = 15000;
+    mockCollections.orders["order-1"]!.capturedCurrency = "INR";
     const originalFetch = global.fetch;
     global.fetch = vi.fn(async () => ({
       status: 200,
@@ -378,6 +398,8 @@ describe("Batch 2 Capacity Release Across Completion, Status, Cancel, Override, 
           id: "rfnd_123",
           payment_id: "pay_123",
           status: "processed",
+          amount: 15000,
+          currency: "INR",
         }),
     })) as unknown as typeof fetch;
 

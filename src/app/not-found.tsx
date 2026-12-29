@@ -16,7 +16,7 @@ export default function NotFound() {
         <Link
           href="/"
           className="px-6 py-3 rounded-xl font-bold transition-all hover:opacity-90 active:scale-[0.98] text-white"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           Return Home
         </Link>

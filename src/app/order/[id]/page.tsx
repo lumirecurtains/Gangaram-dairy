@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { doc, onSnapshot } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { useAuth } from "@/lib/contexts";
@@ -40,7 +40,8 @@ interface OrderData {
 
 export default function OrderConfirmationPage() {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
   const [order, setOrder] = useState<OrderData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +58,14 @@ export default function OrderConfirmationPage() {
   const [partnerLinkCopied, setPartnerLinkCopied] = useState(false);
 
   useEffect(() => {
-    if (!id || !user) return;
+    if (!authLoading && !user) {
+      const fullPath = id ? `/order/${id}` : "/orders";
+      router.replace("/login?redirect=" + encodeURIComponent(fullPath));
+    }
+  }, [authLoading, user, id, router]);
+
+  useEffect(() => {
+    if (authLoading || !id || !user) return;
     let active = true;
     user
       .getIdToken()
@@ -140,7 +148,7 @@ export default function OrderConfirmationPage() {
       : null;
 
   useEffect(() => {
-    if (!id || !user) return;
+    if (authLoading || !id || !user) return;
     const db = getFirebaseFirestore();
     const unsub = onSnapshot(
       doc(db, "orders", id),
@@ -166,7 +174,7 @@ export default function OrderConfirmationPage() {
       }
     );
     return unsub;
-  }, [id, user, celebrationPlayed]);
+  }, [authLoading, id, user, celebrationPlayed]);
 
   const handlePayNow = async () => {
     if (!order || !user) return;
@@ -223,10 +231,37 @@ export default function OrderConfirmationPage() {
     }
   };
 
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
+          <div className="flex flex-col items-center gap-3" role="status">
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {authLoading ? "Checking your session..." : "Redirecting to login..."}
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} />
+      <div className="min-h-screen flex flex-col">
+        <Navbar />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
+          <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} />
+        </main>
       </div>
     );
   }
@@ -235,7 +270,11 @@ export default function OrderConfirmationPage() {
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar />
-        <main id="main-content" className="flex-1 flex items-center justify-center px-4">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
           <div className="text-center">
             <AlertCircle className="w-16 h-16 mx-auto mb-4 opacity-30" style={{ color: "var(--text-secondary)" }} />
             <h2 className="text-xl font-bold mb-2 heading-tight">{error || "Order not found"}</h2>
@@ -265,7 +304,11 @@ export default function OrderConfirmationPage() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main id="main-content" className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 focus:outline-none"
+      >
         <Link href="/" className="inline-flex items-center gap-1 text-sm mb-4" style={{ color: "var(--text-secondary)" }}>
           <ArrowLeft className="w-4 h-4" /> Back
         </Link>
@@ -306,7 +349,7 @@ export default function OrderConfirmationPage() {
               onClick={handlePayNow}
               disabled={paying}
               className="w-full flex items-center justify-center gap-2 py-4 rounded-xl text-white font-bold text-lg transition-all hover:scale-[1.02] disabled:opacity-50 disabled:hover:scale-100 shadow-glow"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               {paying ? (
                 <>
@@ -370,7 +413,7 @@ export default function OrderConfirmationPage() {
                 href={share.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 transition-all whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 transition-all whitespace-nowrap"
               >
                 <Share2 className="w-3.5 h-3.5" /> Share on WhatsApp
               </a>
@@ -435,7 +478,7 @@ export default function OrderConfirmationPage() {
               disabled={partnerShareBusy}
               onClick={handleGeneratePartnerLink}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-50"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               {partnerShareBusy ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -453,7 +496,7 @@ export default function OrderConfirmationPage() {
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800"
                 >
                   <Share2 className="w-3.5 h-3.5" /> WhatsApp Partner
                 </a>
@@ -518,7 +561,7 @@ export default function OrderConfirmationPage() {
         <Link
           href={`/track/${order.id}`}
           className="block w-full text-center py-4 rounded-xl text-white font-bold text-lg mt-6 transition-all hover:scale-[1.02] active:scale-[0.98]"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           Track Order
         </Link>

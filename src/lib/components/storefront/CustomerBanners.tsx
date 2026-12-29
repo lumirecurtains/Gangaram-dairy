@@ -61,7 +61,7 @@ export function CustomerBanners({ banners, onBannerClick }: CustomerBannersProps
             {b.ctaLabel && (
               <span
                 className="inline-flex items-center gap-1 mt-2 text-xs font-bold text-white px-3 py-1 rounded-full w-max shadow-lg"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 {b.ctaLabel} <ChevronRight className="w-3 h-3" aria-hidden="true" />
               </span>

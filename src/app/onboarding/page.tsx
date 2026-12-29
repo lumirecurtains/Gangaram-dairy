@@ -158,11 +158,11 @@ export default function OnboardingPage() {
       </div>
 
       <div className="flex items-center justify-center mb-8">
-        <div className={`flex items-center justify-center w-8 h-8 rounded-full font-bold ${step >= 1 ? 'bg-[var(--primary)] text-white' : 'bg-gray-200 text-gray-500'}`}>1</div>
+        <div className={`flex items-center justify-center w-8 h-8 rounded-full font-bold ${step >= 1 ? 'bg-[var(--primary-fill)] text-white' : 'bg-gray-200 text-gray-500'}`}>1</div>
         <div className={`w-12 h-1 ${step >= 2 ? 'bg-[var(--primary)]' : 'bg-gray-200'}`}></div>
-        <div className={`flex items-center justify-center w-8 h-8 rounded-full font-bold ${step >= 2 ? 'bg-[var(--primary)] text-white' : 'bg-gray-200 text-gray-500'}`}>2</div>
+        <div className={`flex items-center justify-center w-8 h-8 rounded-full font-bold ${step >= 2 ? 'bg-[var(--primary-fill)] text-white' : 'bg-gray-200 text-gray-500'}`}>2</div>
         <div className={`w-12 h-1 ${step >= 3 ? 'bg-[var(--primary)]' : 'bg-gray-200'}`}></div>
-        <div className={`flex items-center justify-center w-8 h-8 rounded-full font-bold ${step >= 3 ? 'bg-[var(--primary)] text-white' : 'bg-gray-200 text-gray-500'}`}>3</div>
+        <div className={`flex items-center justify-center w-8 h-8 rounded-full font-bold ${step >= 3 ? 'bg-[var(--primary-fill)] text-white' : 'bg-gray-200 text-gray-500'}`}>3</div>
       </div>
 
       <div className="p-6 rounded-2xl shadow-sm border" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
@@ -186,7 +186,7 @@ export default function OnboardingPage() {
               <input type="text" required value={city} onChange={e => setCity(e.target.value)} className="w-full p-3 rounded-lg border outline-none focus:border-[var(--primary)]" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
             </div>
 
-            <button type="submit" disabled={submitting} className="w-full py-3 rounded-xl font-bold text-white transition-all hover:scale-[1.02] disabled:opacity-50 mt-4 flex justify-center items-center gap-2" style={{ background: "var(--primary)" }}>
+            <button type="submit" disabled={submitting} className="w-full py-3 rounded-xl font-bold text-white transition-all hover:scale-[1.02] disabled:opacity-50 mt-4 flex justify-center items-center gap-2" style={{ background: "var(--primary-fill)" }}>
               {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : "Save & Continue"}
             </button>
           </form>
@@ -261,7 +261,7 @@ export default function OnboardingPage() {
               )}
             </div>
 
-            <button type="submit" disabled={submitting} className="w-full py-3 rounded-xl font-bold text-white transition-all hover:scale-[1.02] disabled:opacity-50 mt-4 flex justify-center items-center gap-2" style={{ background: "var(--primary)" }}>
+            <button type="submit" disabled={submitting} className="w-full py-3 rounded-xl font-bold text-white transition-all hover:scale-[1.02] disabled:opacity-50 mt-4 flex justify-center items-center gap-2" style={{ background: "var(--primary-fill)" }}>
               {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : "Submit Application"}
             </button>
           </form>
@@ -277,7 +277,7 @@ export default function OnboardingPage() {
                 <button
                   onClick={() => window.location.reload()}
                   className="mt-6 px-6 py-2 rounded-lg font-bold text-white transition-all hover:scale-105"
-                  style={{ background: "var(--primary)" }}
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   Refresh Status
                 </button>

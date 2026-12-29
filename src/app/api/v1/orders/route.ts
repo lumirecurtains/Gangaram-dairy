@@ -21,6 +21,20 @@ import {
   sanitizeCustomerPhone,
 } from "@/lib/kitchen/chefOwnership";
 import { sanitizeSurpriseNote } from "@/lib/together/trackingMagic";
+import {
+  isValidCoordinatePair,
+  isValidIndianPincode,
+  verifyDeliveryAddressForMerchantZones,
+} from "@/lib/location/zoneResolver";
+
+class OrderZoneValidationError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "OrderZoneValidationError";
+    this.code = code;
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -43,9 +57,58 @@ export async function POST(request: NextRequest) {
     if (typeof merchantId !== "string" || !merchantId.trim() || merchantId.includes("/")) {
       return NextResponse.json({ error: "Merchant ID is required" }, { status: 400 });
     }
-    if (!deliveryAddress || !["flat", "street", "city", "pincode"].every(k => typeof deliveryAddress[k] === "string" && deliveryAddress[k].trim())) {
+    if (!deliveryAddress || typeof deliveryAddress !== "object" || Array.isArray(deliveryAddress) || !["flat", "street", "city", "pincode"].every(k => typeof deliveryAddress[k] === "string" && deliveryAddress[k].trim())) {
       return NextResponse.json({ error: "Complete delivery address is required" }, { status: 400 });
     }
+    const sanitizedFlat = deliveryAddress.flat.trim();
+    const sanitizedStreet = deliveryAddress.street.trim();
+    const sanitizedCity = deliveryAddress.city.trim();
+    const sanitizedPincode = deliveryAddress.pincode.trim();
+    if (sanitizedFlat.length > 200 || sanitizedStreet.length > 200 || sanitizedCity.length > 100) {
+      return NextResponse.json({ error: "Delivery address fields exceed maximum allowed length" }, { status: 400 });
+    }
+    if (!isValidIndianPincode(sanitizedPincode)) {
+      return NextResponse.json(
+        { error: "A valid 6-digit delivery pincode is required", code: "INVALID_PINCODE" },
+        { status: 400 }
+      );
+    }
+    let sanitizedLandmark: string | null = null;
+    if (deliveryAddress.landmark !== undefined && deliveryAddress.landmark !== null) {
+      if (typeof deliveryAddress.landmark !== "string") {
+        return NextResponse.json({ error: "Invalid delivery address landmark" }, { status: 400 });
+      }
+      const trimmedLandmark = deliveryAddress.landmark.trim();
+      if (trimmedLandmark.length > 200) {
+        return NextResponse.json({ error: "Delivery address landmark exceeds maximum allowed length" }, { status: 400 });
+      }
+      sanitizedLandmark = trimmedLandmark || null;
+    }
+    const hasDeliveryLat = deliveryAddress.lat !== undefined && deliveryAddress.lat !== null;
+    const hasDeliveryLng = deliveryAddress.lng !== undefined && deliveryAddress.lng !== null;
+    if ((hasDeliveryLat || hasDeliveryLng) && !isValidCoordinatePair(deliveryAddress.lat, deliveryAddress.lng)) {
+      return NextResponse.json(
+        { error: "Invalid delivery address coordinates", code: "INVALID_COORDINATES" },
+        { status: 400 }
+      );
+    }
+    const hasValidCoords = hasDeliveryLat && hasDeliveryLng;
+    const sanitizedDeliveryAddress: {
+      flat: string;
+      street: string;
+      city: string;
+      pincode: string;
+      landmark?: string;
+      lat?: number;
+      lng?: number;
+    } = {
+      flat: sanitizedFlat,
+      street: sanitizedStreet,
+      city: sanitizedCity,
+      pincode: sanitizedPincode,
+      ...(sanitizedLandmark ? { landmark: sanitizedLandmark } : {}),
+      ...(hasValidCoords ? { lat: Number(deliveryAddress.lat), lng: Number(deliveryAddress.lng) } : {}),
+    };
     if (couponCode !== undefined && (typeof couponCode !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(couponCode))) {
       return NextResponse.json({ error: "Invalid coupon code" }, { status: 400 });
     }
@@ -80,7 +143,7 @@ export async function POST(request: NextRequest) {
     const canonical = JSON.stringify({
       merchantId,
       items: items.map((i, idx) => ({ itemId: i.itemId, qty: i.qty, cookingNotes: validatedItemNotes[idx] })),
-      deliveryAddress: Object.fromEntries(Object.entries(deliveryAddress).sort(([a], [b]) => a.localeCompare(b))),
+      deliveryAddress: Object.fromEntries(Object.entries(sanitizedDeliveryAddress).sort(([a], [b]) => a.localeCompare(b))),
       couponCode: couponCode?.trim().toUpperCase() ?? null,
       orderNotes: sanitizedOrderNotes,
       surpriseNote: sanitizedSurpriseNote,
@@ -119,6 +182,11 @@ export async function POST(request: NextRequest) {
       const userDoc = await tx.get(userRef);
       const merchantDoc = await tx.get(merchantRef);
       const storefrontDoc = await tx.get(storefrontRef);
+      const merchantZonesSnap = await tx.get(
+        db.collection("deliveryZones")
+          .where("merchantId", "==", merchantId)
+          .where("isActive", "==", true)
+      );
       const menuDocs = await Promise.all(menuRefs.map(ref => tx.get(ref)));
       const couponDoc = couponRef ? await tx.get(couponRef) : null;
       const redemptionDoc = userRedemptionRef ? await tx.get(userRedemptionRef) : null;
@@ -131,6 +199,26 @@ export async function POST(request: NextRequest) {
       }
       if (!merchantDoc.exists || merchantDoc.data()?.onboardingStatus !== "LIVE" || merchantDoc.data()?.isFrozen || merchantDoc.data()?.deletedAt) throw new Error("Merchant is not eligible to receive orders");
       if (!storefrontDoc.exists || storefrontDoc.data()?.isOnline !== true || storefrontDoc.data()?.onboardingStatus !== "LIVE") throw new Error("Storefront is currently unavailable");
+      const merchantZones = merchantZonesSnap.docs.map(d => {
+        const z = d.data() ?? {};
+        return {
+          zoneId: d.id,
+          isActive: z.isActive === true,
+          geoFence: z.geoFence ?? null,
+          serviceablePincodes: Array.isArray(z.serviceablePincodes) ? z.serviceablePincodes : [],
+        };
+      });
+      const zoneCheck = verifyDeliveryAddressForMerchantZones({
+        merchantZones,
+        deliveryAddress: {
+          pincode: deliveryAddress.pincode.trim(),
+          lat: hasDeliveryLat ? deliveryAddress.lat : undefined,
+          lng: hasDeliveryLng ? deliveryAddress.lng : undefined,
+        },
+      });
+      if (!zoneCheck.serviceable) {
+        throw new OrderZoneValidationError(zoneCheck.code, zoneCheck.reason);
+      }
       const freshItems = menuDocs.map((d, idx) => {
         if (!d.exists || d.data()?.isAvailable !== true) throw new Error(`Item ${items[idx].itemId} is currently unavailable`);
         const m = d.data()!;
@@ -181,7 +269,7 @@ export async function POST(request: NextRequest) {
         riderId: null,
         items: freshItems.map(({ category: _c, ...item }) => item),
         status: "pending_payment",
-        deliveryAddress,
+        deliveryAddress: sanitizedDeliveryAddress,
         customerName,
         hasCustomerPhone: Boolean(customerPhone),
         orderNotes: sanitizedOrderNotes,
@@ -208,11 +296,13 @@ export async function POST(request: NextRequest) {
       });
       if (sanitizedSurpriseNote) {
         tx.create(partnerShareRef, {
+          docType: "partnerShare",
           userId: user.uid,
           tokenHash: null,
           surpriseNote: sanitizedSurpriseNote,
           revokedAt: null,
           expiresAt: null,
+          ttlAt: Timestamp.fromMillis(now.toMillis() + 24 * 60 * 60 * 1000),
           createdAt: now,
           updatedAt: now,
         });
@@ -235,6 +325,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(committed);
   } catch (err: unknown) {
     console.error("Order creation error:", err);
+    if (err instanceof OrderZoneValidationError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 400 });
+    }
     if (err instanceof Error) {
       if (err.message === "IDEMPOTENCY_CONFLICT") return NextResponse.json({ error: "Idempotency key was used for a different request" }, { status: 409 });
       if (err.message === "IDEMPOTENCY_BUSY") return NextResponse.json({ error: "Request already processing" }, { status: 429 });

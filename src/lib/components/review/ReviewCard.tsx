@@ -29,7 +29,7 @@ export function ReviewCard({ review }: ReviewCardProps) {
         <div className="flex items-center gap-2">
           <div
             className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold"
-            style={{ background: "var(--primary)" }}
+            style={{ background: "var(--primary-fill)" }}
           >
             {review.userName.charAt(0).toUpperCase()}
           </div>

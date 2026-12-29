@@ -74,11 +74,11 @@ service cloud.firestore {
 
     match /reviews/{reviewId} {
       allow create: if false; // Creation locked strictly to server API for idempotency & validation
-      allow read: if resource.data.status == 'APPROVED' 
-                  || request.auth.uid == resource.data.userId 
-                  || request.auth.token.super_admin == true
-                  || request.auth.token.support_agent == true
-                  || (request.auth.token.merchant_staff == true && request.auth.token.merchantId == resource.data.merchantId);
+      allow read: if resource.data.status == 'APPROVED'
+                  || (request.auth != null && request.auth.uid == resource.data.userId)
+                  || (request.auth != null && request.auth.token.super_admin == true)
+                  || (request.auth != null && request.auth.token.support_agent == true)
+                  || (request.auth != null && ((request.auth.token.merchant_staff == true || request.auth.token.hotel_admin == true) && hasValidMerchantScope(resource.data.merchantId)));
       allow update, delete: if false; // Moderation locked to server API
     }
 
@@ -125,6 +125,18 @@ service cloud.firestore {
     match /dispatchGroups/{groupId} {
       allow read: if request.auth != null && request.auth.token.super_admin == true;
       allow write: if false;
+    }
+
+    match /deliveryZones/{zoneId} {
+      allow read: if request.auth != null
+                  && (request.auth.token.super_admin == true
+                      || ((request.auth.token.hotel_admin == true || request.auth.token.merchant_staff == true)
+                          && hasValidMerchantScope(resource.data.merchantId)));
+      allow create, update, delete: if false; // Strictly server-side Admin SDK (/api/v1/admin/delivery-zones)
+    }
+
+    match /locationGeocodeCache/{cacheKey} {
+      allow read, write: if false; // Strictly server-side Admin SDK L2 geocoding cache
     }
 
     match /dispatchEvents/{eventId} {

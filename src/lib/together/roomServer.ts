@@ -5,9 +5,14 @@
 // ============================================================
 
 import * as crypto from "crypto";
-import { getFirestore, Timestamp, FieldValue, type Firestore } from "firebase-admin/firestore";
+import { getFirestore, Timestamp, type Firestore } from "firebase-admin/firestore";
+import { NextResponse, type NextRequest } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
-import type { NextRequest } from "next/server";
+import { extractTrustedClientIp } from "@/lib/security/clientIp";
+import {
+  enforceAtomicRateLimit,
+  resetAtomicL1CacheForTests,
+} from "@/lib/security/rateLimiter";
 
 export const MAX_ROOM_GUESTS = 4;
 export const MAX_ROOM_ACTIONS = 30;
@@ -23,6 +28,10 @@ export interface RoomMemberStored {
   role: "host" | "guest";
   tokenHash: string;
   joinedAt: Timestamp;
+  joinKeyHash?: string;
+  recoveryTokenHash?: string;
+  recoveryExpiresAt?: Timestamp;
+  recoveryGeneration?: number;
 }
 
 export interface RoomSelectionItemStored {
@@ -52,6 +61,8 @@ export interface TogetherRoomDoc {
   updatedAt: Timestamp;
   expiresAt: Timestamp;
   ttlAt: Timestamp;
+  closedAt?: Timestamp | null;
+  closedBy?: string | null;
 }
 
 export interface SanitizedRoomMember {
@@ -86,18 +97,55 @@ export interface SanitizedTogetherRoom {
   maxActions: number;
   createdAt: string;
   expiresAt: string;
+  closedAt?: string | null;
 }
 
 export class TogetherRoomError extends Error {
   status: number;
   code: string;
+  retryAfterSeconds?: number;
+  extraPayload?: Record<string, unknown>;
+  details?: Record<string, unknown>;
 
-  constructor(message: string, status: number, code: string) {
+  constructor(
+    message: string,
+    status: number,
+    code: string,
+    retryAfterSeconds?: number,
+    extraPayload?: Record<string, unknown>,
+    details?: Record<string, unknown>
+  ) {
     super(message);
     this.name = "TogetherRoomError";
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.extraPayload = extraPayload;
+    this.details = details;
   }
+}
+
+export function buildTogetherErrorResponse(err: TogetherRoomError): NextResponse {
+  const headers: Record<string, string> = { ...NO_STORE_HEADERS };
+  let retryAfter: number | undefined;
+  if (typeof err.retryAfterSeconds === "number" && Number.isFinite(err.retryAfterSeconds)) {
+    retryAfter = Math.max(1, Math.ceil(err.retryAfterSeconds));
+    headers["Retry-After"] = String(retryAfter);
+  } else if (err.status === 429) {
+    retryAfter = 1;
+    headers["Retry-After"] = "1";
+  }
+
+  return NextResponse.json(
+    {
+      error: err.message,
+      code: err.code,
+      ...(retryAfter !== undefined ? { retryAfterSeconds: retryAfter } : {}),
+      ...(err.extraPayload ?? {}),
+      ...(err.details ?? {}),
+    },
+    { status: err.status, headers }
+  );
 }
 
 export function isTogetherEnabled(): boolean {
@@ -145,8 +193,18 @@ export function generateCapabilityToken(): string {
   return crypto.randomBytes(24).toString("base64url");
 }
 
+export function generateRecoveryToken(): string {
+  return crypto.randomBytes(32).toString("base64url");
+}
+
 export function generateGuestId(): string {
   return `g_${crypto.randomBytes(8).toString("hex")}`;
+}
+
+export const CLIENT_JOIN_KEY_REGEX = /^[A-Za-z0-9_-]{32,128}$/;
+
+export function isValidClientJoinKey(raw: unknown): raw is string {
+  return typeof raw === "string" && CLIENT_JOIN_KEY_REGEX.test(raw);
 }
 
 export function hashGuestCapability(roomId: string, guestId: string, guestSecret: string): string {
@@ -155,6 +213,18 @@ export function hashGuestCapability(roomId: string, guestId: string, guestSecret
 
 export function hashJoinCapability(roomId: string, joinToken: string): string {
   return sha256Hex(`together-join:${roomId}:${joinToken}`);
+}
+
+export function hashClientJoinKey(roomId: string, clientJoinKey: string): string {
+  return sha256Hex(`together-joinkey:${roomId}:${clientJoinKey}`);
+}
+
+export function hashRecoveryCapability(
+  roomId: string,
+  guestId: string,
+  recoveryToken: string
+): string {
+  return sha256Hex(`together-recovery:${roomId}:${guestId}:${recoveryToken}`);
 }
 
 export function sanitizeDisplayName(raw: unknown, fallback: string): string {
@@ -197,15 +267,12 @@ export function extractGuestCredentials(request: NextRequest): {
   return { guestId, guestToken };
 }
 
-export function extractClientIp(request: NextRequest): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp;
-  return "unknown";
+export function extractClientIp(request: NextRequest | Request): string | null {
+  const res = extractTrustedClientIp(request, {
+    endpoint: "together:rooms:create",
+    warnOnMissing: false,
+  });
+  return res.kind === "ip" ? res.ip : null;
 }
 
 function getPositiveEnvInt(name: string, fallback: number): number {
@@ -215,32 +282,19 @@ function getPositiveEnvInt(name: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function getHourlyBucketKey(nowMs: number): string {
-  const d = new Date(nowMs);
-  const yyyy = d.getUTCFullYear();
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  return `${yyyy}${mm}${dd}${hh}`;
-}
-
-// L1 per-instance pre-filter (reduces Firestore reads during local bursts, never trusted alone)
-const localIpBurst = new Map<string, { bucket: string; count: number }>();
-
 export function resetLocalRateLimitCacheForTests(): void {
-  localIpBurst.clear();
+  resetAtomicL1CacheForTests();
 }
 
 /**
- * Authoritative two-layer fail-closed Spark quota guardrail for unauthenticated room creation:
- * 1. Global hourly cap (`rateLimitCounters/together_global_rooms_<YYYYMMDDHH>`), default 60/hr.
- * 2. Per-IP hourly cap (`rateLimitCounters/together_ip_<hash16>_<YYYYMMDDHH>`), default 5/hr.
- * Max Firestore cost per allowed creation: 2 reads + 2 writes; 0 extra writes when blocked.
- * Always fails CLOSED if Firestore is unavailable.
+ * Globally authoritative fail-closed room creation quota guardrail (TWP-005, AUD-03/09/12/14).
+ * Delegates to `enforceAtomicRateLimit` (`together:rooms:create`, K=1 global 60/hr, per-IP 5/hr,
+ * missing-IP `anon_global` 5/hr) while honoring `TOGETHER_MAX_ROOMS_PER_HOUR` and
+ * `TOGETHER_MAX_ROOMS_PER_IP_HOUR` env overrides.
  */
 export async function enforceRoomCreationQuota(
   db: Firestore,
-  clientIp: string,
+  request: NextRequest | Request,
   nowMs: number = Date.now()
 ): Promise<void> {
   const globalLimit = getPositiveEnvInt(
@@ -251,89 +305,29 @@ export async function enforceRoomCreationQuota(
     "TOGETHER_MAX_ROOMS_PER_IP_HOUR",
     MAX_IP_ROOMS_PER_HOUR_DEFAULT
   );
-  const bucket = getHourlyBucketKey(nowMs);
-  const ipHash = sha256Hex(`together-ip:${clientIp}`).slice(0, 16);
 
-  // Fast L1 burst reject before hitting Firestore
-  const cached = localIpBurst.get(ipHash);
-  if (cached && cached.bucket === bucket && cached.count >= ipLimit) {
+  const rl = await enforceAtomicRateLimit({
+    request,
+    scope: "together:rooms:create",
+    globalLimit,
+    subjectLimit: ipLimit,
+    anonGlobalLimit: Math.min(5, ipLimit),
+    db,
+    nowMs,
+  });
+
+  if (!rl.allowed) {
     throw new TogetherRoomError(
-      "Too many rooms created from your network. Please try again later.",
-      429,
-      "IP_ROOM_RATE_LIMITED"
+      rl.error,
+      rl.status,
+      rl.code,
+      rl.retryAfterSeconds ?? undefined
     );
   }
+}
 
-  const globalRef = db.collection("rateLimitCounters").doc(`together_global_rooms_${bucket}`);
-  const ipRef = db.collection("rateLimitCounters").doc(`together_ip_${ipHash}_${bucket}`);
-  const nowTs = Timestamp.fromMillis(nowMs);
-  const ttlAt = Timestamp.fromMillis(nowMs + 2 * 60 * 60 * 1000);
-
-  try {
-    await db.runTransaction(async (tx) => {
-      const [globalSnap, ipSnap] = await Promise.all([tx.get(globalRef), tx.get(ipRef)]);
-      const globalCount = globalSnap.exists ? Number(globalSnap.data()?.count ?? 0) : 0;
-      if (globalCount >= globalLimit) {
-        throw new TogetherRoomError(
-          "Together Rooms are temporarily busy. Please try again shortly.",
-          429,
-          "GLOBAL_ROOM_CAP_REACHED"
-        );
-      }
-
-      const ipCount = ipSnap.exists ? Number(ipSnap.data()?.count ?? 0) : 0;
-      if (ipCount >= ipLimit) {
-        throw new TogetherRoomError(
-          "Too many rooms created from your network. Please try again later.",
-          429,
-          "IP_ROOM_RATE_LIMITED"
-        );
-      }
-
-      if (globalSnap.exists) {
-        tx.update(globalRef, { count: FieldValue.increment(1), updatedAt: nowTs });
-      } else {
-        tx.set(globalRef, {
-          count: 1,
-          endpoint: "together:room-create-global",
-          bucket,
-          createdAt: nowTs,
-          updatedAt: nowTs,
-          ttlAt,
-        });
-      }
-
-      if (ipSnap.exists) {
-        tx.update(ipRef, { count: FieldValue.increment(1), updatedAt: nowTs });
-      } else {
-        tx.set(ipRef, {
-          count: 1,
-          endpoint: "together:room-create-ip",
-          ipHash,
-          bucket,
-          createdAt: nowTs,
-          updatedAt: nowTs,
-          ttlAt,
-        });
-      }
-    });
-
-    const nextCount = cached && cached.bucket === bucket ? cached.count + 1 : 1;
-    localIpBurst.set(ipHash, { bucket, count: nextCount });
-  } catch (err) {
-    if (err instanceof TogetherRoomError) {
-      if (err.code === "IP_ROOM_RATE_LIMITED") {
-        localIpBurst.set(ipHash, { bucket, count: ipLimit });
-      }
-      throw err;
-    }
-    console.error("Together room creation quota check failed closed:", err);
-    throw new TogetherRoomError(
-      "Unable to verify room quota right now. Please try again later.",
-      503,
-      "QUOTA_CHECK_FAILED"
-    );
-  }
+export function isRoomClosed(room: Pick<TogetherRoomDoc, "closedAt">): boolean {
+  return Boolean(room.closedAt);
 }
 
 export function isRoomExpired(room: Pick<TogetherRoomDoc, "expiresAt">, nowMs: number = Date.now()): boolean {
@@ -434,6 +428,7 @@ export function serializeRoomForGuest(
     maxActions: MAX_ROOM_ACTIONS,
     createdAt: toIsoString(room.createdAt),
     expiresAt: toIsoString(room.expiresAt),
+    ...(room.closedAt ? { closedAt: toIsoString(room.closedAt) } : {}),
   };
 }
 

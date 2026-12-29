@@ -109,7 +109,7 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
               href="/checkout"
               onClick={onClose}
               className="inline-flex items-center justify-center w-full min-h-[44px] text-center py-3.5 rounded-xl text-white font-semibold transition-all hover:scale-[1.02]"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               Proceed to Checkout
             </Link>

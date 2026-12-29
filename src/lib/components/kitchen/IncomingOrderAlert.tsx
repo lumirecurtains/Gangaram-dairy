@@ -167,7 +167,7 @@ export function IncomingOrderAlert() {
                 type="button"
                 onClick={acknowledgeAll}
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-white font-semibold text-sm transition-all hover:scale-105"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 <CheckCheck className="w-4 h-4" />
                 Dismiss All ({visibleOrders.length})
@@ -240,7 +240,7 @@ export function IncomingOrderAlert() {
                 type="button"
                 onClick={() => acknowledgeOrder(order.id)}
                 className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl text-white font-bold text-base transition-all hover:scale-[1.02] active:scale-95"
-                style={{ background: "var(--primary)" }}
+                style={{ background: "var(--primary-fill)" }}
               >
                 <CheckCheck className="w-5 h-5" /> Acknowledge Alert
               </button>

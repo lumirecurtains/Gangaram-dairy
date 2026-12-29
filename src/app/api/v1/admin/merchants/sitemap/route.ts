@@ -8,10 +8,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminApp } from "@/lib/firebaseAdmin";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
-import { requireSuperAdmin } from "@/lib/api/verifyAuth";
-import { buildSitemapEntry } from "@/lib/seo/ogTagBuilder";
+import { getAuthErrorStatus, requireSuperAdmin } from "@/lib/api/verifyAuth";
+import { buildSitemapXml, getEligibleSitemapEntries } from "@/lib/seo/sitemapHelper";
 
 export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: NextRequest) {
   try {
@@ -19,7 +21,6 @@ export async function GET(request: NextRequest) {
 
     getAdminApp();
     const db = getFirestore();
-    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://gangaram.app";
 
     // Check for cached sitemap in Firestore (updated by nightly cron)
     const cachedDoc = await db.collection("systemMeta").doc("sitemapCache").get();
@@ -33,86 +34,46 @@ export async function GET(request: NextRequest) {
         return new NextResponse(data.xml, {
           headers: {
             "Content-Type": "application/xml",
-            "Cache-Control": "public, max-age=21600, s-maxage=21600",
+            ...NO_STORE_HEADERS,
             "X-Cache": "HIT",
           },
         });
       }
     }
 
-    // Fetch all LIVE storefronts
-    const storefrontsSnap = await db
-      .collection("storefronts")
-      .where("onboardingStatus", "==", "LIVE")
-      .get();
-
-    // Batch-read merchant docs to check seoIndexable flag
-    // Storefront doc IDs are the same as merchant doc IDs
-    const merchantRefs = storefrontsSnap.docs.map((doc) =>
-      db.collection("merchants").doc(doc.id)
-    );
-
-    let merchantDocs: Array<FirebaseFirestore.DocumentSnapshot | null> = [];
-    if (merchantRefs.length > 0) {
-      merchantDocs = await db.getAll(...merchantRefs);
-    }
-
-    const merchantIndexableMap = new Map<string, boolean>();
-    merchantDocs.forEach((snap) => {
-      if (snap?.exists) {
-        const data = snap.data()!;
-        merchantIndexableMap.set(snap.id, data.seoIndexable !== false);
-      }
-    });
-
-    // Build XML sitemap
-    const urls: string[] = [];
+    // Fetch strictly LIVE, non-frozen, non-deleted, indexable merchants (F-002)
     const now = new Date();
-
-    // Static pages
-    urls.push(buildSitemapEntry("/", now, 1.0));
-    urls.push(buildSitemapEntry("/login", now, 0.3));
-
-    // Restaurant pages — only indexable ones
-    for (const doc of storefrontsSnap.docs) {
-      const data = doc.data();
-      const slug = data.slug;
-      if (!slug) continue;
-
-      const isIndexable = merchantIndexableMap.get(doc.id) ?? true;
-      if (!isIndexable) continue;
-
-      const updatedAt = data.updatedAt?.toMillis
-        ? new Date(data.updatedAt.toMillis())
-        : now;
-
-      urls.push(buildSitemapEntry(`/h/${slug}`, updatedAt, 0.8));
-    }
-
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.join("\n")}
-</urlset>`;
+    const eligibleEntries = await getEligibleSitemapEntries(db, now);
+    const { xml, urlCount } = buildSitemapXml(eligibleEntries, now);
 
     // Cache in Firestore
     await db.collection("systemMeta").doc("sitemapCache").set({
       xml,
-      urlCount: urls.length,
+      urlCount,
       cachedAt: Timestamp.now(),
     });
 
     return new NextResponse(xml, {
       headers: {
         "Content-Type": "application/xml",
-        "Cache-Control": "public, max-age=21600, s-maxage=21600",
+        ...NO_STORE_HEADERS,
         "X-Cache": "MISS",
       },
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
+    const status = getAuthErrorStatus(err);
+    const message =
+      status === 500
+        ? "Internal server error"
+        : err instanceof Error
+          ? err.message
+          : "Unauthorized";
+    if (status === 500) {
+      console.error("Admin sitemap error:", err);
+    }
     return NextResponse.json(
       { error: message },
-      { status: message.includes("Forbidden") ? 403 : 500 }
+      { status, headers: NO_STORE_HEADERS }
     );
   }
 }

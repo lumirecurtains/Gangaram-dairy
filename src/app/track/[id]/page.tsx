@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { doc, getDocFromServer, onSnapshot } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { useAuth } from "@/lib/contexts";
@@ -84,9 +84,36 @@ function DeliveryPinCard({ orderId }: { orderId: string }) {
 
 export default function TrackOrderPage() {
   const { id } = useParams<{ id: string }>();
-  const { user, loading } = useAuth();
-  if (loading) return <Loader2 className="mx-auto my-16 animate-spin" />;
-  if (!user) return <Link className="block my-16 text-center" href="/login">Sign in to track your order</Link>;
+  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      const fullPath = id ? `/track/${id}` : "/orders";
+      router.replace("/login?redirect=" + encodeURIComponent(fullPath));
+    }
+  }, [authLoading, user, id, router]);
+
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
+          <div className="flex flex-col items-center gap-3" role="status">
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {authLoading ? "Checking your session..." : "Redirecting to login..."}
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   // Remount on account or order changes, including while a secret read is in flight.
   return <TrackedOrder key={`${user.uid}:${id}`} id={id} uid={user.uid} />;
 }

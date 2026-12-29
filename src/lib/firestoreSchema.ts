@@ -98,6 +98,27 @@ export interface GeoFence {
   radiusKm: number;
 }
 
+export type DeliveryZoneConfigStatus = "CONFIGURED" | "NEEDS_CONFIGURATION";
+export type DeliveryZoneSource = "admin" | "legacy_migration" | "seed";
+
+export interface DeliveryZone {
+  zoneId: string;
+  merchantId: string;
+  name: string;
+  city: string;
+  isActive: boolean;
+  priority: number;
+  geoFence: GeoFence | null;
+  serviceablePincodes: string[];
+  configurationStatus: DeliveryZoneConfigStatus;
+  source: DeliveryZoneSource;
+  migrationNotes?: string[];
+  createdAt: FirebaseTimestamp;
+  createdBy: string;
+  updatedAt: FirebaseTimestamp;
+  updatedBy: string;
+}
+
 export interface BillingInfo {
   address: string;
   addresses?: DeliveryAddress[];
@@ -221,14 +242,20 @@ export interface OrderItem {
   cookingNotes?: string | null;
 }
 
-// --- Delivery Address (embedded in Order) ---
+// --- Delivery Address (embedded in Order & users/{uid}.addresses) ---
 
 export interface DeliveryAddress {
+  id?: string;
+  label?: string;
   flat: string;
   street: string;
   city: string;
   pincode: string;
   landmark?: string;
+  lat?: number | null;
+  lng?: number | null;
+  isDefault?: boolean;
+  updatedAtMs?: number;
 }
 
 // --- Order ---
@@ -283,6 +310,50 @@ export interface Order {
   // Module 3 — payment failure metadata
   paymentFailure?: PaymentFailure | null;
   fulfillmentEffects?: { paymentId: string; createdAt: number; notification: string; coupon: string; analytics: string; loyalty: string; merchantNotification: string };
+  // F-003 — authoritative payment capture & refund integrity metadata
+  capturedAmountPaise?: number | null;
+  capturedCurrency?: string | null;
+  capturedEvidenceSource?:
+    | "payment_captured_webhook"
+    | "provider_payment_lookup"
+    | "webhook_payment_entity";
+  lateCaptureOnTerminalStatusAt?: FirebaseTimestamp | null;
+  lateCaptureReconciliationRequired?: boolean;
+  refundAttempt?: OrderRefundAttempt | null;
+}
+
+export type RefundProviderStatus =
+  | "initiating"
+  | "pending"
+  | "processed"
+  | "failed"
+  | "ambiguous"
+  | "reconciliation_required"
+  | "rejected";
+
+export type RefundProviderCoverage = "full" | "partial" | "mismatch" | "unknown";
+
+export interface OrderRefundAttempt {
+  idempotencyKey: string;
+  paymentId: string;
+  requestPayload: {
+    speed: "normal";
+    notes: {
+      orderId: string;
+      initiatedBy: string;
+    };
+  };
+  providerStatus: RefundProviderStatus;
+  razorpayRefundId: string | null;
+  providerAmountPaise?: number | null;
+  providerCurrency?: string | null;
+  providerCoverage?: RefundProviderCoverage | null;
+  lease: { id: string; expiresAt: number } | null;
+  lastError?: string | null;
+  lastErrorCode?: string | null;
+  initiatedBy: string;
+  initiatedAt: FirebaseTimestamp;
+  updatedAt: FirebaseTimestamp;
 }
 
 export interface PaymentFailure {
@@ -577,7 +648,7 @@ export interface DispatchEvent {
 
 export interface DispatchOutboxRecord {
   eventId: string;
-  type: "notification";
+  type: "notification" | "alert_lock_resolution";
   status: "pending" | "sent" | "dead_letter";
   attempts: number;
   notificationPayload: {
@@ -587,10 +658,22 @@ export interface DispatchOutboxRecord {
     body: string;
     link: string;
     metadata?: Record<string, unknown>;
+    docId?: string;
   } | null;
+  notificationDocId?: string | null;
+  alertResolutionPayload?: {
+    orderId: string;
+    actorUid: string;
+    prefixes: Array<"ready_unclaimed" | "rider_offline" | "handoff_stuck">;
+    reason: string;
+  } | null;
+  leaseId?: string | null;
+  leaseVersion?: number;
+  processingUntil?: FirebaseTimestamp | null;
   lastError?: string | null;
   nextRetryAt?: FirebaseTimestamp | null;
   sentAt?: FirebaseTimestamp | null;
+  deadLetteredAt?: FirebaseTimestamp | null;
   createdAt: FirebaseTimestamp;
   updatedAt: FirebaseTimestamp;
 }

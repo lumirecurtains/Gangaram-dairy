@@ -41,7 +41,7 @@ export default function NotificationCenterPage() {
 
   useEffect(() => {
     if (!authLoading && !user) {
-      router.push("/login?redirect=/notifications");
+      router.replace("/login?redirect=" + encodeURIComponent("/notifications"));
     }
   }, [user, authLoading, router]);
 
@@ -81,7 +81,7 @@ export default function NotificationCenterPage() {
 
   // Real-time listener for new notifications (re-fetches on any change)
   useEffect(() => {
-    if (!user) return;
+    if (authLoading || !user) return;
     const db = getFirebaseFirestore();
     const q = query(
       collection(db, "notifications", user.uid, "items"),
@@ -92,17 +92,17 @@ export default function NotificationCenterPage() {
       setRefreshKey((k) => k + 1);
     });
     return unsub;
-  }, [user]);
+  }, [authLoading, user]);
 
   useEffect(() => {
-    if (user) {
+    if (!authLoading && user) {
       setLoading(true);
       setNotifications([]);
       setLastDoc(null);
       setHasMore(true);
       fetchNotifications();
     }
-  }, [user, refreshKey]);
+  }, [authLoading, user, refreshKey]);
 
   const handleMarkRead = useCallback(async (id: string) => {
     if (!user) return;
@@ -184,29 +184,59 @@ export default function NotificationCenterPage() {
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen flex flex-col">
+        <Navbar />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 flex items-center justify-center px-4 focus:outline-none"
+        >
+          <div className="flex flex-col items-center gap-3" role="status">
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {authLoading ? "Checking your session..." : "Redirecting to login..."}
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      <main className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 px-4 py-6 max-w-3xl mx-auto w-full pb-24 focus:outline-none"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between gap-3 mb-6">
           <div className="flex items-center gap-3">
-            <Link href="/" className="p-2 rounded-lg hover:opacity-80 active:scale-[0.98]" style={{ color: "var(--text-secondary)" }}>
-              <ArrowLeft className="w-5 h-5" />
+            <Link
+              href="/"
+              aria-label="Back to home"
+              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ArrowLeft className="w-5 h-5" aria-hidden="true" />
             </Link>
             <h1 className="text-2xl font-bold heading-tight">Notifications</h1>
           </div>
           {unreadCount > 0 && (
             <button
+              type="button"
               onClick={handleMarkAllRead}
               disabled={markingAll}
-              className="flex items-center gap-1 text-sm font-medium px-3 py-1.5 rounded-lg transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] text-sm font-medium px-3.5 py-2 rounded-lg transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
               style={{ background: "var(--accent-light)", color: "var(--accent)" }}
             >
               {markingAll ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               ) : (
-                <CheckCheck className="w-4 h-4" />
+                <CheckCheck className="w-4 h-4" aria-hidden="true" />
               )}
               Mark all read
             </button>
@@ -231,7 +261,7 @@ export default function NotificationCenterPage() {
             <Link
               href="/"
               className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]"
-              style={{ background: "var(--primary)" }}
+              style={{ background: "var(--primary-fill)" }}
             >
               Browse Restaurants
             </Link>

@@ -306,7 +306,7 @@ export function KitchenOrderCard({
                   onClick={() => onChefAction(order.id, "CLAIM")}
                   disabled={isChefBusy || isTransitioning}
                   className="px-2 py-0.5 rounded font-bold text-[10px] text-white disabled:opacity-50"
-                  style={{ background: "var(--primary)" }}
+                  style={{ background: "var(--primary-fill)" }}
                 >
                   {isChefBusy ? "..." : "Claim"}
                 </button>

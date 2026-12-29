@@ -16,6 +16,8 @@ interface FeaturedSectionProps {
   menuItems: any[]; // The full loaded menu catalogue
   sections?: FeaturedSectionRecord[];
   loading?: boolean;
+  orderingDisabled?: boolean;
+  onBlockedAdd?: () => void;
 }
 
 export function FeaturedSection({
@@ -24,6 +26,8 @@ export function FeaturedSection({
   menuItems,
   sections: providedSections,
   loading: providedLoading,
+  orderingDisabled = false,
+  onBlockedAdd,
 }: FeaturedSectionProps) {
   const [fetchedSections, setFetchedSections] = useState<FeaturedSectionRecord[]>([]);
   const [fetchedLoading, setFetchedLoading] = useState(providedSections === undefined);
@@ -128,6 +132,8 @@ export function FeaturedSection({
                     isAvailable={item.isAvailable}
                     badgeLabel={badgeLabel}
                     variant="vertical"
+                    orderingDisabled={orderingDisabled}
+                    onBlockedAdd={onBlockedAdd}
                   />
                 </div>
               ))}

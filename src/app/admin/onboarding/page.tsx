@@ -235,7 +235,7 @@ export default function AdminOnboardingPage() {
                     onClick={() => handleApprove(merchant.id)}
                     disabled={processing === merchant.id}
                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-white font-medium transition-all hover:scale-105 disabled:opacity-50 disabled:scale-100"
-                    style={{ background: "var(--accent)" }}
+                    style={{ background: "var(--accent-fill)" }}
                   >
                     {processing === merchant.id ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -297,7 +297,7 @@ export default function AdminOnboardingPage() {
               <button
                 onClick={handleReject}
                 className="px-4 py-2 rounded-lg text-white font-medium"
-                style={{ background: "var(--error)" }}
+                style={{ background: "var(--error-fill)" }}
               >
                 Reject Application
               </button>

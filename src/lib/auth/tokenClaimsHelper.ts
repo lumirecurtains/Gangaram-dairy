@@ -26,6 +26,7 @@ export interface DashboardShortcut {
   id: "admin" | "hotel" | "kitchen" | "driver";
   label: string;
   shortLabel: string;
+  scopeLabel: string;
   href: "/admin" | "/hotel" | "/kitchen" | "/driver";
 }
 
@@ -93,7 +94,7 @@ export function canAccessHotelAdmin(claims: ParsedClaims): boolean {
 }
 
 export function canAccessDriverDashboard(claims: ParsedClaims): boolean {
-  return claims.isRider || claims.isSuperAdmin;
+  return claims.isRider;
 }
 
 export function canAccessAdmin(claims: ParsedClaims): boolean {
@@ -120,6 +121,7 @@ export function getAccessibleDashboards(
       id: "admin",
       label: "Admin Dashboard",
       shortLabel: "Admin",
+      scopeLabel: "All branches",
       href: "/admin",
     });
   }
@@ -128,6 +130,7 @@ export function getAccessibleDashboards(
       id: "hotel",
       label: "Hotel Dashboard",
       shortLabel: "Hotel",
+      scopeLabel: parsed.isSuperAdmin ? "All branches (switchable)" : "Assigned branch",
       href: "/hotel",
     });
   }
@@ -136,6 +139,7 @@ export function getAccessibleDashboards(
       id: "kitchen",
       label: "Kitchen Dashboard",
       shortLabel: "Kitchen",
+      scopeLabel: parsed.isSuperAdmin ? "All branches (switchable)" : "Assigned branch",
       href: "/kitchen",
     });
   }
@@ -144,6 +148,7 @@ export function getAccessibleDashboards(
       id: "driver",
       label: "Driver Dashboard",
       shortLabel: "Driver",
+      scopeLabel: "Your deliveries",
       href: "/driver",
     });
   }

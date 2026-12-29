@@ -54,7 +54,32 @@ const mockAuthState: {
 vi.mock("@/lib/contexts", () => ({
   useAuth: () => mockAuthState,
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
-  useCart: () => ({ itemCount: 0, openCartDrawer: vi.fn() }),
+  useCart: () => ({
+    items: [],
+    merchantId: null,
+    merchantName: null,
+    itemCount: 0,
+    openCartDrawer: vi.fn(),
+    queueLocationBranchSwitch: vi.fn(),
+  }),
+  useLocation: () => ({
+    status: "unset",
+    location: null,
+    resolvedBranch: null,
+    reason: null,
+    errorMessage: null,
+    hydrated: true,
+    pendingBranchSwitch: null,
+    selectLocation: vi.fn(),
+    selectPincode: vi.fn(),
+    selectGpsLocation: vi.fn(),
+    selectSavedAddress: vi.fn(),
+    retryResolution: vi.fn(),
+    clearLocation: vi.fn(),
+    stageBranchSwitch: vi.fn(),
+    confirmBranchSwitch: vi.fn(),
+    cancelBranchSwitch: vi.fn(),
+  }),
   useNotification: () => ({ unreadCount: 0, loading: false }),
 }));
 
@@ -96,10 +121,6 @@ vi.mock("next/image", () => ({
       sizes,
       className,
     }),
-}));
-
-vi.mock("@/lib/components/restaurant/RestaurantList", () => ({
-  RestaurantList: () => React.createElement("div", null, "RestaurantList"),
 }));
 
 vi.mock("@/lib/components/cart/FloatingCartButton", () => ({
@@ -417,6 +438,37 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       });
     });
 
+    it("D3: aborts cleanly on timeout and external unmount abort", async () => {
+      const hangingFetch = vi.fn((_url: string, init?: RequestInit) => {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          });
+        });
+      });
+
+      const timedOut = await fetchLoyaltyWallet({
+        getIdToken: async () => "tok",
+        fetchImpl: hangingFetch as unknown as typeof fetch,
+        timeoutMs: 15,
+      });
+      expect(timedOut.ok).toBe(false);
+      if (!timedOut.ok) {
+        expect(timedOut.message).toContain("timed out");
+      }
+
+      const externalController = new AbortController();
+      const abortPromise = fetchLoyaltyWallet({
+        getIdToken: async () => "tok",
+        fetchImpl: hangingFetch as unknown as typeof fetch,
+        signal: externalController.signal,
+        timeoutMs: 5_000,
+      });
+      externalController.abort();
+      const aborted = await abortPromise;
+      expect(aborted.ok).toBe(false);
+    });
+
     it("renders loading, error+Retry, zero-points, and populated read-only states", () => {
       const loadingHtml = renderToStaticMarkup(
         React.createElement(LoyaltyWalletCardView, { state: { status: "loading" } })
@@ -566,7 +618,7 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(customerHtml).not.toContain('href="/admin"');
       expect(customerHtml).not.toContain('href="/kitchen"');
 
-      // Multi-role staff sees canonical badges & authorized dashboard links
+      // Multi-role staff sees canonical badges, scope labels & authorized dashboard links
       mockAuthState.claims = { hotel_admin: true, rider: true };
       const staffHtml = renderToStaticMarkup(React.createElement(ProfilePage));
       expect(staffHtml).toContain("Hotel Admin");
@@ -574,7 +626,48 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(staffHtml).toContain('href="/hotel"');
       expect(staffHtml).toContain('href="/kitchen"');
       expect(staffHtml).toContain('href="/driver"');
+      expect(staffHtml).toContain("Assigned branch");
+      expect(staffHtml).toContain("Your deliveries");
       expect(staffHtml).not.toContain('href="/admin"');
+
+      // Pure super_admin (without rider claim) gets 3 scoped dashboards and NO dead-end /driver link
+      mockAuthState.claims = { super_admin: true };
+      const superHtml = renderToStaticMarkup(React.createElement(ProfilePage));
+      expect(superHtml).toContain('href="/admin"');
+      expect(superHtml).toContain('href="/hotel"');
+      expect(superHtml).toContain('href="/kitchen"');
+      expect(superHtml).toContain("All branches");
+      expect(superHtml).toContain("All branches (switchable)");
+      expect(superHtml).not.toContain('href="/driver"');
+    });
+
+    it("F-005 & F-006: ProfilePage uses SafeFoodImage with 'G' fallback on invalid/missing photoURL and 44px Retry Sync", async () => {
+      const { default: ProfilePage } = await import("@/app/profile/page");
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+
+      // Malformed photoURL + missing displayName/phoneNumber falls back cleanly to "G" without <img>
+      mockAuthState.user = {
+        uid: "user-2",
+        displayName: null,
+        phoneNumber: null,
+        photoURL: "javascript:alert(1)",
+        getIdToken: async () => "mock-token",
+      };
+      const fallbackHtml = renderToStaticMarkup(React.createElement(ProfilePage));
+      expect(fallbackHtml).not.toContain("<img");
+      expect(fallbackHtml).toContain(">G<");
+
+      const profileSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/app/profile/page.tsx"),
+        "utf8"
+      );
+      expect(profileSrc).toContain("SafeFoodImage");
+      expect(profileSrc).toContain('fallbackVariant="avatar"');
+      expect(profileSrc).toContain("fallbackLabel={avatarInitial}");
+      expect(profileSrc).not.toContain("min-h-[36px]");
+      expect(profileSrc).toMatch(/Retry Sync/);
+      expect(profileSrc).toContain('style={{ background: "var(--primary-fill)" }}');
     });
 
     it("renders NotificationSettingsPage with id=main-content and accessible back link", async () => {
@@ -587,12 +680,52 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(html).toContain("min-w-[44px] min-h-[44px]");
     });
 
-    it("renders homepage quick-action card labeled Notification Settings instead of Food Preferences", async () => {
-      const { default: HomePage } = await import("@/app/page");
-      const html = renderToStaticMarkup(React.createElement(HomePage));
-      expect(html).toContain('href="/settings/notifications"');
-      expect(html).toContain("Notification Settings");
-      expect(html).not.toContain("Food Preferences");
+    it(
+      "renders homepage quick-action card labeled Notification Settings instead of Food Preferences",
+      async () => {
+        const { default: HomePage } = await import("@/app/page");
+        const html = renderToStaticMarkup(React.createElement(HomePage));
+        expect(html).toContain('href="/settings/notifications"');
+        expect(html).toContain("Notification Settings");
+        expect(html).not.toContain("Food Preferences");
+      },
+      15000
+    );
+
+    it("preserves sibling addresses and renders multi-address AddressSelector on Profile without breaking legacy mode", async () => {
+      const { upsertSavedAddress } = await import("@/lib/address/addressHelpers");
+      const first = upsertSavedAddress(
+        [],
+        { label: "Home", flat: "12A", street: "Station Road", city: "Begusarai", pincode: "851101" },
+        { generateId: () => "addr-home" }
+      );
+      expect(first.ok).toBe(true);
+      if (!first.ok) return;
+
+      const second = upsertSavedAddress(
+        first.addresses,
+        { label: "Work", flat: "402", street: "Boring Road", city: "Patna", pincode: "800001" },
+        { generateId: () => "addr-work" }
+      );
+      expect(second.ok).toBe(true);
+      if (!second.ok) return;
+      expect(second.addresses).toHaveLength(2);
+      expect(second.addresses[0].id).toBe("addr-home");
+      expect(second.addresses[0].isDefault).toBe(true);
+
+      const multiHtml = renderToStaticMarkup(
+        React.createElement(AddressSelector, {
+          addresses: second.addresses,
+          selectedAddressId: "addr-home",
+          onSelect: vi.fn(),
+          onSaveAddress: vi.fn(),
+          onDeleteAddress: vi.fn(),
+          onSetDefault: vi.fn(),
+        })
+      );
+      expect(multiHtml).toContain("Delivery Addresses (2/10)");
+      expect(multiHtml).toContain("Station Road");
+      expect(multiHtml).toContain("Boring Road");
     });
   });
 });

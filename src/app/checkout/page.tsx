@@ -2,18 +2,35 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth, useCart } from "@/lib/contexts";
+import { useAuth, useCart, useLocation } from "@/lib/contexts";
 import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { showToast } from "@/lib/components/common/Toast";
-import { IndianRupee, ArrowLeft, MapPin, Loader2, CreditCard, CheckCircle, AlertCircle, ShoppingCart as CartIcon } from "lucide-react";
+import { IndianRupee, ArrowLeft, Loader2, CreditCard, CheckCircle, AlertCircle, ShoppingCart as CartIcon } from "lucide-react";
 import { AddressSelector } from "@/lib/components/address/AddressSelector";
+import type { AddressData } from "@/lib/components/address/AddressForm";
+import {
+  extractLegacyAddressDraft,
+  isValidAddressPincode,
+  normalizeSavedAddresses,
+  removeSavedAddress,
+  setDefaultSavedAddress,
+  toOrderDeliveryAddress,
+  upsertSavedAddress,
+  type SavedAddress,
+  type SavedAddressInput,
+} from "@/lib/address/addressHelpers";
 import { getFirebaseFirestore } from "@/lib/firebase";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, setDoc } from "firebase/firestore";
 import { PaymentSummary } from "@/lib/components/order/PaymentSummary";
 import Link from "next/link";
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
+import {
+  evaluateCheckoutBranchEligibility,
+} from "@/lib/components/location/LocationPickerModal";
+import { revalidateOrderItemsForReorder } from "@/lib/components/order/CustomerOrderCard";
+import type { TogetherMenuItem } from "@/lib/together/togetherHelpers";
 import {
   MAX_ITEM_COOKING_NOTES_LENGTH,
   MAX_ORDER_NOTES_LENGTH,
@@ -24,77 +41,191 @@ import {
   SURPRISE_NOTE_PRESETS,
 } from "@/lib/together/trackingMagic";
 
-interface AddressFields {
-  flat: string;
-  street: string;
-  city: string;
-  pincode: string;
-  landmark: string;
-}
-
-type TouchedFields = Record<keyof AddressFields, boolean>;
-
-const REQUIRED_FIELDS: (keyof AddressFields)[] = ["flat", "street", "city", "pincode"];
-const FIELD_LABELS: Record<keyof AddressFields, string> = {
-  flat: "Flat / House / Apt",
-  street: "Street / Area",
-  city: "City",
-  pincode: "Pincode",
-  landmark: "Landmark",
-};
-
 export default function CheckoutPage() {
-  const { user } = useAuth();
-  const { items, merchantId, merchantName, subTotal, clearCart } = useCart();
+  const { user, loading: authLoading } = useAuth();
+  const { items, merchantId, merchantName, subTotal, clearCart, queueLocationBranchSwitch } = useCart();
+  const {
+    status: locationStatus,
+    location: activeLocation,
+    resolvedBranch,
+    selectSavedAddress,
+  } = useLocation();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [switchingBranch, setSwitchingBranch] = useState(false);
+  const branchSwitchSeqRef = useRef(0);
   const orderAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
 
-  const [address, setAddress] = useState<AddressFields>({
-    flat: "", street: "", city: "", pincode: "", landmark: "",
-  });
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [legacyDraft, setLegacyDraft] = useState<SavedAddressInput | null>(null);
   const [addressLoading, setAddressLoading] = useState(true);
 
+  const lastSyncedLocationKeyRef = useRef<string | null>(null);
+  const activeLocationRef = useRef(activeLocation);
+  activeLocationRef.current = activeLocation;
+
   useEffect(() => {
-    if (!user) return;
+    if (!authLoading && !user) {
+      router.replace("/login?redirect=" + encodeURIComponent("/checkout"));
+    }
+  }, [authLoading, user, router]);
+
+  useEffect(() => {
+    if (authLoading || !user) return;
+    let active = true;
     const fetchAddr = async () => {
       try {
         const db = getFirebaseFirestore();
         const snap = await getDoc(doc(db, "users", user.uid));
+        if (!active) return;
+
         if (snap.exists()) {
-          const data = snap.data();
-          if (data.addresses && data.addresses.length > 0) {
-            setAddress(data.addresses[0]);
-          } else if (data.address && typeof data.address === 'string') {
-            // Legacy fallback
-            setAddress(prev => ({ ...prev, street: data.address }));
+          const data = snap.data() as Record<string, unknown>;
+          const normalized = normalizeSavedAddresses(data.addresses);
+          setSavedAddresses(normalized);
+
+          if (normalized.length > 0) {
+            const preferredId = activeLocationRef.current?.savedAddressId;
+            const matched = preferredId
+              ? normalized.find((a) => a.id === preferredId)
+              : undefined;
+            setSelectedAddressId((matched ?? normalized[0]).id);
+            setLegacyDraft(null);
+          } else {
+            setSelectedAddressId(null);
+            const legacy = extractLegacyAddressDraft(data);
+            if (legacy) {
+              setLegacyDraft(legacy);
+            } else if (activeLocationRef.current) {
+              const loc = activeLocationRef.current;
+              setLegacyDraft({
+                label: "Home",
+                flat: "",
+                street: loc.area ?? "",
+                city: loc.city ?? "",
+                pincode: loc.pincode ?? "",
+                landmark: "",
+                lat: loc.lat,
+                lng: loc.lng,
+              });
+            }
+          }
+        } else {
+          setSavedAddresses([]);
+          setSelectedAddressId(null);
+          if (activeLocationRef.current) {
+            const loc = activeLocationRef.current;
+            setLegacyDraft({
+              label: "Home",
+              flat: "",
+              street: loc.area ?? "",
+              city: loc.city ?? "",
+              pincode: loc.pincode ?? "",
+              landmark: "",
+              lat: loc.lat,
+              lng: loc.lng,
+            });
           }
         }
       } catch (err) {
         console.error("Failed to load address:", err);
       } finally {
-        setAddressLoading(false);
+        if (active) setAddressLoading(false);
       }
     };
-    fetchAddr();
-  }, [user]);
+    void fetchAddr();
+    return () => {
+      active = false;
+    };
+  }, [authLoading, user]);
 
-  const handleAddressChange = async (newAddr: AddressFields) => {
+  const selectedAddress: SavedAddress | null =
+    savedAddresses.find((a) => a.id === selectedAddressId) ?? savedAddresses[0] ?? null;
+
+  // Synchronize selected checkout address with Batch 3's LocationContext
+  // (LocationContext's monotonic activeRequestId prevents stale async resolutions from overwriting newer selections)
+  useEffect(() => {
+    if (addressLoading || !selectedAddress) return;
+    const syncKey = `${selectedAddress.id}|${selectedAddress.pincode}|${selectedAddress.lat ?? ""}|${selectedAddress.lng ?? ""}|${selectedAddress.street}|${selectedAddress.city}`;
+    if (lastSyncedLocationKeyRef.current === syncKey) return;
+    lastSyncedLocationKeyRef.current = syncKey;
+
+    const idx = savedAddresses.findIndex((a) => a.id === selectedAddress.id);
+    void selectSavedAddress(selectedAddress, idx >= 0 ? idx : 0);
+  }, [addressLoading, selectedAddress, savedAddresses, selectSavedAddress]);
+
+  const handleSaveAddress = async (
+    newAddr: AddressData,
+    options?: { makeDefault?: boolean }
+  ) => {
     if (!user) {
       const err = new Error("Please login to save your address.");
       showToast(err.message, "error");
       throw err;
     }
+    const result = upsertSavedAddress(savedAddresses, newAddr, {
+      makeDefault: options?.makeDefault,
+    });
+    if (!result.ok) {
+      showToast(result.error, "error");
+      throw new Error(result.error);
+    }
     try {
       const db = getFirebaseFirestore();
+      // Merge only `addresses`; legacy `user.address` and all other profile fields stay untouched.
       await setDoc(doc(db, "users", user.uid), {
-        addresses: [newAddr] // Overwrite or prepend to addresses
+        addresses: result.addresses,
       }, { merge: true });
-      setAddress(newAddr);
+      setSavedAddresses(result.addresses);
+      setSelectedAddressId(result.saved.id);
+      setLegacyDraft(null);
       showToast("Address saved!", "success");
     } catch (err) {
       console.error("Failed to save address:", err);
       showToast("Failed to save address. Please try again.", "error");
+      throw err;
+    }
+  };
+
+  const handleDeleteAddress = async (addressId: string) => {
+    if (!user) {
+      const err = new Error("Please login to manage your addresses.");
+      showToast(err.message, "error");
+      throw err;
+    }
+    const nextAddresses = removeSavedAddress(savedAddresses, addressId);
+    try {
+      const db = getFirebaseFirestore();
+      await setDoc(doc(db, "users", user.uid), { addresses: nextAddresses }, { merge: true });
+      setSavedAddresses(nextAddresses);
+      setSelectedAddressId((prev) =>
+        prev === addressId ? (nextAddresses[0]?.id ?? null) : prev
+      );
+      showToast("Address removed", "success");
+    } catch (err) {
+      console.error("Failed to delete address:", err);
+      showToast("Failed to remove address. Please try again.", "error");
+      throw err;
+    }
+  };
+
+  const handleSetDefaultAddress = async (addressId: string) => {
+    if (!user) {
+      const err = new Error("Please login to manage your addresses.");
+      showToast(err.message, "error");
+      throw err;
+    }
+    const nextAddresses = setDefaultSavedAddress(savedAddresses, addressId);
+    try {
+      const db = getFirebaseFirestore();
+      await setDoc(doc(db, "users", user.uid), { addresses: nextAddresses }, { merge: true });
+      setSavedAddresses(nextAddresses);
+      setSelectedAddressId(addressId);
+      showToast("Default address updated", "success");
+    } catch (err) {
+      console.error("Failed to set default address:", err);
+      showToast("Failed to update default address. Please try again.", "error");
       throw err;
     }
   };
@@ -149,11 +280,72 @@ export default function CheckoutPage() {
   const deliveryFee = PLATFORM_CONFIG.DELIVERY_FEE;
   const grandTotal = netSubTotal + deliveryFee;
 
+  const checkoutBranchEligibility = evaluateCheckoutBranchEligibility({
+    locationStatus,
+    resolvedBranch,
+    cartMerchantId: merchantId,
+    cartItemCount: items.length,
+  });
+
+  const handleCheckoutBranchSwitch = async () => {
+    if (!resolvedBranch || !merchantId || resolvedBranch.merchantId === merchantId || switchingBranch) {
+      return;
+    }
+    const mySeq = ++branchSwitchSeqRef.current;
+    setSwitchingBranch(true);
+    try {
+      const db = getFirebaseFirestore();
+      const menuSnap = await getDocs(
+        collection(db, `merchants/${resolvedBranch.merchantId}/menus`)
+      );
+      if (mySeq !== branchSwitchSeqRef.current) return;
+
+      const liveMenu: TogetherMenuItem[] = menuSnap.docs.map(
+        (d) => ({ id: d.id, ...(d.data() as Omit<TogetherMenuItem, "id">) }) as TogetherMenuItem
+      );
+      const revalidated = revalidateOrderItemsForReorder(items, liveMenu);
+      queueLocationBranchSwitch({
+        targetMerchantId: resolvedBranch.merchantId,
+        targetMerchantName: resolvedBranch.branchName,
+        validItems: revalidated.validItems,
+        removedItems: revalidated.removedItems,
+        priceChanges: revalidated.priceChanges,
+      });
+    } catch (err) {
+      console.error("Failed to revalidate cart for branch switch:", err);
+      showToast("Unable to check menu availability at the new branch. Please try again.", "error");
+    } finally {
+      if (mySeq === branchSwitchSeqRef.current) {
+        setSwitchingBranch(false);
+      }
+    }
+  };
+
   const handlePlaceOrder = async () => {
-    // Validate required fields
-    const emptyFields = REQUIRED_FIELDS.filter((f) => !address[f]?.trim());
-    if (emptyFields.length > 0) {
-      showToast(`Please fill in: ${emptyFields.map((f) => FIELD_LABELS[f]).join(", ")}`, "error");
+    if (!selectedAddress) {
+      showToast("Please add and save a delivery address before placing your order.", "error");
+      return;
+    }
+
+    if (!checkoutBranchEligibility.allowed) {
+      showToast(checkoutBranchEligibility.message, "error");
+      return;
+    }
+
+    // Validate required fields & strict 6-digit Indian pincode
+    const requiredCheck: Array<[string, string]> = [
+      ["Flat / House / Apt", selectedAddress.flat],
+      ["Street / Area", selectedAddress.street],
+      ["City", selectedAddress.city],
+      ["Pincode", selectedAddress.pincode],
+    ];
+    const missing = requiredCheck.filter(([, v]) => !v?.trim()).map(([label]) => label);
+    if (missing.length > 0) {
+      showToast(`Please fill in: ${missing.join(", ")}`, "error");
+      return;
+    }
+    if (!isValidAddressPincode(selectedAddress.pincode)) {
+      showToast("Please enter a valid 6-digit Indian delivery pincode.", "error");
       return;
     }
 
@@ -167,6 +359,9 @@ export default function CheckoutPage() {
       showToast("Cart is empty", "error");
       return;
     }
+
+    // Strip UI-only metadata (id, label, isDefault, updatedAtMs) before order submission
+    const orderDeliveryAddress = toOrderDeliveryAddress(selectedAddress);
 
     setLoading(true);
     try {
@@ -184,7 +379,7 @@ export default function CheckoutPage() {
           };
         }),
         merchantId,
-        deliveryAddress: address,
+        deliveryAddress: orderDeliveryAddress,
         couponCode: discountPercent > 0 ? couponCode.trim().toUpperCase() : null,
         orderNotes: normalizedOrderNotes,
         surpriseNote: surpriseNote.trim() || null,
@@ -210,7 +405,7 @@ export default function CheckoutPage() {
         body: JSON.stringify({
           items: payload.items,
           merchantId,
-          deliveryAddress: address,
+          deliveryAddress: orderDeliveryAddress,
           couponCode: payload.couponCode ?? undefined,
           orderNotes: payload.orderNotes ?? undefined,
           surpriseNote: payload.surpriseNote ?? undefined,
@@ -240,14 +435,16 @@ export default function CheckoutPage() {
     }
   };
 
-  if (!user) {
+  if (authLoading || !user) {
     return (
       <div className="min-h-screen flex flex-col">
         <Navbar />
         <main id="main-content" tabIndex={-1} className="flex-1 flex items-center justify-center px-4 focus:outline-none">
-          <div className="text-center">
-            <h2 className="text-xl font-bold mb-2 heading-tight">Login to checkout</h2>
-            <Link href="/login" className="text-sm font-medium" style={{ color: "var(--primary)" }}>Go to login</Link>
+          <div className="flex flex-col items-center gap-3" role="status">
+            <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              {authLoading ? "Checking your session..." : "Redirecting to login..."}
+            </p>
           </div>
         </main>
       </div>
@@ -262,9 +459,9 @@ export default function CheckoutPage() {
           <div className="text-center">
             <CartIcon className="w-20 h-20 mx-auto mb-4 opacity-20" style={{ color: "var(--text-secondary)" }} />
             <h2 className="text-xl font-bold mb-2 heading-tight">Your cart is empty</h2>
-            <p className="mb-6" style={{ color: "var(--text-secondary)" }}>Add items from a restaurant to get started.</p>
-            <Link href="/" className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]" style={{ background: "var(--primary)" }}>
-              Browse Restaurants
+            <p className="mb-6" style={{ color: "var(--text-secondary)" }}>Add items from the menu to get started.</p>
+            <Link href="/" className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white font-bold transition-all hover:scale-105 active:scale-[0.98]" style={{ background: "var(--primary-fill)" }}>
+              Browse Menu
             </Link>
           </div>
         </main>
@@ -289,17 +486,75 @@ export default function CheckoutPage() {
         </div>
 
         {/* Delivery Address */}
-        <div className="mb-4">
+        <div className="mb-4 space-y-2">
           {addressLoading ? (
              <div className="rounded-xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
                <Loader2 className="w-6 h-6 animate-spin" style={{ color: "var(--primary)" }} />
              </div>
           ) : (
-            <AddressSelector 
-              defaultAddress={address}
-              onChange={handleAddressChange}
+            <AddressSelector
+              addresses={savedAddresses}
+              selectedAddressId={selectedAddressId}
+              legacyDraft={legacyDraft}
+              onSelect={(addr) => setSelectedAddressId(addr.id)}
+              onSaveAddress={handleSaveAddress}
+              onDeleteAddress={handleDeleteAddress}
+              onSetDefault={handleSetDefaultAddress}
             />
           )}
+          {selectedAddress && locationStatus === "resolving" && (
+            <p role="status" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5" style={{ background: "var(--surface)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              Checking delivery availability for pincode {selectedAddress.pincode}...
+            </p>
+          )}
+          {selectedAddress && locationStatus === "unserviceable" && (
+            <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--error-light, var(--surface))", color: "var(--error)", border: "1px solid var(--error)" }}>
+              <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+              We don&apos;t deliver to pincode {selectedAddress.pincode} yet. Please select or add another delivery address.
+            </p>
+          )}
+          {selectedAddress && locationStatus === "branch_offline" && (
+            <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--border)" }}>
+              <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+              The branch serving pincode {selectedAddress.pincode} is currently offline.
+            </p>
+          )}
+          {selectedAddress &&
+            locationStatus === "serviceable" &&
+            resolvedBranch &&
+            merchantId &&
+            resolvedBranch.merchantId !== merchantId && (
+              <div
+                role="alert"
+                className="text-xs p-3 rounded-xl space-y-2 font-medium"
+                style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--warning)" }}
+              >
+                <p className="flex items-start gap-1.5" style={{ color: "var(--text)" }}>
+                  <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "var(--warning)" }} aria-hidden="true" />
+                  <span>
+                    This address is served by <strong>{resolvedBranch.branchName}</strong>, which
+                    differs from your current cart branch ({merchantName || merchantId}).
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  disabled={switchingBranch}
+                  onClick={() => void handleCheckoutBranchSwitch()}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl text-xs font-bold text-white disabled:opacity-50"
+                  style={{ background: "var(--primary-fill)" }}
+                >
+                  {switchingBranch ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      Checking branch menu...
+                    </>
+                  ) : (
+                    `Switch Cart to ${resolvedBranch.branchName}`
+                  )}
+                </button>
+              </div>
+            )}
         </div>
 
         {/* Order Summary */}
@@ -419,7 +674,7 @@ export default function CheckoutPage() {
               onClick={discountPercent > 0 ? () => { setDiscountPercent(0); setCouponCode(""); } : handleApplyCoupon}
               disabled={validatingCoupon || (!couponCode && discountPercent === 0)}
               className="min-h-[44px] px-4 rounded-lg font-bold text-sm transition-all text-white hover:opacity-90 disabled:opacity-50"
-              style={{ background: discountPercent > 0 ? "var(--error)" : "var(--primary)" }}
+              style={{ background: discountPercent > 0 ? "var(--error-fill)" : "var(--primary-fill)" }}
             >
               {validatingCoupon ? "..." : discountPercent > 0 ? "Remove" : "Apply"}
             </button>
@@ -435,9 +690,9 @@ export default function CheckoutPage() {
         {/* Place Order */}
         <button
           onClick={handlePlaceOrder}
-          disabled={loading}
+          disabled={loading || !checkoutBranchEligibility.allowed}
           className="w-full flex items-center justify-center gap-2 py-4 rounded-xl text-white font-bold text-lg transition-all hover:scale-[1.02] hover:shadow-lg disabled:opacity-50 disabled:hover:scale-100 shadow-glow"
-          style={{ background: "var(--primary)" }}
+          style={{ background: "var(--primary-fill)" }}
         >
           {loading ? (
             <>

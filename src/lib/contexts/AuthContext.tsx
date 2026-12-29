@@ -34,13 +34,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const auth = getFirebaseAuth();
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
-      if (firebaseUser) {
-        const tokenResult = await firebaseUser.getIdTokenResult();
-        setClaims(tokenResult.claims);
-      } else {
+      try {
+        if (firebaseUser) {
+          const tokenResult = await firebaseUser.getIdTokenResult();
+          setClaims(tokenResult.claims);
+        } else {
+          setClaims(null);
+        }
+      } catch (err) {
+        console.error("Failed to load auth claims:", err);
         setClaims(null);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     });
 
     return unsubscribe;
@@ -55,8 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshClaims = async () => {
     if (user) {
-      await user.getIdToken(true);
-      const tokenResult = await user.getIdTokenResult();
+      const tokenResult = await user.getIdTokenResult(true);
       setClaims(tokenResult.claims);
     }
   };
