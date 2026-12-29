@@ -29,8 +29,9 @@ import { ReviewsSection } from "@/lib/components/review/ReviewsSection";
 import { MenuItemSkeleton } from "@/lib/components/common/Skeleton";
 import { showToast } from "@/lib/components/common/Toast";
 import { HeroBanner } from "@/lib/components/storefront/HeroBanner";
-import { CouponSlot } from "@/lib/components/storefront/CouponSlot";
+import { CouponSlot, type StorefrontCoupon } from "@/lib/components/storefront/CouponSlot";
 import { FeaturedSection } from "@/lib/components/storefront/FeaturedSection";
+import type { PublicMenuItemDTO } from "@/lib/storefront/serverStorefrontLoader";
 import { RestaurantSearch } from "@/lib/components/storefront/RestaurantSearch";
 import {
   CustomerBanners,
@@ -77,8 +78,8 @@ export interface BranchMenuItemData {
   name: string;
   description: string;
   ourPrice: number;
-  baseCost: number;
-  hotelProfit: number;
+  baseCost?: number;
+  hotelProfit?: number;
   isAvailable: boolean;
   aggregatorPrice: number | null;
   category: string;
@@ -91,6 +92,7 @@ export interface BranchMenuExperienceProps {
   merchantId: string;
   slug?: string;
   initialStorefront?: StorefrontExperienceData | null;
+  initialMenuItems?: PublicMenuItemDTO[];
   initialPlatformConfig?: PlatformLayoutDefaults | null;
   orderingDisabled?: boolean;
   onBlockedAdd?: () => void;
@@ -111,6 +113,7 @@ export function BranchMenuExperience({
   merchantId,
   slug,
   initialStorefront = null,
+  initialMenuItems,
   initialPlatformConfig = null,
   orderingDisabled = false,
   onBlockedAdd,
@@ -123,16 +126,26 @@ export function BranchMenuExperience({
   const [storefront, setStorefront] = useState<StorefrontExperienceData | null>(
     initialStorefront
   );
-  const [menuItems, setMenuItems] = useState<BranchMenuItemData[]>([]);
-  const [menuLoading, setMenuLoading] = useState(true);
+  const [menuItems, setMenuItems] = useState<BranchMenuItemData[]>(() =>
+    initialMenuItems !== undefined ? sortMenuItemsByOrder(initialMenuItems) : []
+  );
+  const [menuLoading, setMenuLoading] = useState<boolean>(
+    initialMenuItems === undefined
+  );
   const [featuredSections, setFeaturedSections] = useState<FeaturedSectionRecord[]>([]);
   const [featuredLoading, setFeaturedLoading] = useState(true);
   const [banners, setBanners] = useState<StorefrontBanner[]>([]);
-  const [coupons, setCoupons] = useState<any[]>([]);
+  const [coupons, setCoupons] = useState<StorefrontCoupon[]>([]);
+  const [couponsLoading, setCouponsLoading] = useState(true);
   const [highlightedProduct, setHighlightedProduct] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
+  const hydratedInitialMerchantRef = useRef<string | null>(
+    initialMenuItems !== undefined
+      ? initialStorefront?.merchantId || merchantId
+      : null
+  );
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -153,7 +166,17 @@ export function BranchMenuExperience({
     } else if (!initialStorefront) {
       setStorefront(null);
     }
-  }, [merchantId, initialStorefront]);
+    if (
+      initialMenuItems !== undefined &&
+      (initialStorefront?.merchantId || merchantId) === merchantId
+    ) {
+      hydratedInitialMerchantRef.current = merchantId;
+      setMenuItems(sortMenuItemsByOrder(initialMenuItems));
+      setMenuLoading(false);
+    } else if (hydratedInitialMerchantRef.current !== merchantId) {
+      hydratedInitialMerchantRef.current = null;
+    }
+  }, [merchantId, initialStorefront, initialMenuItems]);
 
   // Real-time public storefront listener (strictly public `storefronts` collection)
   useEffect(() => {
@@ -205,7 +228,9 @@ export function BranchMenuExperience({
   // Real-time menu listener (public subcollection when storefront is LIVE)
   useEffect(() => {
     if (!effectiveMerchantId) return;
-    setMenuLoading(true);
+    if (hydratedInitialMerchantRef.current !== effectiveMerchantId) {
+      setMenuLoading(true);
+    }
     const db = getFirebaseFirestore();
     const menuRef = collection(db, `merchants/${effectiveMerchantId}/menus`);
     const unsub = onSnapshot(
@@ -219,7 +244,9 @@ export function BranchMenuExperience({
       },
       (err) => {
         console.error("Failed to subscribe to branch menu:", err);
-        setMenuItems([]);
+        if (hydratedInitialMerchantRef.current !== effectiveMerchantId) {
+          setMenuItems([]);
+        }
         setMenuLoading(false);
       }
     );
@@ -260,89 +287,99 @@ export function BranchMenuExperience({
     };
   }, [effectiveMerchantId]);
 
-  // Real-time banners listener (merchant + global active banners)
+  // One-shot banners fetch (merchant + global active banners) with stale-response cancellation
   useEffect(() => {
     if (!effectiveMerchantId) return;
-    const db = getFirebaseFirestore();
+    let cancelled = false;
 
-    const qMerchant = query(
-      collection(db, `merchants/${effectiveMerchantId}/banners`),
-      where("isActive", "==", true)
-    );
-    const qGlobal = query(
-      collection(db, "globalBanners"),
-      where("isActive", "==", true)
-    );
+    const loadBanners = async () => {
+      try {
+        const db = getFirebaseFirestore();
+        const qMerchant = query(
+          collection(db, `merchants/${effectiveMerchantId}/banners`),
+          where("isActive", "==", true)
+        );
+        const qGlobal = query(
+          collection(db, "globalBanners"),
+          where("isActive", "==", true)
+        );
 
-    let merchantDocs: any[] = [];
-    let globalDocs: any[] = [];
+        const [merchantSnap, globalSnap] = await Promise.all([
+          getDocs(qMerchant),
+          getDocs(qGlobal),
+        ]);
+        if (cancelled) return;
 
-    const processBanners = () => {
-      const now = Date.now();
-      const allDocs = [...merchantDocs, ...globalDocs];
-      const validBanners = allDocs.filter((b) => {
-        const startMs = toTimestampMs(b.startDate) ?? 0;
-        const endMs = toTimestampMs(b.endDate) ?? Infinity;
-        return now >= startMs && now <= endMs;
-      });
-      const uniqueBanners = Array.from(
-        new Map(validBanners.map((item) => [item.id, item])).values()
-      );
-      setBanners(uniqueBanners.sort((a, b) => (b.priority || 0) - (a.priority || 0)));
+        const now = Date.now();
+        const allDocs = [
+          ...merchantSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+          ...globalSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        ] as Array<StorefrontBanner & { startDate?: unknown; endDate?: unknown; priority?: number }>;
+
+        const validBanners = allDocs.filter((b) => {
+          const startMs = toTimestampMs(b.startDate) ?? 0;
+          const endMs = toTimestampMs(b.endDate) ?? Infinity;
+          return now >= startMs && now <= endMs;
+        });
+
+        const uniqueBanners = Array.from(
+          new Map(validBanners.map((item) => [item.id, item])).values()
+        );
+        setBanners(uniqueBanners.sort((a, b) => (b.priority || 0) - (a.priority || 0)));
+      } catch (err) {
+        console.error("Failed to load banners:", err);
+        if (!cancelled) setBanners([]);
+      }
     };
 
-    const unsubMerchant = onSnapshot(qMerchant, (snap) => {
-      merchantDocs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      processBanners();
-    });
-
-    const unsubGlobal = onSnapshot(qGlobal, (snap) => {
-      globalDocs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      processBanners();
-    });
-
+    void loadBanners();
     return () => {
-      unsubMerchant();
-      unsubGlobal();
+      cancelled = true;
     };
   }, [effectiveMerchantId]);
 
-  // Real-time coupons listener
+  // One-shot coupons fetch (shared with CouponSlot to eliminate duplicate reads)
   useEffect(() => {
     if (!effectiveMerchantId) return;
-    const db = getFirebaseFirestore();
+    let cancelled = false;
+    setCouponsLoading(true);
 
-    const qMerchant = query(
-      collection(db, "coupons"),
-      where("merchantId", "==", effectiveMerchantId),
-      where("isActive", "==", true)
-    );
-    const qGlobal = query(
-      collection(db, "coupons"),
-      where("merchantId", "==", null),
-      where("isActive", "==", true)
-    );
+    const loadCoupons = async () => {
+      try {
+        const db = getFirebaseFirestore();
+        const qMerchant = query(
+          collection(db, "coupons"),
+          where("merchantId", "==", effectiveMerchantId),
+          where("isActive", "==", true)
+        );
+        const qGlobal = query(
+          collection(db, "coupons"),
+          where("merchantId", "==", null),
+          where("isActive", "==", true)
+        );
 
-    let merchantCoupons: any[] = [];
-    let globalCoupons: any[] = [];
+        const [merchantSnap, globalSnap] = await Promise.all([
+          getDocs(qMerchant),
+          getDocs(qGlobal),
+        ]);
+        if (cancelled) return;
 
-    const processCoupons = () => {
-      setCoupons([...merchantCoupons, ...globalCoupons]);
+        const fetched = [...merchantSnap.docs, ...globalSnap.docs].map((d) => ({
+          id: d.id,
+          ...d.data(),
+        })) as StorefrontCoupon[];
+        setCoupons(fetched);
+      } catch (err) {
+        console.error("Failed to load coupons:", err);
+        if (!cancelled) setCoupons([]);
+      } finally {
+        if (!cancelled) setCouponsLoading(false);
+      }
     };
 
-    const unsubMerchant = onSnapshot(qMerchant, (snap) => {
-      merchantCoupons = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      processCoupons();
-    });
-
-    const unsubGlobal = onSnapshot(qGlobal, (snap) => {
-      globalCoupons = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      processCoupons();
-    });
-
+    void loadCoupons();
     return () => {
-      unsubMerchant();
-      unsubGlobal();
+      cancelled = true;
     };
   }, [effectiveMerchantId]);
 
@@ -483,7 +520,12 @@ export function BranchMenuExperience({
 
       {/* 3. Coupon Slot */}
       {layoutConfig.showCouponSlot && (
-        <CouponSlot merchantId={effectiveMerchantId} menuItems={menuItems} />
+        <CouponSlot
+          merchantId={effectiveMerchantId}
+          menuItems={menuItems}
+          coupons={coupons}
+          loading={couponsLoading}
+        />
       )}
 
       {/* 4. Featured Section Slot */}
@@ -516,7 +558,7 @@ export function BranchMenuExperience({
           {menuLoading ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
               {Array.from({ length: 6 }).map((_, i) => (
-                <MenuItemSkeleton key={i} />
+                <MenuItemSkeleton key={i} variant="vertical" />
               ))}
             </div>
           ) : filteredItems.length === 0 ? (
@@ -535,7 +577,7 @@ export function BranchMenuExperience({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
-              {filteredItems.map((item) => (
+              {filteredItems.map((item, idx) => (
                 <MenuItemCard
                   key={item.id}
                   itemId={item.id}
@@ -554,6 +596,7 @@ export function BranchMenuExperience({
                   isHighlighted={highlightedProduct === item.id}
                   badgeLabel={dishBadgeMap[item.id] ?? null}
                   variant="vertical"
+                  priority={idx < 3}
                   orderingDisabled={orderingDisabled}
                   onBlockedAdd={onBlockedAdd}
                 />

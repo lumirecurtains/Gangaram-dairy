@@ -309,6 +309,19 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
     const unserviceableHtml = renderToStaticMarkup(React.createElement(HomePage));
     expect(unserviceableHtml).toContain("We don&#x27;t deliver to");
     expect(unserviceableHtml).toContain("Try Another Pincode or Address");
+
+    // 5. Stage 5 Batch 1: authLoading=true renders instant shell (zero full-page spinner wall)
+    mockAuthState.loading = true;
+    mockAuthState.user = null;
+    mockLocationState.status = "unset";
+    mockLocationState.location = null;
+    mockLocationState.resolvedBranch = null;
+    const authLoadingHtml = renderToStaticMarkup(React.createElement(HomePage));
+    expect(authLoadingHtml).toContain('id="main-content"');
+    expect(authLoadingHtml).toContain("Browse-only menu preview");
+    expect(authLoadingHtml).toContain('href="/together"');
+    expect(authLoadingHtml).toContain("Login to Order");
+    expect(authLoadingHtml).not.toContain("My Orders");
   });
 
   it("MenuItemCard blocks Add-to-Cart and labels location prompt when orderingDisabled is true", () => {

@@ -16,12 +16,14 @@ export interface MenuItemCardProps {
   veg: boolean;
   merchantId: string;
   merchantName: string;
-  baseCost: number;
-  hotelProfit: number;
+  baseCost?: number;
+  hotelProfit?: number;
   isAvailable?: boolean;
   isHighlighted?: boolean;
   badgeLabel?: string | null;
   variant?: DishCardVariant;
+  priority?: boolean;
+  imageSizes?: string;
   orderingDisabled?: boolean;
   onBlockedAdd?: () => void;
 }
@@ -42,6 +44,8 @@ export const MenuItemCard = memo(function MenuItemCard({
   isHighlighted = false,
   badgeLabel = null,
   variant = "compact",
+  priority = false,
+  imageSizes,
   orderingDisabled = false,
   onBlockedAdd,
 }: MenuItemCardProps) {
@@ -66,8 +70,24 @@ export const MenuItemCard = memo(function MenuItemCard({
       return;
     }
     setAnimating(true);
+    const safeBaseCost =
+      typeof baseCost === "number" && Number.isFinite(baseCost) ? baseCost : 0;
+    const safeHotelProfit =
+      typeof hotelProfit === "number" && Number.isFinite(hotelProfit)
+        ? hotelProfit
+        : 0;
     addItem(
-      { itemId, name, ourPrice, aggregatorPrice, baseCost, hotelProfit, qty: 1, imageUrl, veg },
+      {
+        itemId,
+        name,
+        ourPrice,
+        aggregatorPrice,
+        baseCost: safeBaseCost,
+        hotelProfit: safeHotelProfit,
+        qty: 1,
+        imageUrl,
+        veg,
+      },
       merchantId,
       merchantName
     );
@@ -156,6 +176,8 @@ export const MenuItemCard = memo(function MenuItemCard({
       isHighlighted={isHighlighted}
       badgeLabel={badgeLabel}
       variant={variant}
+      priority={priority}
+      imageSizes={imageSizes}
       actionSlot={actionSlot}
     />
   );

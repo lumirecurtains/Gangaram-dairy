@@ -7,7 +7,6 @@ import {
   ArrowRight,
   Bell,
   Heart,
-  Loader2,
   MapPin,
   Package,
   Store,
@@ -38,6 +37,7 @@ export default function HomePage() {
     location,
     resolvedBranch,
     errorMessage,
+    hydrated: locationHydrated,
     retryResolution,
   } = useLocation();
 
@@ -46,10 +46,15 @@ export default function HomePage() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   // D3 browse-only preview: load flagship LIVE storefront via server API when location is unset.
+  // Wait for LocationContext storage hydration so returning users with a saved location do not
+  // fire a redundant preview request, and guard against stale responses if locationStatus changes.
   // Security: NEVER reads merchants/{id} or deliveryZones directly from Client SDK.
   useEffect(() => {
-    if (locationStatus !== "unset") return;
-    let active = true;
+    if (!locationHydrated || locationStatus !== "unset") {
+      setPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
     setPreviewLoading(true);
 
     void (async () => {
@@ -58,24 +63,25 @@ export default function HomePage() {
           method: "GET",
           headers: { Accept: "application/json" },
         });
-        if (!active) return;
+        if (cancelled) return;
         if (!res.ok) {
           setPreviewBranch(null);
           return;
         }
         const data = (await res.json()) as { branch?: PreviewBranchSummary | null };
+        if (cancelled) return;
         setPreviewBranch(data.branch ?? null);
       } catch {
-        if (active) setPreviewBranch(null);
+        if (!cancelled) setPreviewBranch(null);
       } finally {
-        if (active) setPreviewLoading(false);
+        if (!cancelled) setPreviewLoading(false);
       }
     })();
 
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, [locationStatus]);
+  }, [locationHydrated, locationStatus]);
 
   const handleBlockedAdd = useCallback(() => {
     if (locationStatus === "branch_offline") {
@@ -88,16 +94,9 @@ export default function HomePage() {
     setPickerOpen(true);
   }, [locationStatus]);
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} />
-      </div>
-    );
-  }
-
   // Strict ordering guard: Add-to-Cart enabled ONLY when LocationContext.status === "serviceable"
   const isOrderable = locationStatus === "serviceable" && resolvedBranch !== null;
+  const showSignedInStrip = !authLoading && Boolean(user);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -119,7 +118,7 @@ export default function HomePage() {
         />
 
         {/* Hero / Quick Actions Strip */}
-        {!user ? (
+        {!showSignedInStrip ? (
           <section
             className="text-center py-8 px-6 rounded-2xl relative overflow-hidden"
             style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
@@ -249,7 +248,7 @@ export default function HomePage() {
           {locationStatus === "resolving" && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
               {Array.from({ length: 6 }).map((_, i) => (
-                <MenuItemSkeleton key={i} />
+                <MenuItemSkeleton key={i} variant="vertical" />
               ))}
             </div>
           )}
@@ -407,7 +406,7 @@ export default function HomePage() {
               {previewLoading ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
                   {Array.from({ length: 6 }).map((_, i) => (
-                    <MenuItemSkeleton key={i} />
+                    <MenuItemSkeleton key={i} variant="vertical" />
                   ))}
                 </div>
               ) : previewBranch ? (

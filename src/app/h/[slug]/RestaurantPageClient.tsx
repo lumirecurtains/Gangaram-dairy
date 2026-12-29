@@ -10,16 +10,19 @@ import {
   BranchMenuExperience,
   type StorefrontExperienceData,
 } from "@/lib/components/storefront/BranchMenuExperience";
+import type { PublicMenuItemDTO } from "@/lib/storefront/serverStorefrontLoader";
 import type { PlatformLayoutDefaults } from "@/lib/storefront/storefrontHelpers";
 
 interface RestaurantPageClientProps {
   initialStorefront: StorefrontExperienceData | null;
+  initialMenuItems?: PublicMenuItemDTO[];
   initialError: string | null;
   initialPlatformConfig?: PlatformLayoutDefaults | null;
 }
 
 export default function RestaurantPageClient({
   initialStorefront,
+  initialMenuItems,
   initialError,
   initialPlatformConfig = null,
 }: RestaurantPageClientProps) {
@@ -69,6 +72,7 @@ export default function RestaurantPageClient({
             merchantId={initialStorefront.merchantId}
             slug={initialStorefront.slug}
             initialStorefront={initialStorefront}
+            initialMenuItems={initialMenuItems}
             initialPlatformConfig={initialPlatformConfig}
           />
         )}

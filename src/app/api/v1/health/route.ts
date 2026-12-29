@@ -7,12 +7,29 @@ import { getAllFailureClasses } from "@/lib/business-layer/failure-mapping";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const isDiagnostic = searchParams.get("diagnostic") === "true";
+const MAINTENANCE_CACHE_TTL_MS = 30_000;
+const PUBLIC_HEALTH_CACHE_CONTROL = "public, s-maxage=30, stale-while-revalidate=60";
+const PRIVATE_NO_STORE_HEADER = "private, no-store";
 
-  // Basic Liveness Probe (Public HTTP 200 for load balancers / monitoring probes)
-  if (!isDiagnostic) {
+interface MaintenanceSnapshot {
+  maintenanceMode: boolean;
+  maintenanceMessage: string | null;
+  loadedAtMs: number;
+}
+
+let cachedMaintenance: MaintenanceSnapshot | null = null;
+let inFlightMaintenanceLoad: Promise<MaintenanceSnapshot> | null = null;
+
+async function getMaintenanceStatus(nowMs: number = Date.now()): Promise<MaintenanceSnapshot> {
+  if (cachedMaintenance && nowMs - cachedMaintenance.loadedAtMs < MAINTENANCE_CACHE_TTL_MS) {
+    return cachedMaintenance;
+  }
+
+  if (inFlightMaintenanceLoad) {
+    return inFlightMaintenanceLoad;
+  }
+
+  const loadPromise: Promise<MaintenanceSnapshot> = (async (): Promise<MaintenanceSnapshot> => {
     let maintenanceMode = false;
     let maintenanceMessage: string | null = null;
 
@@ -28,9 +45,39 @@ export async function GET(request: NextRequest) {
             ? settingsData.maintenanceMessage
             : null;
       }
+      const snapshot: MaintenanceSnapshot = {
+        maintenanceMode,
+        maintenanceMessage,
+        loadedAtMs: Date.now(),
+      };
+      cachedMaintenance = snapshot;
+      return snapshot;
     } catch {
-      // Preserve HTTP 200 public liveness response without exposing internal errors.
+      // Preserve HTTP 200 public liveness response without caching transient errors.
+      return {
+        maintenanceMode: false,
+        maintenanceMessage: null,
+        loadedAtMs: 0,
+      };
     }
+  })();
+
+  inFlightMaintenanceLoad = loadPromise;
+  void loadPromise.finally(() => {
+    if (inFlightMaintenanceLoad === loadPromise) {
+      inFlightMaintenanceLoad = null;
+    }
+  });
+  return loadPromise;
+}
+
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const isDiagnostic = searchParams.get("diagnostic") === "true";
+
+  // Basic Liveness Probe (Public HTTP 200 for load balancers / monitoring probes; zero PII/auth)
+  if (!isDiagnostic) {
+    const { maintenanceMode, maintenanceMessage, loadedAtMs } = await getMaintenanceStatus();
 
     return NextResponse.json(
       {
@@ -41,7 +88,12 @@ export async function GET(request: NextRequest) {
         maintenanceMode,
         maintenanceMessage,
       },
-      { headers: { "Cache-Control": "no-store" } }
+      {
+        headers: {
+          "Cache-Control":
+            loadedAtMs === 0 ? PRIVATE_NO_STORE_HEADER : PUBLIC_HEALTH_CACHE_CONTROL,
+        },
+      }
     );
   }
 
@@ -52,7 +104,7 @@ export async function GET(request: NextRequest) {
     if (!user.isSuperAdmin && !user.isSupportAgent) {
       return NextResponse.json(
         { error: "Forbidden: Super Admin or Support Agent access required for diagnostic health" },
-        { status: 403 }
+        { status: 403, headers: { "Cache-Control": PRIVATE_NO_STORE_HEADER } }
       );
     }
 
@@ -126,21 +178,30 @@ export async function GET(request: NextRequest) {
 
     const overallStatus = !isOverallHealthy ? "unhealthy" : isDegraded ? "degraded" : "healthy";
 
-    return NextResponse.json({
-      status: overallStatus,
-      timestamp: new Date().toISOString(),
-      environment: process.env.NODE_ENV || "production",
-      checks,
-      failureRegistry: {
-        totalClasses: failureClasses.length,
-        classes: failureClasses,
+    return NextResponse.json(
+      {
+        status: overallStatus,
+        timestamp: new Date().toISOString(),
+        environment: process.env.NODE_ENV || "production",
+        checks,
+        failureRegistry: {
+          totalClasses: failureClasses.length,
+          classes: failureClasses,
+        },
       },
-    }, { status: isOverallHealthy ? 200 : 503 });
+      {
+        status: isOverallHealthy ? 200 : 503,
+        headers: { "Cache-Control": PRIVATE_NO_STORE_HEADER },
+      }
+    );
   } catch (error: any) {
     console.error("Health diagnostic error:", error);
     return NextResponse.json(
       { error: error.message || "Failed to execute diagnostic health probe" },
-      { status: error.message?.includes("Forbidden") || error.message?.includes("Authorization") ? 403 : 500 }
+      {
+        status: error.message?.includes("Forbidden") || error.message?.includes("Authorization") ? 403 : 500,
+        headers: { "Cache-Control": PRIVATE_NO_STORE_HEADER },
+      }
     );
   }
 }

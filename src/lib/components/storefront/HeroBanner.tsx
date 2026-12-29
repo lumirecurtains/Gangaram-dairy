@@ -1,6 +1,10 @@
 "use client";
 
 import { Clock, MapPin, IndianRupee, Star } from "lucide-react";
+import {
+  SafeFoodImage,
+  getSafeHttpsImageUrl,
+} from "@/lib/components/common/SafeFoodImage";
 
 interface HeroBannerProps {
   name: string;
@@ -27,18 +31,30 @@ export function HeroBanner({
   brandColor,
   promoBanner,
 }: HeroBannerProps) {
+  const safePromoBanner = getSafeHttpsImageUrl(promoBanner);
+
   return (
     <div
       className="rounded-2xl p-6 relative overflow-hidden"
       style={{
         background: brandColor || "var(--primary-light)",
-        backgroundImage: promoBanner ? `url(${promoBanner})` : "none",
-        backgroundSize: "cover",
-        backgroundPosition: "center",
       }}
     >
+      {safePromoBanner && (
+        <div className="absolute inset-0 pointer-events-none">
+          <SafeFoodImage
+            src={safePromoBanner}
+            alt=""
+            priority
+            sizes="100vw"
+            fallbackVariant="neutral"
+            className="object-cover"
+          />
+        </div>
+      )}
+
       {/* Overlay to ensure text readability if a background image is used */}
-      {promoBanner && (
+      {safePromoBanner && (
         <div className="absolute inset-0 bg-black/60 pointer-events-none" />
       )}
 

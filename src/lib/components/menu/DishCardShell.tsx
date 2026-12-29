@@ -36,6 +36,8 @@ export interface DishCardShellProps {
   badgeLabel?: string | null;
   metaLabel?: string | null;
   variant?: DishCardVariant;
+  priority?: boolean;
+  imageSizes?: string;
   actionSlot: ReactNode;
 }
 
@@ -52,6 +54,8 @@ export function DishCardShell({
   badgeLabel = null,
   metaLabel = null,
   variant = "vertical",
+  priority = false,
+  imageSizes,
   actionSlot,
 }: DishCardShellProps) {
   const savings =
@@ -122,7 +126,8 @@ export function DishCardShell({
           <SafeFoodImage
             src={imageUrl}
             alt={name}
-            sizes="96px"
+            sizes={imageSizes ?? "96px"}
+            priority={priority}
             fallbackVariant={fallbackVariant}
             className="object-cover"
           />
@@ -195,7 +200,11 @@ export function DishCardShell({
         <SafeFoodImage
           src={imageUrl}
           alt={name}
-          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+          sizes={
+            imageSizes ??
+            "(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1536px) 33vw, 25vw"
+          }
+          priority={priority}
           fallbackVariant={fallbackVariant}
           className="object-cover"
         />

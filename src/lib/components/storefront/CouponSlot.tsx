@@ -6,21 +6,44 @@ import { getFirebaseFirestore } from "@/lib/firebase";
 import { collection, query, where, getDocs } from "firebase/firestore";
 import { useAuth, useCart } from "@/lib/contexts";
 import { resolveCouponEligibility } from "@/lib/promotions/resolvers/couponResolver";
+import type { Coupon } from "@/lib/firestoreSchema";
+
+export type StorefrontCoupon = Partial<Coupon> & {
+  id: string;
+  discountPercent: number;
+};
 
 interface CouponSlotProps {
   merchantId: string;
   menuItems: any[];
+  coupons?: StorefrontCoupon[];
+  loading?: boolean;
 }
 
-export function CouponSlot({ merchantId, menuItems }: CouponSlotProps) {
+export function CouponSlot({
+  merchantId,
+  menuItems,
+  coupons: providedCoupons,
+  loading: providedLoading,
+}: CouponSlotProps) {
   const { user } = useAuth();
   const { items: cartItems } = useCart();
-  const [coupons, setCoupons] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [fetchedCoupons, setFetchedCoupons] = useState<StorefrontCoupon[]>([]);
+  const [fetchedLoading, setFetchedLoading] = useState(providedCoupons === undefined);
 
   useEffect(() => {
+    // Skip duplicate Firestore reads whenever parent supplies preloaded coupons
+    if (providedCoupons !== undefined) {
+      return;
+    }
+
+    let cancelled = false;
     async function fetchCoupons() {
-      if (!merchantId) return;
+      if (!merchantId) {
+        if (!cancelled) setFetchedLoading(false);
+        return;
+      }
+      setFetchedLoading(true);
       try {
         const db = getFirebaseFirestore();
         
@@ -40,17 +63,27 @@ export function CouponSlot({ merchantId, menuItems }: CouponSlotProps) {
           getDocs(qMerchant),
           getDocs(qGlobal)
         ]);
+        if (cancelled) return;
         
-        const fetched = [...snapMerchant.docs, ...snapGlobal.docs].map((doc) => ({ id: doc.id, ...doc.data() }));
-        setCoupons(fetched);
+        const fetched = [...snapMerchant.docs, ...snapGlobal.docs].map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+        })) as StorefrontCoupon[];
+        setFetchedCoupons(fetched);
       } catch (err) {
         console.error("Failed to load storefront coupons", err);
       } finally {
-        setLoading(false);
+        if (!cancelled) setFetchedLoading(false);
       }
     }
-    fetchCoupons();
-  }, [merchantId]);
+    void fetchCoupons();
+    return () => {
+      cancelled = true;
+    };
+  }, [merchantId, providedCoupons]);
+
+  const coupons = providedCoupons ?? fetchedCoupons;
+  const loading = providedCoupons !== undefined ? Boolean(providedLoading) : fetchedLoading;
 
   // Dynamically resolve eligibility for all active coupons against the current cart context
   const eligibleCoupons = useMemo(() => {

@@ -20,6 +20,62 @@ import {
 } from "lucide-react";
 import { useState, useEffect } from "react";
 
+const MAINTENANCE_CLIENT_TTL_MS = 60_000;
+
+interface CachedMaintenanceNotice {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  fetchedAtMs: number;
+}
+
+let cachedMaintenanceNotice: CachedMaintenanceNotice | null = null;
+let inFlightMaintenanceNotice: Promise<CachedMaintenanceNotice | null> | null = null;
+
+export function resetNavbarMaintenanceCacheForTests(): void {
+  cachedMaintenanceNotice = null;
+  inFlightMaintenanceNotice = null;
+}
+
+async function loadMaintenanceNotice(): Promise<CachedMaintenanceNotice | null> {
+  const now = Date.now();
+  if (
+    cachedMaintenanceNotice &&
+    now - cachedMaintenanceNotice.fetchedAtMs < MAINTENANCE_CLIENT_TTL_MS
+  ) {
+    return cachedMaintenanceNotice;
+  }
+
+  if (inFlightMaintenanceNotice) {
+    return inFlightMaintenanceNotice;
+  }
+
+  const request = fetch("/api/v1/health")
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (!data || typeof data !== "object") return null;
+      const active = Boolean(data.maintenanceMode);
+      const notice: CachedMaintenanceNotice = {
+        maintenanceMode: active,
+        maintenanceMessage: active
+          ? data.maintenanceMessage ||
+            "Platform is under scheduled maintenance. Ordering may be affected."
+          : "",
+        fetchedAtMs: Date.now(),
+      };
+      cachedMaintenanceNotice = notice;
+      return notice;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (inFlightMaintenanceNotice === request) {
+        inFlightMaintenanceNotice = null;
+      }
+    });
+
+  inFlightMaintenanceNotice = request;
+  return request;
+}
+
 export function Navbar() {
   const { user, claims, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
@@ -28,25 +84,21 @@ export function Navbar() {
   const pathname = usePathname() || "/";
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Module D2 Refinement: Maintenance Mode Notice Banner State
-  const [maintenanceMode, setMaintenanceMode] = useState(false);
-  const [maintenanceMessage, setMaintenanceMessage] = useState("");
+  // Module D2 Refinement: Maintenance Mode Notice Banner State (deduplicated with 60s TTL)
+  const [maintenanceMode, setMaintenanceMode] = useState(
+    () => cachedMaintenanceNotice?.maintenanceMode ?? false
+  );
+  const [maintenanceMessage, setMaintenanceMessage] = useState(
+    () => cachedMaintenanceNotice?.maintenanceMessage ?? ""
+  );
 
   useEffect(() => {
     let isMounted = true;
-    fetch("/api/v1/health", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((data) => {
-        if (!isMounted) return;
-        const active = Boolean(data.maintenanceMode);
-        setMaintenanceMode(active);
-        setMaintenanceMessage(
-          active
-            ? data.maintenanceMessage || "Platform is under scheduled maintenance. Ordering may be affected."
-            : ""
-        );
-      })
-      .catch(() => {});
+    void loadMaintenanceNotice().then((notice) => {
+      if (!isMounted || !notice) return;
+      setMaintenanceMode(notice.maintenanceMode);
+      setMaintenanceMessage(notice.maintenanceMessage);
+    });
     return () => {
       isMounted = false;
     };

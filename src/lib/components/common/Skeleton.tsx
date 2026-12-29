@@ -19,7 +19,35 @@ export function RestaurantCardSkeleton() {
   );
 }
 
-export function MenuItemSkeleton() {
+export interface MenuItemSkeletonProps {
+  variant?: "compact" | "vertical";
+}
+
+export function MenuItemSkeleton({ variant = "compact" }: MenuItemSkeletonProps) {
+  if (variant === "vertical") {
+    return (
+      <div
+        className="rounded-2xl overflow-hidden flex flex-col h-full"
+        style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+        aria-hidden="true"
+      >
+        <Skeleton className="aspect-[16/10] w-full rounded-none" />
+        <div className="p-4 flex-1 flex flex-col">
+          <Skeleton className="w-3/4 h-5 rounded mb-2" />
+          <Skeleton className="w-full h-4 rounded mb-1.5" />
+          <Skeleton className="w-2/3 h-4 rounded mb-4" />
+          <div
+            className="mt-auto pt-3 border-t flex items-center justify-between gap-2"
+            style={{ borderColor: "var(--border)" }}
+          >
+            <Skeleton className="w-16 h-6 rounded" />
+            <Skeleton className="w-20 h-11 rounded-xl" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex gap-3 p-4 rounded-lg" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
       <Skeleton className="w-20 h-20 rounded-lg flex-shrink-0" />

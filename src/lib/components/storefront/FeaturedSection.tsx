@@ -91,7 +91,7 @@ export function FeaturedSection({
 
   return (
     <div className="space-y-8 pb-4">
-      {sections.map((section) => {
+      {sections.map((section, sectionIdx) => {
         if (section.isActive === false || !Array.isArray(section.itemIds)) return null;
 
         const populatedItems = section.itemIds
@@ -111,7 +111,7 @@ export function FeaturedSection({
 
             {/* Horizontal scroll snapping carousel for featured items */}
             <div className="flex overflow-x-auto gap-4 pb-4 scrollbar-none snap-x snap-mandatory">
-              {populatedItems.map((item) => (
+              {populatedItems.map((item, itemIdx) => (
                 <div
                   key={item.id}
                   className="w-[280px] sm:w-[300px] snap-start flex-shrink-0"
@@ -132,6 +132,8 @@ export function FeaturedSection({
                     isAvailable={item.isAvailable}
                     badgeLabel={badgeLabel}
                     variant="vertical"
+                    priority={sectionIdx === 0 && itemIdx < 2}
+                    imageSizes="(max-width: 640px) 280px, 300px"
                     orderingDisabled={orderingDisabled}
                     onBlockedAdd={onBlockedAdd}
                   />
