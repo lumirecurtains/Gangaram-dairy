@@ -1,29 +1,30 @@
 "use client";
 
 import { Fragment, useEffect, useState } from "react";
-import { collection, getDocs, limit, query } from "firebase/firestore";
-import { getFirebaseFirestore } from "@/lib/firebase";
 import { WithRoleGuard } from "@/lib/components/auth/WithRoleGuard";
 import { MerchantProvider, useMerchant } from "@/lib/contexts/MerchantContext";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import {
+  fetchSuperAdminBranches,
+  formatSuperAdminBranchLabel,
+  type SuperAdminBranchOption,
+} from "@/lib/auth/superAdminBranches";
+import {
   fetchKitchenBranchIdentity,
   type KitchenBranchIdentity,
 } from "@/lib/api/kitchen";
-import { AlertCircle, Building2, LogOut, ShieldCheck } from "lucide-react";
-
-interface BranchOption {
-  merchantId: string;
-  name: string;
-  city: string;
-}
+import { AlertCircle, Building2, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
 
 function KitchenHeader({
   branches,
   branchesLoading,
+  branchesError,
+  onRetryBranches,
 }: {
-  branches: BranchOption[];
+  branches: SuperAdminBranchOption[];
   branchesLoading: boolean;
+  branchesError: string | null;
+  onRetryBranches: () => void;
 }) {
   const { user, claims, logout } = useAuth();
   const {
@@ -69,7 +70,23 @@ function KitchenHeader({
       ? "Super Admin"
       : branch?.role === "hotel_admin"
         ? "Branch Manager"
-        : "Kitchen Staff";
+        : isSuperAdmin
+          ? "Super Admin"
+          : "Kitchen Staff";
+
+  const matchedBranchOption = merchantId
+    ? branches.find((b) => b.merchantId === merchantId) ?? null
+    : null;
+  const displayBranch =
+    branch ??
+    (matchedBranchOption
+      ? {
+          merchantId: matchedBranchOption.merchantId,
+          name: matchedBranchOption.name,
+          city: matchedBranchOption.city,
+          isOnline: matchedBranchOption.isOnline,
+        }
+      : null);
 
   return (
     <header
@@ -85,59 +102,78 @@ function KitchenHeader({
         </h1>
 
         {showBranchSelector && (
-          <label className="flex items-center gap-2 text-xs">
-            <span className="sr-only">Select branch</span>
-            <select
-              aria-label="Select branch"
-              value={merchantId ?? ""}
-              onChange={(e) => selectBranchForSuperAdmin(e.target.value || null)}
-              disabled={branchesLoading}
-              className="min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-semibold"
-              style={{
-                background: "var(--bg)",
-                color: "var(--text)",
-                borderColor: "var(--border)",
-              }}
-            >
-              <option value="">
-                {branchesLoading ? "Loading branches..." : "-- Select a branch --"}
-              </option>
-              {branches.map((b) => (
-                <option key={b.merchantId} value={b.merchantId}>
-                  {b.name}
-                  {b.city ? ` (${b.city})` : ""} — {b.merchantId}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs">
+              <span className="sr-only">Select branch</span>
+              <select
+                aria-label="Select branch"
+                value={merchantId ?? ""}
+                onChange={(e) => selectBranchForSuperAdmin(e.target.value || null)}
+                disabled={branchesLoading}
+                className="min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-semibold"
+                style={{
+                  background: "var(--bg)",
+                  color: "var(--text)",
+                  borderColor: "var(--border)",
+                }}
+              >
+                <option value="">
+                  {branchesLoading ? "Loading branches..." : "-- Select a branch --"}
                 </option>
-              ))}
-            </select>
-          </label>
+                {branches.map((b) => (
+                  <option key={b.merchantId} value={b.merchantId}>
+                    {formatSuperAdminBranchLabel(b)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {branchesError && (
+              <div role="alert" className="inline-flex items-center gap-1.5 text-xs" style={{ color: "var(--error)" }}>
+                <span>{branchesError}</span>
+                <button
+                  type="button"
+                  onClick={onRetryBranches}
+                  className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg border font-semibold hover:opacity-85"
+                  style={{
+                    background: "var(--bg)",
+                    borderColor: "var(--border)",
+                    color: "var(--text)",
+                  }}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Retry
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
-        {branch && (
+        {displayBranch && (
           <div
             className="flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold border min-w-0"
             style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
-            title={`Authorized branch: ${branch.merchantId}`}
+            title={`Authorized branch: ${displayBranch.merchantId}`}
           >
             <Building2
               className="w-3.5 h-3.5 flex-shrink-0"
               style={{ color: "var(--primary)" }}
             />
             <span className="truncate max-w-[180px] sm:max-w-[260px]">
-              {branch.name}
-              {branch.city ? ` • ${branch.city}` : ""}
+              {displayBranch.name}
+              {displayBranch.city ? ` • ${displayBranch.city}` : ""}
             </span>
             <span
               className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                branch.isOnline ? "bg-emerald-500" : "bg-amber-500"
+                displayBranch.isOnline ? "bg-emerald-500" : "bg-amber-500"
               }`}
-              title={branch.isOnline ? "Storefront Online" : "Storefront Offline"}
+              title={displayBranch.isOnline ? "Storefront Online" : "Storefront Offline"}
             />
           </div>
         )}
       </div>
 
       <div className="flex items-center gap-2">
-        {branch && (
+        {displayBranch && (
           <span
             className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border"
             style={{
@@ -170,46 +206,51 @@ function KitchenHeader({
 }
 
 function KitchenShell({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
   const { merchantId, isSuperAdmin } = useMerchant();
-  const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [branches, setBranches] = useState<SuperAdminBranchOption[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState<string | null>(null);
+  const [branchesReloadNonce, setBranchesReloadNonce] = useState(0);
 
   const showBranchSelector = isSuperAdmin;
 
   useEffect(() => {
-    if (!showBranchSelector) return;
+    if (!showBranchSelector || !user) return;
     let active = true;
+    const controller = new AbortController();
     setBranchesLoading(true);
-    void (async () => {
-      try {
-        const db = getFirebaseFirestore();
-        const snap = await getDocs(query(collection(db, "storefronts"), limit(200)));
-        if (!active) return;
-        const list: BranchOption[] = snap.docs
-          .map((d) => {
-            const data = d.data() as Record<string, unknown>;
-            return {
-              merchantId: typeof data.merchantId === "string" && data.merchantId ? data.merchantId : d.id,
-              name: typeof data.name === "string" && data.name.trim() ? data.name.trim() : d.id,
-              city: typeof data.city === "string" ? data.city.trim() : "",
-            };
-          })
-          .sort((a, b) => a.name.localeCompare(b.name));
-        setBranches(list);
-      } catch {
-        if (active) setBranches([]);
-      } finally {
-        if (active) setBranchesLoading(false);
+    setBranchesError(null);
+
+    void fetchSuperAdminBranches({
+      getIdToken: () => user.getIdToken(),
+      signal: controller.signal,
+    }).then((result) => {
+      if (!active || controller.signal.aborted) return;
+      if (result.ok) {
+        setBranches(result.branches);
+        setBranchesError(null);
+      } else {
+        setBranches([]);
+        setBranchesError(result.message);
       }
-    })();
+      setBranchesLoading(false);
+    });
+
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [showBranchSelector]);
+  }, [showBranchSelector, user, branchesReloadNonce]);
 
   return (
     <div className="min-h-screen bg-[var(--bg)] flex flex-col">
-      <KitchenHeader branches={branches} branchesLoading={branchesLoading} />
+      <KitchenHeader
+        branches={branches}
+        branchesLoading={branchesLoading}
+        branchesError={branchesError}
+        onRetryBranches={() => setBranchesReloadNonce((n) => n + 1)}
+      />
 
       <main className="flex-1 p-4 md:p-6 overflow-hidden">
         {!merchantId ? (

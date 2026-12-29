@@ -3,11 +3,14 @@
 import { Fragment, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { collection, getDocs, limit, query } from "firebase/firestore";
-import { getFirebaseFirestore } from "@/lib/firebase";
 import { WithRoleGuard } from "@/lib/components/auth/WithRoleGuard";
 import { MerchantProvider, useMerchant } from "@/lib/contexts/MerchantContext";
 import { useAuth } from "@/lib/contexts";
+import {
+  fetchSuperAdminBranches,
+  formatSuperAdminBranchLabel,
+  type SuperAdminBranchOption,
+} from "@/lib/auth/superAdminBranches";
 import {
   AlertCircle,
   Bell,
@@ -19,6 +22,7 @@ import {
   Menu,
   MenuSquare,
   Package,
+  RefreshCw,
   Settings,
   Star,
   Store,
@@ -41,56 +45,49 @@ const sidebarLinks = [
   { href: "/hotel/settings", label: "Settings", icon: Settings },
 ];
 
-interface BranchOption {
-  merchantId: string;
-  name: string;
-  city: string;
-}
-
 function HotelAdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
   const {
     merchantId,
     isSuperAdmin,
     selectBranchForSuperAdmin,
   } = useMerchant();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [branches, setBranches] = useState<SuperAdminBranchOption[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState<string | null>(null);
+  const [branchesReloadNonce, setBranchesReloadNonce] = useState(0);
 
   const showBranchSelector = isSuperAdmin;
 
   useEffect(() => {
-    if (!showBranchSelector) return;
+    if (!showBranchSelector || !user) return;
     let active = true;
+    const controller = new AbortController();
     setBranchesLoading(true);
-    void (async () => {
-      try {
-        const db = getFirebaseFirestore();
-        const snap = await getDocs(query(collection(db, "storefronts"), limit(200)));
-        if (!active) return;
-        const list: BranchOption[] = snap.docs
-          .map((d) => {
-            const data = d.data() as Record<string, unknown>;
-            return {
-              merchantId: typeof data.merchantId === "string" && data.merchantId ? data.merchantId : d.id,
-              name: typeof data.name === "string" && data.name.trim() ? data.name.trim() : d.id,
-              city: typeof data.city === "string" ? data.city.trim() : "",
-            };
-          })
-          .sort((a, b) => a.name.localeCompare(b.name));
-        setBranches(list);
-      } catch {
-        if (active) setBranches([]);
-      } finally {
-        if (active) setBranchesLoading(false);
+    setBranchesError(null);
+
+    void fetchSuperAdminBranches({
+      getIdToken: () => user.getIdToken(),
+      signal: controller.signal,
+    }).then((result) => {
+      if (!active || controller.signal.aborted) return;
+      if (result.ok) {
+        setBranches(result.branches);
+        setBranchesError(null);
+      } else {
+        setBranches([]);
+        setBranchesError(result.message);
       }
-    })();
+      setBranchesLoading(false);
+    });
+
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [showBranchSelector]);
+  }, [showBranchSelector, user, branchesReloadNonce]);
 
   return (
     <div className="min-h-screen bg-[var(--bg)] flex flex-col md:flex-row">
@@ -179,31 +176,50 @@ function HotelAdminShell({ children }: { children: React.ReactNode }) {
               <Building2 className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
               <span>Super Admin Branch Scope</span>
             </div>
-            <label className="flex items-center gap-2 text-xs">
-              <span className="sr-only">Select branch</span>
-              <select
-                aria-label="Select branch"
-                value={merchantId ?? ""}
-                onChange={(e) => selectBranchForSuperAdmin(e.target.value || null)}
-                disabled={branchesLoading}
-                className="min-h-[40px] px-3 py-1.5 rounded-lg border text-sm"
-                style={{
-                  background: "var(--bg)",
-                  color: "var(--text)",
-                  borderColor: "var(--border)",
-                }}
-              >
-                <option value="">
-                  {branchesLoading ? "Loading branches..." : "-- Select a branch --"}
-                </option>
-                {branches.map((b) => (
-                  <option key={b.merchantId} value={b.merchantId}>
-                    {b.name}
-                    {b.city ? ` (${b.city})` : ""} — {b.merchantId}
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-2 text-xs">
+                <span className="sr-only">Select branch</span>
+                <select
+                  aria-label="Select branch"
+                  value={merchantId ?? ""}
+                  onChange={(e) => selectBranchForSuperAdmin(e.target.value || null)}
+                  disabled={branchesLoading}
+                  className="min-h-[40px] px-3 py-1.5 rounded-lg border text-sm"
+                  style={{
+                    background: "var(--bg)",
+                    color: "var(--text)",
+                    borderColor: "var(--border)",
+                  }}
+                >
+                  <option value="">
+                    {branchesLoading ? "Loading branches..." : "-- Select a branch --"}
                   </option>
-                ))}
-              </select>
-            </label>
+                  {branches.map((b) => (
+                    <option key={b.merchantId} value={b.merchantId}>
+                      {formatSuperAdminBranchLabel(b)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {branchesError && (
+                <div role="alert" className="inline-flex items-center gap-2 text-xs" style={{ color: "var(--error)" }}>
+                  <span>{branchesError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setBranchesReloadNonce((n) => n + 1)}
+                    className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg border font-semibold hover:opacity-85"
+                    style={{
+                      background: "var(--bg)",
+                      borderColor: "var(--border)",
+                      color: "var(--text)",
+                    }}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Retry
+                  </button>
+                </div>
+              )}
+            </div>
           </header>
         )}
 
