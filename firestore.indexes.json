@@ -257,6 +257,14 @@
         { "fieldPath": "serviceablePincodes", "arrayConfig": "CONTAINS" },
         { "fieldPath": "isActive", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "private",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        { "fieldPath": "docType", "order": "ASCENDING" },
+        { "fieldPath": "ttlAt", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []
