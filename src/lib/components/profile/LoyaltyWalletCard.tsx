@@ -19,20 +19,50 @@ export type FetchLoyaltyWalletResult =
   | { ok: true; data: LoyaltyWalletData }
   | { ok: false; message: string; httpStatus?: number };
 
+export const LOYALTY_FETCH_TIMEOUT_MS = 12_000;
+
 export async function fetchLoyaltyWallet(params: {
   getIdToken: () => Promise<string>;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<FetchLoyaltyWalletResult> {
   const fetchFn = params.fetchImpl ?? fetch;
+  const timeoutMs = params.timeoutMs ?? LOYALTY_FETCH_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (params.signal) {
+    if (params.signal.aborted) {
+      return { ok: false, message: "Request cancelled." };
+    }
+    params.signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   try {
     const token = await params.getIdToken();
+    if (controller.signal.aborted) {
+      return {
+        ok: false,
+        message: timedOut
+          ? "Request timed out while loading loyalty points. Please try again."
+          : "Request cancelled.",
+      };
+    }
+
     const res = await fetchFn("/api/v1/promotions/loyalty", {
       method: "GET",
       headers: {
         Authorization: `Bearer ${token}`,
       },
       cache: "no-store",
+      signal: controller.signal,
     });
 
     const payload = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -70,10 +100,21 @@ export async function fetchLoyaltyWallet(params: {
       data: { pointsBalance, lifetimePoints },
     };
   } catch {
+    if (timedOut) {
+      return {
+        ok: false,
+        message: "Request timed out while loading loyalty points. Please try again.",
+      };
+    }
     return {
       ok: false,
       message: "Network error while loading loyalty points. Please try again.",
     };
+  } finally {
+    clearTimeout(timer);
+    if (params.signal) {
+      params.signal.removeEventListener("abort", onExternalAbort);
+    }
   }
 }
 
@@ -238,9 +279,13 @@ export function LoyaltyWalletCard() {
   useEffect(() => {
     if (!user) return;
     let active = true;
+    const controller = new AbortController();
 
-    fetchLoyaltyWallet({ getIdToken: () => user.getIdToken() }).then((result) => {
-      if (!active) return;
+    fetchLoyaltyWallet({
+      getIdToken: () => user.getIdToken(),
+      signal: controller.signal,
+    }).then((result) => {
+      if (!active || controller.signal.aborted) return;
       if (result.ok) {
         setState({ status: "ready", data: result.data });
       } else {
@@ -254,6 +299,7 @@ export function LoyaltyWalletCard() {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [user, reloadNonce]);
 

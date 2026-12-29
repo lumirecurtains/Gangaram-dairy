@@ -47,25 +47,30 @@ export function resolveScopedMerchantId(params: {
   }
 
   const claimMerchantId = claims?.merchantId;
-  if (isValidMerchantId(claimMerchantId)) {
-    return {
-      merchantId: claimMerchantId,
-      isSuperAdmin,
-      hasFixedMerchantClaim: true,
-    };
-  }
+  const validClaimMerchantId = isValidMerchantId(claimMerchantId) ? claimMerchantId : null;
 
-  if (isSuperAdmin && isValidMerchantId(params.selectedSuperAdminBranchId)) {
+  if (isSuperAdmin) {
+    const selectedBranchId = isValidMerchantId(params.selectedSuperAdminBranchId)
+      ? params.selectedSuperAdminBranchId
+      : null;
     return {
-      merchantId: params.selectedSuperAdminBranchId,
+      merchantId: selectedBranchId ?? validClaimMerchantId,
       isSuperAdmin: true,
       hasFixedMerchantClaim: false,
     };
   }
 
+  if (validClaimMerchantId) {
+    return {
+      merchantId: validClaimMerchantId,
+      isSuperAdmin: false,
+      hasFixedMerchantClaim: true,
+    };
+  }
+
   return {
     merchantId: null,
-    isSuperAdmin,
+    isSuperAdmin: false,
     hasFixedMerchantClaim: false,
   };
 }

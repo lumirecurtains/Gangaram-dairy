@@ -167,6 +167,63 @@ describe("Batch 6 — MerchantContext Fail-Closed Scope & Hotel/Kitchen Layout G
       isSuperAdmin: true,
       hasFixedMerchantClaim: false,
     });
+
+    // A1: Super Admin WITH claims.merchantId defaults to claim branch AND can switch branches
+    expect(
+      resolveScopedMerchantId({
+        claims: { super_admin: true, merchant_staff: true, merchantId: "branch-patna" },
+        selectedSuperAdminBranchId: null,
+      })
+    ).toEqual({
+      merchantId: "branch-patna",
+      isSuperAdmin: true,
+      hasFixedMerchantClaim: false,
+    });
+
+    expect(
+      resolveScopedMerchantId({
+        claims: { super_admin: true, merchant_staff: true, merchantId: "branch-patna" },
+        selectedSuperAdminBranchId: "branch-gaya",
+      })
+    ).toEqual({
+      merchantId: "branch-gaya",
+      isSuperAdmin: true,
+      hasFixedMerchantClaim: false,
+    });
+
+    // Malformed selection falls back to valid claim branch for Super Admin
+    expect(
+      resolveScopedMerchantId({
+        claims: { super_admin: true, merchantId: "branch-patna" },
+        selectedSuperAdminBranchId: " bad/id ",
+      })
+    ).toEqual({
+      merchantId: "branch-patna",
+      isSuperAdmin: true,
+      hasFixedMerchantClaim: false,
+    });
+
+    // Non-super-admin CANNOT override branch via selectedSuperAdminBranchId
+    expect(
+      resolveScopedMerchantId({
+        claims: { hotel_admin: true },
+        selectedSuperAdminBranchId: "branch-gaya",
+      })
+    ).toEqual({
+      merchantId: null,
+      isSuperAdmin: false,
+      hasFixedMerchantClaim: false,
+    });
+    expect(
+      resolveScopedMerchantId({
+        claims: { merchant_staff: true, merchantId: "branch-patna" },
+        selectedSuperAdminBranchId: "branch-gaya",
+      })
+    ).toEqual({
+      merchantId: "branch-patna",
+      isSuperAdmin: false,
+      hasFixedMerchantClaim: true,
+    });
   });
 
   it("blocks HotelAdminLayout and KitchenLayout children when merchantId is missing and renders Super Admin branch selector", () => {
@@ -240,6 +297,40 @@ describe("Batch 6 — MerchantContext Fail-Closed Scope & Hotel/Kitchen Layout G
     );
     expect(kitchenAllowed).toContain("ALLOWED_KITCHEN_CHILDREN");
     expect(kitchenAllowed).not.toContain("No branch assigned to your account");
+
+    // 5. A1: Multi-role Super Admin WITH claims.merchantId still gets branch selector AND renders default branch
+    mockAuthState.claims = { super_admin: true, merchant_staff: true, merchantId: "branch-patna" };
+    const hotelSuperWithClaim = renderToStaticMarkup(
+      React.createElement(
+        HotelAdminLayout,
+        null,
+        React.createElement("div", null, "SUPER_HOTEL_DEFAULT")
+      )
+    );
+    expect(hotelSuperWithClaim).toContain('aria-label="Select branch"');
+    expect(hotelSuperWithClaim).toContain("SUPER_HOTEL_DEFAULT");
+
+    const kitchenSuperWithClaim = renderToStaticMarkup(
+      React.createElement(
+        KitchenLayout,
+        null,
+        React.createElement("div", null, "SUPER_KITCHEN_DEFAULT")
+      )
+    );
+    expect(kitchenSuperWithClaim).toContain('aria-label="Select branch"');
+    expect(kitchenSuperWithClaim).toContain("SUPER_KITCHEN_DEFAULT");
+
+    // 6. A2: Both layouts key {children} by merchantId via Fragment
+    const hotelSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/hotel/layout.tsx"),
+      "utf8"
+    );
+    const kitchenSrc = fs.readFileSync(
+      path.join(process.cwd(), "src/app/kitchen/layout.tsx"),
+      "utf8"
+    );
+    expect(hotelSrc).toContain("<Fragment key={merchantId}>{children}</Fragment>");
+    expect(kitchenSrc).toContain("<Fragment key={merchantId}>{children}</Fragment>");
   });
 
   it("provides merchantId through MerchantProvider hook cleanly", () => {

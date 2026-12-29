@@ -32,7 +32,6 @@ import {
   resolvePriorityWeights,
 } from "@/lib/dispatch/priority";
 import { Loader2, Bike, PackageCheck, AlertCircle, WifiOff } from "lucide-react";
-import { useRouter } from "next/navigation";
 
 import { DeliveryProofCapture } from "@/lib/components/driver/DeliveryProofCapture";
 import { RiderPresenceControl } from "@/lib/components/driver/RiderPresenceControl";
@@ -40,14 +39,6 @@ import { RiderPresenceControl } from "@/lib/components/driver/RiderPresenceContr
 export default function DriverDashboardPage() {
   const { user, claims, loading: authLoading } = useAuth();
   const { riderId, isRider } = useRider();
-  const router = useRouter();
-
-  // Authentication Guard
-  useEffect(() => {
-    if (!authLoading && !user) {
-      router.push("/login?redirect=/driver");
-    }
-  }, [user, authLoading, router]);
 
   if (authLoading || (user && claims?.sub && claims.sub !== user.uid)) {
     return (

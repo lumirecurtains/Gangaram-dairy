@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { collection, getDocs, limit, query } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { WithRoleGuard } from "@/lib/components/auth/WithRoleGuard";
@@ -29,12 +29,11 @@ function KitchenHeader({
   const {
     merchantId,
     isSuperAdmin,
-    hasFixedMerchantClaim,
     selectBranchForSuperAdmin,
   } = useMerchant();
   const [branch, setBranch] = useState<KitchenBranchIdentity | null>(null);
 
-  const showBranchSelector = isSuperAdmin && !hasFixedMerchantClaim;
+  const showBranchSelector = isSuperAdmin;
 
   useEffect(() => {
     let active = true;
@@ -171,11 +170,11 @@ function KitchenHeader({
 }
 
 function KitchenShell({ children }: { children: React.ReactNode }) {
-  const { merchantId, isSuperAdmin, hasFixedMerchantClaim } = useMerchant();
+  const { merchantId, isSuperAdmin } = useMerchant();
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
 
-  const showBranchSelector = isSuperAdmin && !hasFixedMerchantClaim;
+  const showBranchSelector = isSuperAdmin;
 
   useEffect(() => {
     if (!showBranchSelector) return;
@@ -236,7 +235,7 @@ function KitchenShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         ) : (
-          children
+          <Fragment key={merchantId}>{children}</Fragment>
         )}
       </main>
     </div>

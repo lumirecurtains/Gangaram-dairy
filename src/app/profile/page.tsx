@@ -431,9 +431,17 @@ export default function ProfilePage() {
                       className="inline-flex items-center justify-between gap-2 min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all hover:opacity-85"
                       style={{ background: "var(--primary-light)", color: "var(--primary)" }}
                     >
-                      <span className="inline-flex items-center gap-2">
-                        <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
-                        {dashboard.label}
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <LayoutDashboard className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                        <span className="flex flex-col text-left min-w-0">
+                          <span className="leading-tight">{dashboard.label}</span>
+                          <span
+                            className="text-[11px] font-medium leading-tight"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            {dashboard.scopeLabel}
+                          </span>
+                        </span>
                       </span>
                       <ChevronRight className="w-4 h-4" aria-hidden="true" />
                     </Link>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { collection, getDocs, limit, query } from "firebase/firestore";
@@ -53,14 +53,13 @@ function HotelAdminShell({ children }: { children: React.ReactNode }) {
   const {
     merchantId,
     isSuperAdmin,
-    hasFixedMerchantClaim,
     selectBranchForSuperAdmin,
   } = useMerchant();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
 
-  const showBranchSelector = isSuperAdmin && !hasFixedMerchantClaim;
+  const showBranchSelector = isSuperAdmin;
 
   useEffect(() => {
     if (!showBranchSelector) return;
@@ -232,7 +231,7 @@ function HotelAdminShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           ) : (
-            children
+            <Fragment key={merchantId}>{children}</Fragment>
           )}
         </main>
       </div>

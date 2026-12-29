@@ -438,6 +438,37 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       });
     });
 
+    it("D3: aborts cleanly on timeout and external unmount abort", async () => {
+      const hangingFetch = vi.fn((_url: string, init?: RequestInit) => {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          });
+        });
+      });
+
+      const timedOut = await fetchLoyaltyWallet({
+        getIdToken: async () => "tok",
+        fetchImpl: hangingFetch as unknown as typeof fetch,
+        timeoutMs: 15,
+      });
+      expect(timedOut.ok).toBe(false);
+      if (!timedOut.ok) {
+        expect(timedOut.message).toContain("timed out");
+      }
+
+      const externalController = new AbortController();
+      const abortPromise = fetchLoyaltyWallet({
+        getIdToken: async () => "tok",
+        fetchImpl: hangingFetch as unknown as typeof fetch,
+        signal: externalController.signal,
+        timeoutMs: 5_000,
+      });
+      externalController.abort();
+      const aborted = await abortPromise;
+      expect(aborted.ok).toBe(false);
+    });
+
     it("renders loading, error+Retry, zero-points, and populated read-only states", () => {
       const loadingHtml = renderToStaticMarkup(
         React.createElement(LoyaltyWalletCardView, { state: { status: "loading" } })
@@ -587,7 +618,7 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(customerHtml).not.toContain('href="/admin"');
       expect(customerHtml).not.toContain('href="/kitchen"');
 
-      // Multi-role staff sees canonical badges & authorized dashboard links
+      // Multi-role staff sees canonical badges, scope labels & authorized dashboard links
       mockAuthState.claims = { hotel_admin: true, rider: true };
       const staffHtml = renderToStaticMarkup(React.createElement(ProfilePage));
       expect(staffHtml).toContain("Hotel Admin");
@@ -595,7 +626,19 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(staffHtml).toContain('href="/hotel"');
       expect(staffHtml).toContain('href="/kitchen"');
       expect(staffHtml).toContain('href="/driver"');
+      expect(staffHtml).toContain("Assigned branch");
+      expect(staffHtml).toContain("Your deliveries");
       expect(staffHtml).not.toContain('href="/admin"');
+
+      // Pure super_admin (without rider claim) gets 3 scoped dashboards and NO dead-end /driver link
+      mockAuthState.claims = { super_admin: true };
+      const superHtml = renderToStaticMarkup(React.createElement(ProfilePage));
+      expect(superHtml).toContain('href="/admin"');
+      expect(superHtml).toContain('href="/hotel"');
+      expect(superHtml).toContain('href="/kitchen"');
+      expect(superHtml).toContain("All branches");
+      expect(superHtml).toContain("All branches (switchable)");
+      expect(superHtml).not.toContain('href="/driver"');
     });
 
     it("F-005 & F-006: ProfilePage uses SafeFoodImage with 'G' fallback on invalid/missing photoURL and 44px Retry Sync", async () => {

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { IdTokenResult } from "firebase/auth";
 import {
+  canAccessDriverDashboard,
   getAccessibleDashboards,
   parseClaims,
   parseRawClaims,
@@ -27,30 +28,48 @@ describe("tokenClaimsHelper — getAccessibleDashboards & strict parsing", () =>
     expect(getAccessibleDashboards(parseClaims(makeTokenResult({})))).toEqual([]);
   });
 
-  it("returns only authorized portals for each single-role claim", () => {
-    expect(getAccessibleDashboards({ super_admin: true }).map((d) => d.href)).toEqual([
-      "/admin",
-      "/hotel",
-      "/kitchen",
-      "/driver",
+  it("returns only authorized portals and scope labels for each single-role claim", () => {
+    expect(canAccessDriverDashboard(parseRawClaims({ super_admin: true }))).toBe(false);
+    expect(canAccessDriverDashboard(parseRawClaims({ rider: true }))).toBe(true);
+    expect(canAccessDriverDashboard(parseRawClaims({ super_admin: true, rider: true }))).toBe(true);
+
+    const superDashboards = getAccessibleDashboards({ super_admin: true });
+    expect(superDashboards.map((d) => ({ href: d.href, scopeLabel: d.scopeLabel }))).toEqual([
+      { href: "/admin", scopeLabel: "All branches" },
+      { href: "/hotel", scopeLabel: "All branches (switchable)" },
+      { href: "/kitchen", scopeLabel: "All branches (switchable)" },
     ]);
 
-    expect(getAccessibleDashboards({ support_agent: true }).map((d) => d.href)).toEqual([
-      "/admin",
+    expect(
+      getAccessibleDashboards({ support_agent: true }).map((d) => ({
+        href: d.href,
+        scopeLabel: d.scopeLabel,
+      }))
+    ).toEqual([{ href: "/admin", scopeLabel: "All branches" }]);
+
+    expect(
+      getAccessibleDashboards({ hotel_admin: true }).map((d) => ({
+        href: d.href,
+        scopeLabel: d.scopeLabel,
+      }))
+    ).toEqual([
+      { href: "/hotel", scopeLabel: "Assigned branch" },
+      { href: "/kitchen", scopeLabel: "Assigned branch" },
     ]);
 
-    expect(getAccessibleDashboards({ hotel_admin: true }).map((d) => d.href)).toEqual([
-      "/hotel",
-      "/kitchen",
-    ]);
+    expect(
+      getAccessibleDashboards({ merchant_staff: true }).map((d) => ({
+        href: d.href,
+        scopeLabel: d.scopeLabel,
+      }))
+    ).toEqual([{ href: "/kitchen", scopeLabel: "Assigned branch" }]);
 
-    expect(getAccessibleDashboards({ merchant_staff: true }).map((d) => d.href)).toEqual([
-      "/kitchen",
-    ]);
-
-    expect(getAccessibleDashboards({ rider: true }).map((d) => d.href)).toEqual([
-      "/driver",
-    ]);
+    expect(
+      getAccessibleDashboards({ rider: true }).map((d) => ({
+        href: d.href,
+        scopeLabel: d.scopeLabel,
+      }))
+    ).toEqual([{ href: "/driver", scopeLabel: "Your deliveries" }]);
   });
 
   it("returns deduplicated authorized portals for multi-role users", () => {
