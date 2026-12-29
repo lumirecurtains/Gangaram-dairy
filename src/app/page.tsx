@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -19,8 +20,15 @@ import { FloatingCartButton } from "@/lib/components/cart/FloatingCartButton";
 import { MenuItemSkeleton } from "@/lib/components/common/Skeleton";
 import { BranchMenuExperience } from "@/lib/components/storefront/BranchMenuExperience";
 import { LocationPickerBar } from "@/lib/components/location/LocationPickerBar";
-import { LocationPickerModal } from "@/lib/components/location/LocationPickerModal";
 import { showToast } from "@/lib/components/common/Toast";
+
+const LocationPickerModal = dynamic(
+  () =>
+    import("@/lib/components/location/LocationPickerModal").then(
+      (m) => m.LocationPickerModal
+    ),
+  { ssr: false }
+);
 
 interface PreviewBranchSummary {
   merchantId: string;
@@ -450,7 +458,9 @@ export default function HomePage() {
         </section>
       </main>
 
-      <LocationPickerModal isOpen={pickerOpen} onClose={() => setPickerOpen(false)} />
+      {pickerOpen && (
+        <LocationPickerModal isOpen={pickerOpen} onClose={() => setPickerOpen(false)} />
+      )}
 
       <Footer />
       <BottomNav />

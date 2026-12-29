@@ -22,6 +22,7 @@ import {
   SURPRISE_NOTE_PRESETS,
 } from "@/lib/together/trackingMagic";
 import { resolveRazorpayPrefillName } from "@/lib/profile/profileHelpers";
+import { RazorpayScript } from "@/lib/components/payment/RazorpayScript";
 
 interface OrderData {
   id: string;
@@ -178,6 +179,10 @@ export default function OrderConfirmationPage() {
 
   const handlePayNow = async () => {
     if (!order || !user) return;
+    if (typeof (window as unknown as { Razorpay?: unknown }).Razorpay !== "function") {
+      showToast("Payment gateway is still loading. Please try again in a moment.", "error");
+      return;
+    }
     setPaying(true);
 
     try {
@@ -223,7 +228,11 @@ export default function OrderConfirmationPage() {
         },
       };
 
-      const rzp = new (window as any).Razorpay(options);
+      const RazorpayCtor = (window as unknown as { Razorpay?: new (opts: Record<string, unknown>) => { open: () => void } }).Razorpay;
+      if (typeof RazorpayCtor !== "function") {
+        throw new Error("Payment gateway is still loading. Please try again in a moment.");
+      }
+      const rzp = new RazorpayCtor(options);
       rzp.open();
     } catch (err: any) {
       showToast(err.message || "Failed to initialize payment", "error");
@@ -303,6 +312,7 @@ export default function OrderConfirmationPage() {
 
   return (
     <div className="min-h-screen flex flex-col">
+      <RazorpayScript strategy="afterInteractive" />
       <Navbar />
       <main
         id="main-content"

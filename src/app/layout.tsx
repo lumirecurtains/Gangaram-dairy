@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./providers";
-import { RazorpayScript } from "@/lib/components/payment/RazorpayScript";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -39,7 +38,6 @@ export default function RootLayout({
           Skip to main content
         </a>
         <Providers>
-          <RazorpayScript />
           {children}
         </Providers>
       </body>

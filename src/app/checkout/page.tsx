@@ -28,8 +28,9 @@ import Link from "next/link";
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
 import {
   evaluateCheckoutBranchEligibility,
-} from "@/lib/components/location/LocationPickerModal";
-import { revalidateOrderItemsForReorder } from "@/lib/components/order/CustomerOrderCard";
+} from "@/lib/location/branchSwitchHelpers";
+import { revalidateOrderItemsForReorder } from "@/lib/order/reorderHelpers";
+import { RazorpayScript } from "@/lib/components/payment/RazorpayScript";
 import type { TogetherMenuItem } from "@/lib/together/togetherHelpers";
 import {
   MAX_ITEM_COOKING_NOTES_LENGTH,
@@ -471,6 +472,7 @@ export default function CheckoutPage() {
 
   return (
     <div className="min-h-screen flex flex-col">
+      <RazorpayScript strategy="lazyOnload" />
       <Navbar />
       <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 focus:outline-none">
         <div className="flex items-center gap-3 mb-6">

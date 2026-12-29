@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -21,14 +22,21 @@ import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { FloatingCartButton } from "@/lib/components/cart/FloatingCartButton";
 import { DishCardShell } from "@/lib/components/menu/DishCardShell";
 import { LocationPickerBar } from "@/lib/components/location/LocationPickerBar";
-import { LocationPickerModal } from "@/lib/components/location/LocationPickerModal";
 import {
   checkReorderBranchCompatibility,
   formatReorderFeedback,
   revalidateOrderItemsForReorder,
   type ReorderValidationResult,
-} from "@/lib/components/order/CustomerOrderCard";
+} from "@/lib/order/reorderHelpers";
 import { showToast } from "@/lib/components/common/Toast";
+
+const LocationPickerModal = dynamic(
+  () =>
+    import("@/lib/components/location/LocationPickerModal").then(
+      (m) => m.LocationPickerModal
+    ),
+  { ssr: false }
+);
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
 import type { Order } from "@/lib/firestoreSchema";
 import {
@@ -1505,10 +1513,12 @@ export default function TogetherPage() {
       <Footer />
       <BottomNav />
       <FloatingCartButton />
-      <LocationPickerModal
-        isOpen={locationPickerOpen}
-        onClose={() => setLocationPickerOpen(false)}
-      />
+      {locationPickerOpen && (
+        <LocationPickerModal
+          isOpen={locationPickerOpen}
+          onClose={() => setLocationPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }

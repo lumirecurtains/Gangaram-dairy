@@ -15,7 +15,7 @@ import { showToast } from "@/lib/components/common/Toast";
 import {
   checkReorderBranchCompatibility,
   revalidateOrderItemsForReorder,
-} from "@/lib/components/order/CustomerOrderCard";
+} from "@/lib/order/reorderHelpers";
 import {
   aggregateRoomItemsForRevalidation,
   type TogetherMenuItem,

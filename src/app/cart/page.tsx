@@ -1,5 +1,4 @@
 "use client";
-export const dynamic = "force-dynamic";
 
 import { useAuth, useCart } from "@/lib/contexts";
 import { Navbar } from "@/lib/components/layout/Navbar";
