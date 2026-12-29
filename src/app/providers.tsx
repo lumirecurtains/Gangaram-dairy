@@ -1,10 +1,31 @@
 "use client";
 
-import { type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Toaster } from "react-hot-toast";
 import { ThemeProvider, AuthProvider, LocationProvider, CartProvider, NotificationProvider } from "@/lib/contexts";
 import { GlobalCartDrawer } from "@/lib/components/cart/GlobalCartDrawer";
 import { MerchantSwitchModal } from "@/lib/components/cart/MerchantSwitchModal";
+import { useAdaptiveTier } from "@/lib/hooks/useAdaptiveTier";
+
+function AdaptiveUiSync() {
+  const tier = useAdaptiveTier();
+
+  useEffect(() => {
+    try {
+      if (typeof document !== "undefined" && document.documentElement) {
+        if (typeof document.documentElement.setAttribute === "function") {
+          document.documentElement.setAttribute("data-ui-tier", tier);
+        } else if (document.documentElement.dataset) {
+          document.documentElement.dataset.uiTier = tier;
+        }
+      }
+    } catch {
+      // Non-fatal in restricted DOM environments
+    }
+  }, [tier]);
+
+  return null;
+}
 
 export function Providers({ children }: { children: ReactNode }) {
   return (
@@ -13,6 +34,7 @@ export function Providers({ children }: { children: ReactNode }) {
         <LocationProvider>
           <CartProvider>
             <NotificationProvider>
+              <AdaptiveUiSync />
               <GlobalCartDrawer />
               <MerchantSwitchModal />
               {children}

@@ -268,5 +268,61 @@ describe("ThemeContext — failure safety, storage contract & head init script",
         },
       })
     ).toEqual([]);
+
+    // 7. Extended pre-paint data-mood assignment via setAttribute & dataset fallbacks across all time bands
+    const runMoodScript = (
+      hour: number,
+      mode: "setAttribute" | "dataset",
+      storageOverride?: unknown
+    ) => {
+      const classList = createMockClassList();
+      const attrs: Record<string, string> = {};
+      const dataset: Record<string, string> = {};
+      const docEl =
+        mode === "setAttribute"
+          ? {
+              classList,
+              setAttribute(k: string, v: string) {
+                attrs[k] = v;
+              },
+            }
+          : { classList, dataset };
+
+      class MockDate {
+        getHours() {
+          return hour;
+        }
+      }
+
+      const sandbox = {
+        Date: MockDate,
+        window: {
+          localStorage:
+            storageOverride !== undefined
+              ? storageOverride
+              : createMemoryStorage({ "gangaram-theme": "dark" }),
+        },
+        document: { documentElement: docEl },
+      };
+      vm.runInNewContext(inlineScript, sandbox);
+      return {
+        classes: Array.from(classList.classes),
+        mood: mode === "setAttribute" ? attrs["data-mood"] : dataset.mood,
+      };
+    };
+
+    expect(runMoodScript(10, "setAttribute")).toEqual({ classes: ["dark"], mood: "morning" });
+    expect(runMoodScript(18, "setAttribute")).toEqual({ classes: ["dark"], mood: "evening" });
+    expect(runMoodScript(22, "setAttribute")).toEqual({ classes: ["dark"], mood: "night" });
+    expect(runMoodScript(2, "dataset")).toEqual({ classes: ["dark"], mood: "night" });
+
+    // Even when localStorage throws, independent try/catch still sets data-mood cleanly
+    expect(
+      runMoodScript(17, "setAttribute", {
+        getItem() {
+          throw new Error("Storage blocked");
+        },
+      })
+    ).toEqual({ classes: [], mood: "evening" });
   });
 });

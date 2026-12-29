@@ -26,7 +26,7 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{
             __html:
-              'try{var t=window.localStorage.getItem("gangaram-theme");if(t==="dark"){document.documentElement.classList.add("dark");}else{document.documentElement.classList.remove("dark");}}catch(e){}',
+              'try{var t=window.localStorage.getItem("gangaram-theme");if(t==="dark"){document.documentElement.classList.add("dark");}else{document.documentElement.classList.remove("dark");}}catch(e){}try{var h=new Date().getHours();var m=h>=5&&h<16?"morning":h>=16&&h<21?"evening":"night";if(document.documentElement.setAttribute){document.documentElement.setAttribute("data-mood",m);}else if(document.documentElement.dataset){document.documentElement.dataset.mood=m;}}catch(e){}',
           }}
         />
       </head>

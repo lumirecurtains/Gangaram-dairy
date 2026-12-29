@@ -137,12 +137,27 @@ a, button, input, select, textarea, .interactive {
   transition: none !important;
 }
 
-/* ========== GLASS MORPHISM (Lightweight blur <= 8px) ========== */
+/* ========== GLASS MORPHISM (3-Gear Adaptive Blur) ========== */
+/* Gear 1 ("light" / SSR default): solid nav surface with zero GPU blur cost */
 .glass {
   background: var(--nav-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid var(--glass-border);
+}
+
+/* Gear 2 ("signature"): lightweight 8px frosted glass */
+:root[data-ui-tier="signature"] .glass {
+  background: var(--glass-bg);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  border: 1px solid var(--glass-border);
+}
+
+/* Gear 3 ("cinema"): elevated frosted glass with subtle saturation */
+:root[data-ui-tier="cinema"] .glass {
+  background: var(--glass-bg);
+  backdrop-filter: blur(10px) saturate(1.15);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
 }
 
 /* ========== SHADOWS ========== */
@@ -187,18 +202,13 @@ a, button, input, select, textarea, .interactive {
 }
 
 @keyframes pulse-dot {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(0, 200, 83, 0.4); }
-  50% { box-shadow: 0 0 0 8px rgba(0, 200, 83, 0); }
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.25); opacity: 0.55; }
 }
 
 @keyframes shimmer {
   0% { background-position: -200% 0; }
   100% { background-position: 200% 0; }
-}
-
-@keyframes sold-out-stripes {
-  0% { background-position: 0 0; }
-  100% { background-position: 40px 0; }
 }
 
 @keyframes count-up {
@@ -277,6 +287,13 @@ a, button, input, select, textarea, .interactive {
 }
 
 /* ========== ACCESSIBILITY ========== */
+/* Focus ring */
+*:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Consolidated reduced-motion guard */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -285,21 +302,17 @@ a, button, input, select, textarea, .interactive {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-}
 
-/* Focus ring */
-*:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-
-/* Reduced motion */
-@media (prefers-reduced-motion: reduce) {
   .animate-scale-bounce,
   .animate-pulse-dot,
   .animate-count-up,
   .sold-out-stripes,
   .confetti-particle {
     animation: none !important;
+  }
+
+  .glass {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 }
