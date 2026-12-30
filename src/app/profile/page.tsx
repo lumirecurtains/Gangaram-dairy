@@ -37,6 +37,10 @@ import {
 } from "@/lib/address/addressHelpers";
 import { LoyaltyWalletCard } from "@/lib/components/profile/LoyaltyWalletCard";
 import {
+  useAdaptiveTierControl,
+  type AdaptiveTierOverride,
+} from "@/lib/hooks/useAdaptiveTier";
+import {
   LogOut,
   Moon,
   Sun,
@@ -47,12 +51,30 @@ import {
   ChevronRight,
   LayoutDashboard,
   RefreshCw,
+  Gauge,
 } from "lucide-react";
 import Link from "next/link";
+
+const GEAR_SWITCHER_UNLOCK_KEY = "gangaram_gear_switcher_unlocked";
+
+const GEAR_OPTIONS: readonly { value: AdaptiveTierOverride; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "light", label: "Lite" },
+  { value: "signature", label: "Signature" },
+  { value: "cinema", label: "Cinema" },
+  { value: "flagship", label: "Flagship" },
+];
 
 export default function ProfilePage() {
   const { user, claims, loading: authLoading, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const {
+    tier: activeTier,
+    detectedTier,
+    override: tierOverride,
+    reducedMotion,
+    setOverride: setTierOverride,
+  } = useAdaptiveTierControl();
   const router = useRouter();
   const [name, setName] = useState("");
   const [savedName, setSavedName] = useState("");
@@ -63,6 +85,28 @@ export default function ProfilePage() {
   const [legacyAddressDraft, setLegacyAddressDraft] = useState<SavedAddressInput | null>(null);
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [gearUnlocked, setGearUnlocked] = useState(false);
+  const [gearTapCount, setGearTapCount] = useState(0);
+
+  // Unlock hidden Gear Switcher strictly inside client useEffect (avoiding static-build query hook bailout)
+  useEffect(() => {
+    const syncUnlock = () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("gear") === "1") {
+          window.sessionStorage.setItem(GEAR_SWITCHER_UNLOCK_KEY, "1");
+          setGearUnlocked(true);
+          return;
+        }
+        if (window.sessionStorage.getItem(GEAR_SWITCHER_UNLOCK_KEY) === "1") {
+          setGearUnlocked(true);
+        }
+      } catch {
+        // Ignore restricted storage/URL environments
+      }
+    };
+    syncUnlock();
+  }, []);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -278,6 +322,29 @@ export default function ProfilePage() {
   const avatarInitial = (savedName || user.displayName?.trim() || user.phoneNumber || "G")[0].toUpperCase();
   const activeStaffRoles = getActiveStaffRoles(claims);
   const accessibleDashboards = getAccessibleDashboards(claims);
+  const canViewGearSwitcher = Boolean(
+    claims?.super_admin ||
+      claims?.hotel_admin ||
+      gearUnlocked ||
+      tierOverride !== "auto"
+  );
+
+  const handleEngineDisclosureTap = () => {
+    if (canViewGearSwitcher) return;
+    const nextCount = gearTapCount + 1;
+    if (nextCount >= 5) {
+      setGearTapCount(0);
+      setGearUnlocked(true);
+      try {
+        window.sessionStorage.setItem(GEAR_SWITCHER_UNLOCK_KEY, "1");
+      } catch {
+        // Ignore restricted sessionStorage
+      }
+      showToast("Display Engine controls unlocked", "success");
+    } else {
+      setGearTapCount(nextCount);
+    }
+  };
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -544,6 +611,55 @@ export default function ProfilePage() {
               <span className="text-xs" style={{ color: "var(--text-secondary)" }}>{theme === "dark" ? "Light" : "Dark"}</span>
             </button>
 
+            {/* Hidden / Developer 4-Gear Adaptive Display Engine Switcher */}
+            {canViewGearSwitcher && (
+              <section
+                aria-label="Adaptive Display Engine"
+                className="rounded-xl p-4 space-y-3"
+                style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Gauge className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
+                    <h2 className="text-sm font-bold heading-tight">Display Engine Tier</h2>
+                  </div>
+                  <span className="text-xs font-medium capitalize" style={{ color: "var(--text-secondary)" }}>
+                    Active: {activeTier} (Auto: {detectedTier})
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2" role="group" aria-label="Select display gear">
+                  {GEAR_OPTIONS.map((opt) => {
+                    const isSelected = tierOverride === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setTierOverride(opt.value)}
+                        className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold transition-all"
+                        style={
+                          isSelected
+                            ? { background: "var(--primary-fill)", color: "#FFFFFF" }
+                            : {
+                                background: "var(--bg)",
+                                color: "var(--text)",
+                                border: "1px solid var(--border)",
+                              }
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {reducedMotion && (
+                  <p className="text-xs" style={{ color: "var(--warning)" }}>
+                    OS Reduce Motion is enabled — JS motion and haptics remain paused even while previewing higher gears.
+                  </p>
+                )}
+              </section>
+            )}
+
             {/* Logout */}
             <button
               type="button"
@@ -553,6 +669,20 @@ export default function ProfilePage() {
             >
               <LogOut className="w-5 h-5" aria-hidden="true" /> Logout
             </button>
+
+            {/* Discreet 5-tap version disclosure for Display Engine demo switcher */}
+            {!canViewGearSwitcher && (
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={handleEngineDisclosureTap}
+                  className="inline-flex items-center justify-center min-h-[44px] px-3 text-xs rounded-lg opacity-75 hover:opacity-100"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Gangaram Display Engine · {activeTier}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </main>

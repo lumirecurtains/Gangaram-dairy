@@ -1,15 +1,26 @@
 "use client";
 
 // ============================================================
-// 3-GEAR ADAPTIVE UI ENGINE
-// Stage 5 — Batch 2B: Deterministic device/network tiering
-// ("light" | "signature" | "cinema") with SSR-safe "light"
-// default to guarantee zero hydration mismatch.
+// 4-GEAR ADAPTIVE UI ENGINE WITH HYSTERESIS NETWORK-FLAP GUARD
+// Stage 5 Reset — Step 1: Deterministic device/network/battery
+// tiering ("light" | "signature" | "cinema" | "flagship") with
+// SSR-safe "light" default, pure hysteresis scheduler to ignore
+// brief 4G<->3G blips, client demo override channel, and
+// independent prefers-reduced-motion JS tracking.
 // ============================================================
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-export type AdaptiveTier = "light" | "signature" | "cinema";
+export type AdaptiveTier = "light" | "signature" | "cinema" | "flagship";
+export type AdaptiveTierOverride = "auto" | AdaptiveTier;
+
+export const UI_TIER_OVERRIDE_STORAGE_KEY = "gangaram_ui_tier_override";
+export const UI_TIER_OVERRIDE_EVENT = "gangaram-ui-tier-override";
+
+/** Post-mount downgrade debounce to absorb transient 4G -> 3G -> 4G blips. */
+export const TIER_DOWNGRADE_DELAY_MS = 2500;
+/** Post-mount upgrade cooldown to prevent oscillation ping-pong. */
+export const TIER_UPGRADE_DELAY_MS = 8000;
 
 export interface AdaptiveSignals {
   reducedMotion: boolean;
@@ -17,6 +28,10 @@ export interface AdaptiveSignals {
   effectiveType: string | null;
   deviceMemoryGb: number | null;
   hardwareConcurrency: number | null;
+  /** Optional for backward compatibility with Batch 2B fixtures (defaults to false). */
+  lowBattery?: boolean;
+  /** Optional for backward compatibility with Batch 2B fixtures (defaults to false). */
+  finePointer?: boolean;
 }
 
 interface NetworkInformationLike {
@@ -26,9 +41,17 @@ interface NetworkInformationLike {
   removeEventListener?: (type: "change", listener: () => void) => void;
 }
 
+interface BatteryManagerLike {
+  charging?: boolean;
+  level?: number;
+  addEventListener?: (type: "chargingchange" | "levelchange", listener: () => void) => void;
+  removeEventListener?: (type: "chargingchange" | "levelchange", listener: () => void) => void;
+}
+
 interface NavigatorWithCapabilities extends Navigator {
   connection?: NetworkInformationLike;
   deviceMemory?: number;
+  getBattery?: () => Promise<BatteryManagerLike>;
 }
 
 const SLOW_EFFECTIVE_TYPES: ReadonlySet<string> = new Set([
@@ -37,13 +60,120 @@ const SLOW_EFFECTIVE_TYPES: ReadonlySet<string> = new Set([
   "3g",
 ]);
 
+const VALID_TIER_OVERRIDES: ReadonlySet<string> = new Set([
+  "auto",
+  "light",
+  "signature",
+  "cinema",
+  "flagship",
+]);
+
+const TIER_RANK_MAP: Record<AdaptiveTier, number> = {
+  light: 1,
+  signature: 2,
+  cinema: 3,
+  flagship: 4,
+};
+
+export function getAdaptiveTierRank(tier: AdaptiveTier): number {
+  return TIER_RANK_MAP[tier];
+}
+
+export interface TierHysteresisSchedulerOptions {
+  initialTier: AdaptiveTier;
+  onCommit: (tier: AdaptiveTier) => void;
+  downgradeDelayMs?: number;
+  upgradeDelayMs?: number;
+}
+
+export interface TierHysteresisScheduler {
+  propose: (nextTier: AdaptiveTier, options?: { immediate?: boolean }) => void;
+  cancel: () => void;
+  getCurrent: () => AdaptiveTier;
+}
+
 /**
- * Pure deterministic 3-Gear tier resolver:
- * - Gear 1 ("light"): reduced motion, Save-Data, slow network (<= 3g),
- *   low RAM (<= 2 GB), or low CPU (<= 2 cores when deviceMemory unavailable).
- * - Gear 3 ("cinema"): fast/unknown-desktop network (4g or null) AND
- *   high RAM (>= 6 GB) OR high CPU (>= 8 cores when deviceMemory unavailable).
- * - Gear 2 ("signature"): balanced default for mid-range & Safari/Firefox devices.
+ * Pure deterministic hysteresis scheduler for post-mount adaptive tier changes.
+ * - `immediate: true` commits at 0ms and cancels any pending timer.
+ * - `rank(next) < rank(current)` commits after `downgradeDelayMs` (default 2500ms).
+ * - `rank(next) > rank(current)` commits after `upgradeDelayMs` (default 8000ms).
+ * - `rank(next) === rank(current)` cancels any pending timer immediately so brief
+ *   500ms network blips (`cinema -> light -> cinema`) never commit a downgrade.
+ */
+export function createTierHysteresisScheduler({
+  initialTier,
+  onCommit,
+  downgradeDelayMs = TIER_DOWNGRADE_DELAY_MS,
+  upgradeDelayMs = TIER_UPGRADE_DELAY_MS,
+}: TierHysteresisSchedulerOptions): TierHysteresisScheduler {
+  let currentTier: AdaptiveTier = initialTier;
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingTarget: AdaptiveTier | null = null;
+
+  const cancel = () => {
+    if (pendingTimer !== null) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
+    pendingTarget = null;
+  };
+
+  const propose = (
+    nextTier: AdaptiveTier,
+    options?: { immediate?: boolean }
+  ) => {
+    if (options?.immediate === true) {
+      cancel();
+      if (nextTier !== currentTier) {
+        currentTier = nextTier;
+        onCommit(nextTier);
+      }
+      return;
+    }
+
+    const nextRank = getAdaptiveTierRank(nextTier);
+    const currentRank = getAdaptiveTierRank(currentTier);
+
+    if (nextRank === currentRank) {
+      cancel();
+      return;
+    }
+
+    if (pendingTarget === nextTier && pendingTimer !== null) {
+      return;
+    }
+
+    cancel();
+    const delayMs =
+      nextRank < currentRank ? downgradeDelayMs : upgradeDelayMs;
+
+    pendingTarget = nextTier;
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      pendingTarget = null;
+      currentTier = nextTier;
+      onCommit(nextTier);
+    }, delayMs);
+  };
+
+  const getCurrent = () => currentTier;
+
+  return {
+    propose,
+    cancel,
+    getCurrent,
+  };
+}
+
+/**
+ * Pure deterministic 4-Gear tier resolver:
+ * - Gear 1 ("light"): reduced motion, Save-Data, low battery (<15% unplugged),
+ *   slow network (<= 3g), low RAM (<= 2 GB), or low CPU (<= 2 cores when memory unavailable).
+ * - Gear 4 ("flagship"): fast/unknown network (4g or null) AND
+ *   (>= 8 GB RAM with >= 8 or unknown cores) OR (null memory + >= 8 cores + fine pointer).
+ * - Gear 3 ("cinema"): fast/unknown network (4g or null) AND
+ *   (>= 6 GB RAM) OR (null memory + >= 6 cores).
+ * - Gear 2 ("signature"): balanced default for mid-range & Safari/Firefox mobile devices.
  */
 export function resolveAdaptiveTier(signals: AdaptiveSignals): AdaptiveTier {
   const normalizedEffectiveType =
@@ -63,10 +193,14 @@ export function resolveAdaptiveTier(signals: AdaptiveSignals): AdaptiveTier {
       ? signals.hardwareConcurrency
       : null;
 
-  // Gear 1 ("light")
+  const lowBattery = signals.lowBattery === true;
+  const finePointer = signals.finePointer === true;
+
+  // Gear 1 ("light") — hard safety floor
   if (
     signals.reducedMotion ||
     signals.saveData ||
+    lowBattery ||
     (normalizedEffectiveType !== null &&
       SLOW_EFFECTIVE_TYPES.has(normalizedEffectiveType)) ||
     (memory !== null && memory <= 2) ||
@@ -75,14 +209,24 @@ export function resolveAdaptiveTier(signals: AdaptiveSignals): AdaptiveTier {
     return "light";
   }
 
-  // Gear 3 ("cinema")
-  const networkAllowsCinema =
+  const networkAllowsHigh =
     normalizedEffectiveType === "4g" || normalizedEffectiveType === null;
+
+  // Gear 4 ("flagship")
+  const hardwareAllowsFlagship =
+    (memory !== null && memory >= 8 && (cores === null || cores >= 8)) ||
+    (memory === null && cores !== null && cores >= 8 && finePointer);
+
+  if (networkAllowsHigh && hardwareAllowsFlagship) {
+    return "flagship";
+  }
+
+  // Gear 3 ("cinema")
   const hardwareAllowsCinema =
     (memory !== null && memory >= 6) ||
-    (memory === null && cores !== null && cores >= 8);
+    (memory === null && cores !== null && cores >= 6);
 
-  if (networkAllowsCinema && hardwareAllowsCinema) {
+  if (networkAllowsHigh && hardwareAllowsCinema) {
     return "cinema";
   }
 
@@ -91,8 +235,9 @@ export function resolveAdaptiveTier(signals: AdaptiveSignals): AdaptiveTier {
 }
 
 /**
- * Safely reads browser capability signals without throwing on Safari,
+ * Safely reads synchronous browser capability signals without throwing on Safari,
  * Firefox, SSR, or restricted/private browsing environments.
+ * (`lowBattery` is queried asynchronously inside `useAdaptiveTierControl`.)
  */
 export function readBrowserAdaptiveSignals(): AdaptiveSignals {
   if (typeof window === "undefined") {
@@ -102,6 +247,7 @@ export function readBrowserAdaptiveSignals(): AdaptiveSignals {
       effectiveType: null,
       deviceMemoryGb: null,
       hardwareConcurrency: null,
+      finePointer: false,
     };
   }
 
@@ -113,6 +259,16 @@ export function readBrowserAdaptiveSignals(): AdaptiveSignals {
     );
   } catch {
     reducedMotion = false;
+  }
+
+  let finePointer = false;
+  try {
+    finePointer = Boolean(
+      typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: fine)").matches
+    );
+  } catch {
+    finePointer = false;
   }
 
   let saveData = false;
@@ -162,34 +318,119 @@ export function readBrowserAdaptiveSignals(): AdaptiveSignals {
     effectiveType,
     deviceMemoryGb,
     hardwareConcurrency,
+    finePointer,
   };
 }
 
+export function readAdaptiveTierOverride(): AdaptiveTierOverride {
+  if (typeof window === "undefined") return "auto";
+  try {
+    const stored = window.localStorage.getItem(UI_TIER_OVERRIDE_STORAGE_KEY);
+    if (stored && VALID_TIER_OVERRIDES.has(stored)) {
+      return stored as AdaptiveTierOverride;
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+  return "auto";
+}
+
+export function setAdaptiveTierOverride(next: AdaptiveTierOverride): void {
+  if (typeof window === "undefined") return;
+  const safeNext: AdaptiveTierOverride = VALID_TIER_OVERRIDES.has(next)
+    ? next
+    : "auto";
+  try {
+    if (safeNext === "auto") {
+      window.localStorage.removeItem(UI_TIER_OVERRIDE_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(UI_TIER_OVERRIDE_STORAGE_KEY, safeNext);
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+  try {
+    window.dispatchEvent(new Event(UI_TIER_OVERRIDE_EVENT));
+  } catch {
+    // Ignore dispatch errors
+  }
+}
+
+export interface AdaptiveTierControlState {
+  tier: AdaptiveTier;
+  detectedTier: AdaptiveTier;
+  override: AdaptiveTierOverride;
+  reducedMotion: boolean;
+  setOverride: (next: AdaptiveTierOverride) => void;
+}
+
 /**
- * SSR-safe hook returning the active 3-Gear adaptive UI tier.
- * Always initializes to "light" on SSR and first client render to prevent
- * hydration mismatches, then promotes post-mount and reacts to live changes.
+ * Full SSR-safe adaptive UI controller exposing active tier, auto-detected tier,
+ * developer override control, and independently live-tracked `reducedMotion`.
+ * Post-mount detected tier changes are stabilized through hysteresis to prevent
+ * flicker during mobile network flaps.
  */
-export function useAdaptiveTier(): AdaptiveTier {
-  const [tier, setTier] = useState<AdaptiveTier>("light");
+export function useAdaptiveTierControl(): AdaptiveTierControlState {
+  const [detectedTier, setDetectedTier] = useState<AdaptiveTier>("light");
+  const [override, setOverrideState] = useState<AdaptiveTierOverride>("auto");
+  const [reducedMotion, setReducedMotion] = useState<boolean>(false);
 
   useEffect(() => {
-    const updateTier = () => {
-      setTier(resolveAdaptiveTier(readBrowserAdaptiveSignals()));
+    let cancelled = false;
+    let lowBatteryState = false;
+    let initialMountDone = false;
+
+    const scheduler = createTierHysteresisScheduler({
+      initialTier: "light",
+      onCommit: (committedTier) => {
+        if (!cancelled) {
+          setDetectedTier(committedTier);
+        }
+      },
+    });
+
+    const recompute = (forceImmediate = false) => {
+      if (cancelled) return;
+      const signals = readBrowserAdaptiveSignals();
+      setReducedMotion(signals.reducedMotion);
+      setOverrideState(readAdaptiveTierOverride());
+
+      const nextDetected = resolveAdaptiveTier({
+        ...signals,
+        lowBattery: lowBatteryState,
+      });
+
+      const hardSafetyImmediate =
+        signals.reducedMotion || signals.saveData || lowBatteryState;
+      const immediate = forceImmediate || !initialMountDone || hardSafetyImmediate;
+      initialMountDone = true;
+
+      scheduler.propose(nextDetected, { immediate });
     };
 
-    updateTier();
+    const handleAdaptiveSignalChange = () => recompute(false);
+    const handleOverrideSync = () => recompute(true);
 
-    let mql: MediaQueryList | null = null;
+    recompute(true);
+
+    let motionMql: MediaQueryList | null = null;
     try {
       if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-        mql = window.matchMedia("(prefers-reduced-motion: reduce)");
-        if (typeof mql.addEventListener === "function") {
-          mql.addEventListener("change", updateTier);
-        }
+        motionMql = window.matchMedia("(prefers-reduced-motion: reduce)");
+        motionMql.addEventListener?.("change", handleAdaptiveSignalChange);
       }
     } catch {
-      mql = null;
+      motionMql = null;
+    }
+
+    let pointerMql: MediaQueryList | null = null;
+    try {
+      if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        pointerMql = window.matchMedia("(pointer: fine)");
+        pointerMql.addEventListener?.("change", handleAdaptiveSignalChange);
+      }
+    } catch {
+      pointerMql = null;
     }
 
     let conn: NetworkInformationLike | null = null;
@@ -200,29 +441,113 @@ export function useAdaptiveTier(): AdaptiveTier {
           : null;
       if (nav?.connection && typeof nav.connection.addEventListener === "function") {
         conn = nav.connection;
-        conn.addEventListener?.("change", updateTier);
+        conn.addEventListener?.("change", handleAdaptiveSignalChange);
       }
     } catch {
       conn = null;
     }
 
+    let batteryRef: BatteryManagerLike | null = null;
+    const handleBatteryChange = () => {
+      if (cancelled || !batteryRef) return;
+      lowBatteryState =
+        batteryRef.charging === false &&
+        typeof batteryRef.level === "number" &&
+        Number.isFinite(batteryRef.level) &&
+        batteryRef.level < 0.15;
+      recompute(false);
+    };
+
+    try {
+      const nav =
+        typeof navigator !== "undefined"
+          ? (navigator as NavigatorWithCapabilities)
+          : null;
+      if (nav && typeof nav.getBattery === "function") {
+        void nav
+          .getBattery()
+          .then((battery) => {
+            if (cancelled || !battery) return;
+            batteryRef = battery;
+            handleBatteryChange();
+            battery.addEventListener?.("chargingchange", handleBatteryChange);
+            battery.addEventListener?.("levelchange", handleBatteryChange);
+          })
+          .catch(() => {
+            // Gracefully ignore battery API rejection
+          });
+      }
+    } catch {
+      // Gracefully ignore missing Battery API (Safari/Firefox)
+    }
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === UI_TIER_OVERRIDE_STORAGE_KEY) {
+        handleOverrideSync();
+      }
+    };
+
+    try {
+      window.addEventListener(UI_TIER_OVERRIDE_EVENT, handleOverrideSync);
+      window.addEventListener("storage", handleStorage);
+    } catch {
+      // Ignore restricted window
+    }
+
     return () => {
+      cancelled = true;
+      scheduler.cancel();
       try {
-        if (mql && typeof mql.removeEventListener === "function") {
-          mql.removeEventListener("change", updateTier);
-        }
+        motionMql?.removeEventListener?.("change", handleAdaptiveSignalChange);
       } catch {
         // Ignore cleanup errors
       }
       try {
-        if (conn && typeof conn.removeEventListener === "function") {
-          conn.removeEventListener("change", updateTier);
-        }
+        pointerMql?.removeEventListener?.("change", handleAdaptiveSignalChange);
+      } catch {
+        // Ignore cleanup errors
+      }
+      try {
+        conn?.removeEventListener?.("change", handleAdaptiveSignalChange);
+      } catch {
+        // Ignore cleanup errors
+      }
+      try {
+        batteryRef?.removeEventListener?.("chargingchange", handleBatteryChange);
+        batteryRef?.removeEventListener?.("levelchange", handleBatteryChange);
+      } catch {
+        // Ignore cleanup errors
+      }
+      try {
+        window.removeEventListener(UI_TIER_OVERRIDE_EVENT, handleOverrideSync);
+        window.removeEventListener("storage", handleStorage);
       } catch {
         // Ignore cleanup errors
       }
     };
   }, []);
 
-  return tier;
+  const setOverride = useCallback((next: AdaptiveTierOverride) => {
+    setAdaptiveTierOverride(next);
+    setOverrideState(readAdaptiveTierOverride());
+  }, []);
+
+  const tier: AdaptiveTier = override === "auto" ? detectedTier : override;
+
+  return {
+    tier,
+    detectedTier,
+    override,
+    reducedMotion,
+    setOverride,
+  };
+}
+
+/**
+ * SSR-safe hook returning the active 4-Gear adaptive UI tier.
+ * Always initializes to "light" on SSR and first client render to prevent
+ * hydration mismatches, then promotes post-mount and reacts to live changes.
+ */
+export function useAdaptiveTier(): AdaptiveTier {
+  return useAdaptiveTierControl().tier;
 }

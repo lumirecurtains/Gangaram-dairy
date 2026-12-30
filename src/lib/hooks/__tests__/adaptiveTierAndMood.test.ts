@@ -1,14 +1,23 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import fs from "node:fs";
 import path from "node:path";
 
 import {
+  TIER_DOWNGRADE_DELAY_MS,
+  TIER_UPGRADE_DELAY_MS,
+  createTierHysteresisScheduler,
+  getAdaptiveTierRank,
   resolveAdaptiveTier,
   readBrowserAdaptiveSignals,
+  readAdaptiveTierOverride,
+  setAdaptiveTierOverride,
+  UI_TIER_OVERRIDE_STORAGE_KEY,
   useAdaptiveTier,
+  useAdaptiveTierControl,
   type AdaptiveSignals,
+  type AdaptiveTier,
 } from "@/lib/hooks/useAdaptiveTier";
 import {
   resolveStorefrontMood,
@@ -26,35 +35,34 @@ function makeSignals(overrides: Partial<AdaptiveSignals> = {}): AdaptiveSignals 
   };
 }
 
-describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hygiene", () => {
-  describe("resolveAdaptiveTier exhaustive matrix", () => {
+describe("Stage 5 Clean Engine — 4-Gear Adaptive Engine, Hysteresis Network-Flap Guard, Mood & CSS Hygiene", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("resolveAdaptiveTier exhaustive 4-gear matrix", () => {
     it("returns 'light' (Gear 1) for reducedMotion, saveData, slow networks, low RAM, or low CPU fallback", () => {
-      // Reduced motion overrides flagship hardware
       expect(
         resolveAdaptiveTier(
           makeSignals({ reducedMotion: true, deviceMemoryGb: 8, hardwareConcurrency: 12 })
         )
       ).toBe("light");
 
-      // Save-Data overrides flagship hardware
       expect(
         resolveAdaptiveTier(
           makeSignals({ saveData: true, deviceMemoryGb: 8, hardwareConcurrency: 12 })
         )
       ).toBe("light");
 
-      // Slow networks (slow-2g, 2g, 3g) force Gear 1 even on 8 GB RAM
       for (const net of ["slow-2g", "2g", "3g"]) {
         expect(
           resolveAdaptiveTier(makeSignals({ effectiveType: net, deviceMemoryGb: 8 }))
         ).toBe("light");
       }
 
-      // Low RAM (1 GB, 2 GB) forces Gear 1 even on 4g
       expect(resolveAdaptiveTier(makeSignals({ deviceMemoryGb: 1 }))).toBe("light");
       expect(resolveAdaptiveTier(makeSignals({ deviceMemoryGb: 2 }))).toBe("light");
 
-      // Safari/Firefox fallback: deviceMemory missing (null) + <= 2 CPU cores -> Gear 1
       expect(
         resolveAdaptiveTier(
           makeSignals({ effectiveType: null, deviceMemoryGb: null, hardwareConcurrency: 2 })
@@ -63,21 +71,18 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
     });
 
     it("returns 'signature' (Gear 2) for mid-range devices and Safari/Firefox missing-API defaults", () => {
-      // Mid-range 4 GB RAM on 4g
       expect(
         resolveAdaptiveTier(
           makeSignals({ effectiveType: "4g", deviceMemoryGb: 4, hardwareConcurrency: 8 })
         )
       ).toBe("signature");
 
-      // Safari/Firefox: no connection API, no deviceMemory, mid-range 4 cores
       expect(
         resolveAdaptiveTier(
           makeSignals({ effectiveType: null, deviceMemoryGb: null, hardwareConcurrency: 4 })
         )
       ).toBe("signature");
 
-      // Safari/Firefox: all hardware/network APIs unavailable (null)
       expect(
         resolveAdaptiveTier(
           makeSignals({ effectiveType: null, deviceMemoryGb: null, hardwareConcurrency: null })
@@ -93,12 +98,55 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
         resolveAdaptiveTier(makeSignals({ effectiveType: "4g", deviceMemoryGb: 8 }))
       ).toBe("cinema");
 
-      // High-core Safari/Firefox desktop where connection & deviceMemory are absent
       expect(
         resolveAdaptiveTier(
           makeSignals({ effectiveType: null, deviceMemoryGb: null, hardwareConcurrency: 8 })
         )
       ).toBe("cinema");
+    });
+
+    it("returns 'flagship' (Gear 4) on fast networks with flagship RAM+CPU or fine-pointer high-core desktop, and downgrades on lowBattery", () => {
+      expect(
+        resolveAdaptiveTier(
+          makeSignals({
+            effectiveType: "4g",
+            deviceMemoryGb: 8,
+            hardwareConcurrency: 8,
+          })
+        )
+      ).toBe("flagship");
+
+      expect(
+        resolveAdaptiveTier(
+          makeSignals({
+            effectiveType: null,
+            deviceMemoryGb: null,
+            hardwareConcurrency: 8,
+            finePointer: true,
+          })
+        )
+      ).toBe("flagship");
+
+      expect(
+        resolveAdaptiveTier(
+          makeSignals({
+            effectiveType: "4g",
+            deviceMemoryGb: 8,
+            hardwareConcurrency: 12,
+            lowBattery: true,
+          })
+        )
+      ).toBe("light");
+
+      expect(
+        resolveAdaptiveTier(
+          makeSignals({
+            effectiveType: "3g",
+            deviceMemoryGb: 8,
+            hardwareConcurrency: 12,
+          })
+        )
+      ).toBe("light");
     });
 
     it("readBrowserAdaptiveSignals degrades safely in Node/SSR environment without throwing", () => {
@@ -108,19 +156,168 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
         effectiveType: null,
         deviceMemoryGb: null,
         hardwareConcurrency: null,
+        finePointer: false,
       });
+    });
+
+    it("readAdaptiveTierOverride and setAdaptiveTierOverride safely persist and clear overrides in client storage", () => {
+      expect(readAdaptiveTierOverride()).toBe("auto");
+
+      const store = new Map<string, string>();
+      const dispatched: string[] = [];
+      const fakeWindow = {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            store.set(k, v);
+          },
+          removeItem: (k: string) => {
+            store.delete(k);
+          },
+        },
+        dispatchEvent: (e: Event) => {
+          dispatched.push(e.type);
+          return true;
+        },
+      };
+
+      const prevWindow = (globalThis as { window?: unknown }).window;
+      (globalThis as { window?: unknown }).window = fakeWindow;
+      try {
+        setAdaptiveTierOverride("flagship");
+        expect(store.get(UI_TIER_OVERRIDE_STORAGE_KEY)).toBe("flagship");
+        expect(readAdaptiveTierOverride()).toBe("flagship");
+        expect(dispatched.length).toBeGreaterThanOrEqual(1);
+
+        store.set(UI_TIER_OVERRIDE_STORAGE_KEY, "invalid-tier");
+        expect(readAdaptiveTierOverride()).toBe("auto");
+
+        setAdaptiveTierOverride("auto");
+        expect(store.has(UI_TIER_OVERRIDE_STORAGE_KEY)).toBe(false);
+        expect(readAdaptiveTierOverride()).toBe("auto");
+      } finally {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    });
+  });
+
+  describe("createTierHysteresisScheduler (deterministic network-flap guard)", () => {
+    it("exports canonical rank ordering and delay constants", () => {
+      expect(TIER_DOWNGRADE_DELAY_MS).toBe(2500);
+      expect(TIER_UPGRADE_DELAY_MS).toBe(8000);
+      expect(getAdaptiveTierRank("light")).toBe(1);
+      expect(getAdaptiveTierRank("signature")).toBe(2);
+      expect(getAdaptiveTierRank("cinema")).toBe(3);
+      expect(getAdaptiveTierRank("flagship")).toBe(4);
+    });
+
+    it("ignores a brief 500ms cinema -> light -> cinema network flap without committing downgrade", () => {
+      vi.useFakeTimers();
+      const committed: AdaptiveTier[] = [];
+      const scheduler = createTierHysteresisScheduler({
+        initialTier: "cinema",
+        onCommit: (t) => committed.push(t),
+      });
+
+      scheduler.propose("light");
+      vi.advanceTimersByTime(500);
+      // Network recovers before 2500ms
+      scheduler.propose("cinema");
+      vi.advanceTimersByTime(10_000);
+
+      expect(committed).toEqual([]);
+      expect(scheduler.getCurrent()).toBe("cinema");
+    });
+
+    it("commits a sustained downgrade strictly at 2500ms (not at 2499ms)", () => {
+      vi.useFakeTimers();
+      const committed: AdaptiveTier[] = [];
+      const scheduler = createTierHysteresisScheduler({
+        initialTier: "cinema",
+        onCommit: (t) => committed.push(t),
+      });
+
+      scheduler.propose("light");
+      vi.advanceTimersByTime(2499);
+      expect(committed).toEqual([]);
+      expect(scheduler.getCurrent()).toBe("cinema");
+
+      vi.advanceTimersByTime(1);
+      expect(committed).toEqual(["light"]);
+      expect(scheduler.getCurrent()).toBe("light");
+    });
+
+    it("waits strictly 8000ms (not 7999ms) before committing a recovery upgrade", () => {
+      vi.useFakeTimers();
+      const committed: AdaptiveTier[] = [];
+      const scheduler = createTierHysteresisScheduler({
+        initialTier: "light",
+        onCommit: (t) => committed.push(t),
+      });
+
+      scheduler.propose("cinema");
+      vi.advanceTimersByTime(7999);
+      expect(committed).toEqual([]);
+      expect(scheduler.getCurrent()).toBe("light");
+
+      vi.advanceTimersByTime(1);
+      expect(committed).toEqual(["cinema"]);
+      expect(scheduler.getCurrent()).toBe("cinema");
+    });
+
+    it("commits immediate: true at 0ms (for hard safety / first mount) and cancels any pending timer", () => {
+      vi.useFakeTimers();
+      const committed: AdaptiveTier[] = [];
+      const scheduler = createTierHysteresisScheduler({
+        initialTier: "cinema",
+        onCommit: (t) => committed.push(t),
+      });
+
+      // Schedule a slow upgrade first
+      scheduler.propose("flagship");
+      vi.advanceTimersByTime(1000);
+      expect(committed).toEqual([]);
+
+      // Hard safety trigger (e.g., saveData / reducedMotion / critical battery) commits at 0ms
+      scheduler.propose("light", { immediate: true });
+      expect(committed).toEqual(["light"]);
+      expect(scheduler.getCurrent()).toBe("light");
+
+      // Prior pending flagship timer must NEVER fire
+      vi.advanceTimersByTime(15_000);
+      expect(committed).toEqual(["light"]);
+    });
+
+    it("cancel() prevents pending timers from firing after unmount", () => {
+      vi.useFakeTimers();
+      const committed: AdaptiveTier[] = [];
+      const scheduler = createTierHysteresisScheduler({
+        initialTier: "cinema",
+        onCommit: (t) => committed.push(t),
+      });
+
+      scheduler.propose("light");
+      vi.advanceTimersByTime(1000);
+      scheduler.cancel();
+      vi.advanceTimersByTime(10_000);
+
+      expect(committed).toEqual([]);
+      expect(scheduler.getCurrent()).toBe("cinema");
     });
   });
 
   describe("SSR hydration safety", () => {
-    it("useAdaptiveTier renders 'light' and useStorefrontMood renders null on SSR", () => {
+    it("useAdaptiveTier and useAdaptiveTierControl render 'light' / reducedMotion=false and useStorefrontMood renders null on SSR", () => {
       function Probe() {
         const tier = useAdaptiveTier();
+        const ctrl = useAdaptiveTierControl();
         const mood = useStorefrontMood();
         return React.createElement(
           "div",
           {
             "data-tier": tier,
+            "data-ctrl-tier": ctrl.tier,
+            "data-reduced-motion": String(ctrl.reducedMotion),
             "data-mood": mood === null ? "null" : mood,
           },
           `${tier}:${String(mood)}`
@@ -129,6 +326,8 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
 
       const html = renderToStaticMarkup(React.createElement(Probe));
       expect(html).toContain('data-tier="light"');
+      expect(html).toContain('data-ctrl-tier="light"');
+      expect(html).toContain('data-reduced-motion="false"');
       expect(html).toContain('data-mood="null"');
       expect(html).toContain("light:null");
     });
@@ -142,21 +341,20 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
         expect(resolveStorefrontMood(h), `hour=${h}`).toBe(expected);
       }
 
-      // Edge & non-finite safety
       expect(resolveStorefrontMood(Number.NaN)).toBe("morning");
       expect(resolveStorefrontMood(Number.POSITIVE_INFINITY)).toBe("morning");
-      expect(resolveStorefrontMood(-1)).toBe("night"); // normalizes to 23
-      expect(resolveStorefrontMood(24)).toBe("night"); // normalizes to 0
+      expect(resolveStorefrontMood(-1)).toBe("night");
+      expect(resolveStorefrontMood(24)).toBe("night");
     });
   });
 
-  describe("globals.css 3-Gear .glass gating & CSS hygiene", () => {
+  describe("globals.css 4-Gear .glass gating, RollingNumber animations & clean zero-clutter hygiene", () => {
     const css = fs.readFileSync(
       path.resolve(process.cwd(), "src/app/globals.css"),
       "utf8"
     );
 
-    it("disables backdrop-filter by default on .glass and enables blur only on signature and cinema tiers", () => {
+    it("disables backdrop-filter by default on .glass and enables blur only on signature, cinema, and flagship tiers", () => {
       const baseGlassMatch = css.match(/\.glass\s*\{([\s\S]*?)\}/);
       expect(baseGlassMatch).not.toBeNull();
       expect(baseGlassMatch![1]).toContain("backdrop-filter: none;");
@@ -168,15 +366,32 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
       expect(css).toMatch(
         /:root\[data-ui-tier="cinema"\]\s+\.glass\s*\{[\s\S]*?backdrop-filter:\s*blur\(10px\)\s+saturate\(1\.15\);/
       );
+      expect(css).toMatch(
+        /:root\[data-ui-tier="flagship"\]\s+\.glass\s*\{[\s\S]*?backdrop-filter:\s*blur\(12px\)\s+saturate\(1\.22\);/
+      );
     });
 
-    it("removes unused @keyframes sold-out-stripes, consolidates prefers-reduced-motion, and uses compositor-only pulse-dot", () => {
+    it("keeps strictly ONE prefers-reduced-motion block disabling rolling-num animations and contains zero retired UI clutter tokens", () => {
       expect(css).not.toContain("@keyframes sold-out-stripes");
       expect(css).toContain(".sold-out-stripes {");
 
       const reducedMotionBlocks =
         css.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? [];
       expect(reducedMotionBlocks).toHaveLength(1);
+
+      const reducedIdx = css.indexOf("@media (prefers-reduced-motion: reduce)");
+      const reducedTail = css.slice(reducedIdx);
+      expect(reducedTail).toContain(".rolling-num-up");
+      expect(reducedTail).toContain(".rolling-num-down");
+
+      // Zero retired UI clutter tokens/classes on clean engine baseline
+      expect(css).not.toContain("--brass-rail");
+      expect(css).not.toContain("--brass-text");
+      expect(css).not.toContain(".brass-dial-rail");
+      expect(css).not.toContain(".dynamic-island-pill");
+      expect(css).not.toContain(".hero-specular-edge");
+      expect(css).not.toContain(".porcelain-stage");
+      expect(css).not.toContain(".box-lid-fold");
 
       const pulseDotMatch = css.match(/@keyframes\s+pulse-dot\s*\{([\s\S]*?)\n\}/);
       expect(pulseDotMatch).not.toBeNull();

@@ -160,6 +160,14 @@ a, button, input, select, textarea, .interactive {
   -webkit-backdrop-filter: blur(10px) saturate(1.15);
 }
 
+/* Gear 4 ("flagship"): refractive glass with top specular hairline */
+:root[data-ui-tier="flagship"] .glass {
+  background: var(--glass-bg);
+  backdrop-filter: blur(12px) saturate(1.22);
+  -webkit-backdrop-filter: blur(12px) saturate(1.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
 /* ========== SHADOWS ========== */
 .shadow-glow {
   box-shadow: var(--shadow-glow);
@@ -216,6 +224,16 @@ a, button, input, select, textarea, .interactive {
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes rolling-num-up {
+  from { opacity: 0; transform: translateY(45%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes rolling-num-down {
+  from { opacity: 0; transform: translateY(-45%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 @keyframes confetti {
   0% { transform: translateY(0) rotate(0deg); opacity: 1; }
   100% { transform: translateY(200px) rotate(720deg); opacity: 0; }
@@ -243,6 +261,14 @@ a, button, input, select, textarea, .interactive {
 
 .animate-count-up {
   animation: count-up 200ms ease-out;
+}
+
+.rolling-num-up {
+  animation: rolling-num-up 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rolling-num-down {
+  animation: rolling-num-down 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .confetti-particle {
@@ -306,6 +332,8 @@ a, button, input, select, textarea, .interactive {
   .animate-scale-bounce,
   .animate-pulse-dot,
   .animate-count-up,
+  .rolling-num-up,
+  .rolling-num-down,
   .sold-out-stripes,
   .confetti-particle {
     animation: none !important;
