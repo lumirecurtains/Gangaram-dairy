@@ -29,6 +29,9 @@ export interface MenuItemCardProps {
   onBlockedAdd?: () => void;
   measureUnit?: string | null;
   packingZone?: PackingZone | null;
+  purityNote?: string | null;
+  freshBatchLabel?: string | null;
+  onInspect?: () => void;
 }
 
 export const MenuItemCard = memo(function MenuItemCard({
@@ -54,6 +57,9 @@ export const MenuItemCard = memo(function MenuItemCard({
   onBlockedAdd,
   measureUnit,
   packingZone,
+  purityNote = null,
+  freshBatchLabel = null,
+  onInspect,
 }: MenuItemCardProps) {
   const { items, addItem, removeItem, updateQty } = useCart();
   const cartItem = items.find((i) => i.itemId === itemId);
@@ -174,6 +180,9 @@ export const MenuItemCard = memo(function MenuItemCard({
       variant={variant}
       priority={priority}
       imageSizes={imageSizes}
+      purityNote={purityNote}
+      freshBatchLabel={freshBatchLabel}
+      onInspect={onInspect}
       actionSlot={actionSlot}
     />
   );

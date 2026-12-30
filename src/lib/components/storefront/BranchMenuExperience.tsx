@@ -11,6 +11,8 @@
 // ============================================================
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import dynamic from "next/dynamic";
+import { Check, Compass } from "lucide-react";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import {
   collection,
@@ -22,6 +24,7 @@ import {
   orderBy,
 } from "firebase/firestore";
 import { useAuth, useCart } from "@/lib/contexts";
+import { useAdaptiveTierControl } from "@/lib/hooks/useAdaptiveTier";
 import { MenuItemCard } from "@/lib/components/menu/MenuItemCard";
 import { CategoryTabs } from "@/lib/components/menu/CategoryTabs";
 import { PriceComparison } from "@/lib/components/menu/PriceComparison";
@@ -46,6 +49,41 @@ import {
   type FeaturedSectionRecord,
   type PlatformLayoutDefaults,
 } from "@/lib/storefront/storefrontHelpers";
+import {
+  formatFreshBatchBadge,
+  rankMenuByCompass,
+  toTimestampMs,
+  type PackingZone,
+  type TasteProfile,
+} from "@/lib/storefront/culinaryMetadata";
+import type { PlateSealConfirmPayload } from "@/lib/components/storefront/PlateStudioComposer";
+
+const PlateStudioComposer = dynamic(
+  () =>
+    import("@/lib/components/storefront/PlateStudioComposer").then(
+      (m) => m.PlateStudioComposer
+    ),
+  { ssr: false }
+);
+
+const TasteCompassSheet = dynamic(
+  () =>
+    import("@/lib/components/storefront/TasteCompassSheet").then(
+      (m) => m.TasteCompassSheet
+    ),
+  { ssr: false }
+);
+
+const INLINE_CRAVING_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  target: TasteProfile;
+}> = [
+  { id: "sweet_light", label: "Sweet & Light", target: { sweetSpicy: 18, lightFeast: 25 } },
+  { id: "sweet_feast", label: "Sweet Box", target: { sweetSpicy: 16, lightFeast: 80 } },
+  { id: "spicy_snack", label: "Spicy Snack", target: { sweetSpicy: 82, lightFeast: 28 } },
+  { id: "hearty_feast", label: "Hearty Feast", target: { sweetSpicy: 76, lightFeast: 82 } },
+];
 
 export interface StorefrontExperienceData {
   id?: string;
@@ -86,6 +124,12 @@ export interface BranchMenuItemData {
   imageUrl: string;
   veg: boolean;
   sortOrder: number;
+  measureUnit?: string | null;
+  packingZone?: PackingZone | null;
+  tasteProfile?: TasteProfile | null;
+  purityNote?: string | null;
+  freshBatchAtMs?: number | null;
+  freshBatchAt?: unknown;
 }
 
 export interface BranchMenuExperienceProps {
@@ -100,13 +144,14 @@ export interface BranchMenuExperienceProps {
   fallbackCity?: string;
 }
 
-function toTimestampMs(value: unknown): number | null {
-  if (!value || typeof value !== "object") return null;
-  const ts = value as { toMillis?: () => number; seconds?: number; _seconds?: number };
-  if (typeof ts.toMillis === "function") return ts.toMillis();
-  if (typeof ts.seconds === "number") return ts.seconds * 1000;
-  if (typeof ts._seconds === "number") return ts._seconds * 1000;
-  return null;
+function resolveItemFreshBatchAtMs(item: {
+  freshBatchAtMs?: number | null;
+  freshBatchAt?: unknown;
+}): number | null {
+  if (typeof item.freshBatchAtMs === "number" && Number.isFinite(item.freshBatchAtMs)) {
+    return item.freshBatchAtMs;
+  }
+  return toTimestampMs(item.freshBatchAt);
 }
 
 export function BranchMenuExperience({
@@ -122,6 +167,7 @@ export function BranchMenuExperience({
 }: BranchMenuExperienceProps) {
   const { user } = useAuth();
   const { items: cartItems } = useCart();
+  const { tier } = useAdaptiveTierControl();
 
   const [storefront, setStorefront] = useState<StorefrontExperienceData | null>(
     initialStorefront
@@ -140,6 +186,14 @@ export function BranchMenuExperience({
   const [highlightedProduct, setHighlightedProduct] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  // Hydration-safe freshness clock: strictly null on SSR & first client render
+  const [nowMs, setNowMs] = useState<number | null>(null);
+  const [activePlateItem, setActivePlateItem] = useState<BranchMenuItemData | null>(null);
+  const [compassOpen, setCompassOpen] = useState<boolean>(false);
+  const [activeCravingPreset, setActiveCravingPreset] = useState<string | null>(null);
+  const [topIslandToast, setTopIslandToast] = useState<PlateSealConfirmPayload | null>(
+    null
+  );
 
   const hydratedInitialMerchantRef = useRef<string | null>(
     initialMenuItems !== undefined
@@ -148,11 +202,22 @@ export function BranchMenuExperience({
   );
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const topIslandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastInspectItemIdRef = useRef<string | null>(null);
+
+  // Hydration-safe 60s clock tick strictly post-mount
+  useEffect(() => {
+    const syncClock = () => setNowMs(Date.now());
+    syncClock();
+    const interval = setInterval(syncClock, 60_000);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     return () => {
       if (scrollTimerRef.current !== null) clearTimeout(scrollTimerRef.current);
       if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
+      if (topIslandTimerRef.current !== null) clearTimeout(topIslandTimerRef.current);
     };
   }, []);
 
@@ -161,6 +226,9 @@ export function BranchMenuExperience({
     setSelectedCategory(null);
     setSearchQuery("");
     setHighlightedProduct(null);
+    setActivePlateItem(null);
+    setCompassOpen(false);
+    setActiveCravingPreset(null);
     if (initialStorefront && initialStorefront.merchantId === merchantId) {
       setStorefront(initialStorefront);
     } else if (!initialStorefront) {
@@ -482,6 +550,57 @@ export function BranchMenuExperience({
       ? Math.round(((totalAggregatorPrice - totalOurPrice) / totalAggregatorPrice) * 100)
       : 0;
 
+  const handleOpenPlateComposer = useCallback((item: BranchMenuItemData) => {
+    lastInspectItemIdRef.current = item.id;
+    setActivePlateItem(item);
+  }, []);
+
+  const handleClosePlateComposer = useCallback(() => {
+    const returnId = lastInspectItemIdRef.current;
+    setActivePlateItem(null);
+    if (returnId && typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        const cardEl = document.getElementById(`product-${returnId}`);
+        const triggerBtn = cardEl?.querySelector<HTMLButtonElement>("button");
+        triggerBtn?.focus();
+      });
+    }
+  }, []);
+
+  const handleSealedConfirm = useCallback((payload: PlateSealConfirmPayload) => {
+    setTopIslandToast(payload);
+    if (topIslandTimerRef.current !== null) {
+      clearTimeout(topIslandTimerRef.current);
+    }
+    topIslandTimerRef.current = setTimeout(() => {
+      setTopIslandToast(null);
+      topIslandTimerRef.current = null;
+    }, 2600);
+  }, []);
+
+  const freshBatchCount = useMemo(() => {
+    if (nowMs === null) return 0;
+    let count = 0;
+    for (const item of menuItems) {
+      if (
+        item.isAvailable !== false &&
+        formatFreshBatchBadge(resolveItemFreshBatchAtMs(item), nowMs) !== null
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [menuItems, nowMs]);
+
+  const inlineCravingMatches = useMemo(() => {
+    if (!activeCravingPreset) return [];
+    const preset = INLINE_CRAVING_PRESETS.find((p) => p.id === activeCravingPreset);
+    if (!preset) return [];
+    return rankMenuByCompass(menuItems, preset.target, 4);
+  }, [activeCravingPreset, menuItems]);
+
+  const isHighTierCompass = tier === "cinema" || tier === "flagship";
+
   const layoutConfig = mergeStorefrontLayoutConfig(
     storefront?.layoutConfig,
     initialPlatformConfig
@@ -489,6 +608,31 @@ export function BranchMenuExperience({
 
   return (
     <div className="space-y-6">
+      {/* Transient Top Dynamic Island Confirmation Pill (post-seal Beat 5) */}
+      {topIslandToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] max-w-[calc(100vw-24px)] overflow-hidden rounded-full bg-[#181512] text-white border border-white/15 shadow-xl px-3.5 py-2 flex items-center gap-2.5 top-island-enter"
+        >
+          <span
+            className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#146C32] text-white flex-shrink-0"
+            aria-hidden="true"
+          >
+            <Check className="w-3.5 h-3.5" />
+          </span>
+          <span className="text-xs sm:text-sm font-semibold truncate">
+            Added to your bag · {topIslandToast.heroName}
+            {topIslandToast.extraCount > 0
+              ? ` + ${topIslandToast.extraCount} extra${topIslandToast.extraCount === 1 ? "" : "s"}`
+              : ""}
+          </span>
+          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/10 text-white/90 flex-shrink-0">
+            {topIslandToast.modeLabel}
+          </span>
+        </div>
+      )}
+
       {/* 1. Hero Banner Slot */}
       {layoutConfig.showHeroBanner && (
         <HeroBanner
@@ -502,6 +646,7 @@ export function BranchMenuExperience({
           city={effectiveCity}
           brandColor={storefront?.brandColor ?? null}
           promoBanner={storefront?.promoBanner ?? null}
+          freshBatchCount={freshBatchCount}
         />
       )}
 
@@ -515,8 +660,121 @@ export function BranchMenuExperience({
         <CustomerBanners banners={banners} onBannerClick={handleBannerClick} />
       )}
 
-      {/* 2. Search Bar Slot */}
-      {layoutConfig.showSearch && <RestaurantSearch onSearch={setSearchQuery} />}
+      {/* 2. Search Bar + Living Taste Compass Trigger */}
+      {layoutConfig.showSearch && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <RestaurantSearch onSearch={setSearchQuery} />
+            </div>
+            {menuItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCompassOpen((prev) => !prev);
+                }}
+                aria-expanded={compassOpen}
+                aria-label="Open Taste Compass"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[46px] min-w-[46px] px-3 sm:px-4 rounded-xl border text-xs sm:text-sm font-semibold flex-shrink-0 transition-colors"
+                style={{
+                  background: compassOpen ? "var(--brass-rail)" : "var(--surface)",
+                  borderColor: compassOpen ? "var(--brass-text)" : "var(--border)",
+                  color: compassOpen ? "var(--brass-text)" : "var(--text)",
+                }}
+              >
+                <Compass className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Mood</span>
+              </button>
+            )}
+          </div>
+
+          {/* Gear 1 ("light"): zero-JS inline craving preset chips */}
+          {compassOpen && tier === "light" && (
+            <div className="space-y-2.5 p-3 rounded-2xl border" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
+              <div className="flex flex-wrap gap-2">
+                {INLINE_CRAVING_PRESETS.map((preset) => {
+                  const isActive = activeCravingPreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setActiveCravingPreset(isActive ? null : preset.id)}
+                      className="min-h-[44px] px-3 rounded-full text-xs font-semibold border"
+                      style={
+                        isActive
+                          ? { background: "var(--primary-fill)", color: "#FFFFFF", borderColor: "var(--primary-fill)" }
+                          : { background: "var(--bg)", color: "var(--text)", borderColor: "var(--border)" }
+                      }
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {inlineCravingMatches.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {inlineCravingMatches.map((match) => (
+                    <button
+                      key={match.id}
+                      type="button"
+                      onClick={() => handleOpenPlateComposer(match)}
+                      className="min-h-[44px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2"
+                      style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                    >
+                      <span className="text-xs font-semibold truncate">{match.name}</span>
+                      <span className="text-xs font-bold tabular-nums flex-shrink-0">₹{match.ourPrice}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Gear 2 ("signature"): inline 4-quadrant selector (0 extra sheet JS) */}
+          {compassOpen && tier === "signature" && (
+            <div className="space-y-2.5 p-3.5 rounded-2xl border" style={{ background: "var(--surface)", borderColor: "var(--brass-border)" }}>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {INLINE_CRAVING_PRESETS.map((preset) => {
+                  const isActive = activeCravingPreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setActiveCravingPreset(isActive ? null : preset.id)}
+                      className="min-h-[48px] px-3 py-2 rounded-xl border text-xs font-bold transition-colors"
+                      style={
+                        isActive
+                          ? { background: "var(--brass-rail)", color: "var(--brass-text)", borderColor: "var(--brass-text)" }
+                          : { background: "var(--bg)", color: "var(--text)", borderColor: "var(--border)" }
+                      }
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {inlineCravingMatches.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {inlineCravingMatches.map((match) => (
+                    <button
+                      key={match.id}
+                      type="button"
+                      onClick={() => handleOpenPlateComposer(match)}
+                      className="min-h-[44px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2"
+                      style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                    >
+                      <span className="text-xs font-semibold truncate">{match.name}</span>
+                      <span className="text-xs font-bold tabular-nums flex-shrink-0">₹{match.ourPrice}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 3. Coupon Slot */}
       {layoutConfig.showCouponSlot && (
@@ -538,6 +796,8 @@ export function BranchMenuExperience({
           loading={featuredLoading}
           orderingDisabled={orderingDisabled}
           onBlockedAdd={onBlockedAdd}
+          nowMs={nowMs}
+          onInspectItem={handleOpenPlateComposer}
         />
       )}
 
@@ -599,6 +859,14 @@ export function BranchMenuExperience({
                   priority={idx < 3}
                   orderingDisabled={orderingDisabled}
                   onBlockedAdd={onBlockedAdd}
+                  measureUnit={item.measureUnit}
+                  packingZone={item.packingZone}
+                  purityNote={item.purityNote}
+                  freshBatchLabel={formatFreshBatchBadge(
+                    resolveItemFreshBatchAtMs(item),
+                    nowMs
+                  )}
+                  onInspect={() => handleOpenPlateComposer(item)}
                 />
               ))}
             </div>
@@ -615,6 +883,49 @@ export function BranchMenuExperience({
             reviewCount={storefront?.reviewCount}
           />
         </div>
+      )}
+
+      {/* Lazy-Loaded 6-Beat Plate-to-Box Cinema Composer */}
+      {activePlateItem && (
+        <PlateStudioComposer
+          heroItem={{
+            ...activePlateItem,
+            freshBatchAtMs: resolveItemFreshBatchAtMs(activePlateItem),
+          }}
+          allMenuItems={menuItems.map((item) => ({
+            ...item,
+            freshBatchAtMs: resolveItemFreshBatchAtMs(item),
+          }))}
+          merchantId={effectiveMerchantId}
+          merchantName={effectiveBranchName}
+          heroFreshBatchLabel={formatFreshBatchBadge(
+            resolveItemFreshBatchAtMs(activePlateItem),
+            nowMs
+          )}
+          orderingDisabled={orderingDisabled}
+          onBlockedAdd={onBlockedAdd}
+          onClose={handleClosePlateComposer}
+          onSealedConfirm={handleSealedConfirm}
+        />
+      )}
+
+      {/* Lazy-Loaded Living Taste Compass Sheet (Gear 3 & Gear 4 ONLY — Defect A) */}
+      {compassOpen && isHighTierCompass && (
+        <TasteCompassSheet
+          menuItems={menuItems.map((item) => ({
+            ...item,
+            freshBatchAtMs: resolveItemFreshBatchAtMs(item),
+          }))}
+          merchantId={effectiveMerchantId}
+          merchantName={effectiveBranchName}
+          orderingDisabled={orderingDisabled}
+          onBlockedAdd={onBlockedAdd}
+          onInspectItem={(picked) => {
+            const live = menuItems.find((m) => m.id === picked.id);
+            if (live) handleOpenPlateComposer(live);
+          }}
+          onClose={() => setCompassOpen(false)}
+        />
       )}
     </div>
   );

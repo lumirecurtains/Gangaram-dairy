@@ -8,6 +8,10 @@ import {
   getFeaturedBadgeLabel,
   type FeaturedSectionRecord,
 } from "@/lib/storefront/storefrontHelpers";
+import {
+  formatFreshBatchBadge,
+  toTimestampMs,
+} from "@/lib/storefront/culinaryMetadata";
 import { Sparkles, TrendingUp, Flame, ChefHat, Star } from "lucide-react";
 
 interface FeaturedSectionProps {
@@ -18,6 +22,8 @@ interface FeaturedSectionProps {
   loading?: boolean;
   orderingDisabled?: boolean;
   onBlockedAdd?: () => void;
+  nowMs?: number | null;
+  onInspectItem?: (item: any) => void;
 }
 
 export function FeaturedSection({
@@ -28,6 +34,8 @@ export function FeaturedSection({
   loading: providedLoading,
   orderingDisabled = false,
   onBlockedAdd,
+  nowMs = null,
+  onInspectItem,
 }: FeaturedSectionProps) {
   const [fetchedSections, setFetchedSections] = useState<FeaturedSectionRecord[]>([]);
   const [fetchedLoading, setFetchedLoading] = useState(providedSections === undefined);
@@ -138,6 +146,14 @@ export function FeaturedSection({
                     onBlockedAdd={onBlockedAdd}
                     measureUnit={item.measureUnit}
                     packingZone={item.packingZone}
+                    purityNote={item.purityNote}
+                    freshBatchLabel={formatFreshBatchBadge(
+                      typeof item.freshBatchAtMs === "number"
+                        ? item.freshBatchAtMs
+                        : toTimestampMs(item.freshBatchAt),
+                      nowMs
+                    )}
+                    onInspect={onInspectItem ? () => onInspectItem(item) : undefined}
                   />
                 </div>
               ))}
