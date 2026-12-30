@@ -1,3 +1,5 @@
+import type { PackingZone, TasteProfile } from "@/lib/storefront/culinaryMetadata";
+
 // ============================================================
 // FIRESTORE SCHEMA — typed interfaces for Gangaram platform
 // Module 1 — Database, Rules, Public Storefront Split
@@ -227,6 +229,13 @@ export interface MenuItem {
   imageUrl: string;
   veg: boolean;
   sortOrder: number;
+  // Stage 5 (Trendsetter Edition) — strictly optional zero-hardcode metadata
+  measureUnit?: string | null;
+  packingZone?: PackingZone | null;
+  tasteProfile?: TasteProfile | null;
+  purityNote?: string | null;
+  freshBatchAt?: FirebaseTimestamp | null;
+  freshBatchToggledAt?: FirebaseTimestamp | null;
 }
 
 // --- Order Item (embedded in Order) ---

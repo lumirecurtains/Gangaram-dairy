@@ -2,8 +2,9 @@
 
 import { memo, useState, useCallback, useEffect, useRef } from "react";
 import { useCart } from "@/lib/contexts";
-import { Plus, Minus } from "lucide-react";
 import { DishCardShell, type DishCardVariant } from "./DishCardShell";
+import { BrassUnitDial } from "./BrassUnitDial";
+import type { PackingZone } from "@/lib/storefront/culinaryMetadata";
 
 export interface MenuItemCardProps {
   itemId: string;
@@ -26,6 +27,8 @@ export interface MenuItemCardProps {
   imageSizes?: string;
   orderingDisabled?: boolean;
   onBlockedAdd?: () => void;
+  measureUnit?: string | null;
+  packingZone?: PackingZone | null;
 }
 
 export const MenuItemCard = memo(function MenuItemCard({
@@ -34,6 +37,7 @@ export const MenuItemCard = memo(function MenuItemCard({
   description,
   ourPrice,
   aggregatorPrice,
+  category,
   imageUrl,
   veg,
   merchantId,
@@ -48,6 +52,8 @@ export const MenuItemCard = memo(function MenuItemCard({
   imageSizes,
   orderingDisabled = false,
   onBlockedAdd,
+  measureUnit,
+  packingZone,
 }: MenuItemCardProps) {
   const { items, addItem, removeItem, updateQty } = useCart();
   const cartItem = items.find((i) => i.itemId === itemId);
@@ -87,6 +93,9 @@ export const MenuItemCard = memo(function MenuItemCard({
         qty: 1,
         imageUrl,
         veg,
+        ...(category ? { category } : {}),
+        ...(measureUnit !== undefined ? { measureUnit } : {}),
+        ...(packingZone !== undefined ? { packingZone } : {}),
       },
       merchantId,
       merchantName
@@ -106,10 +115,13 @@ export const MenuItemCard = memo(function MenuItemCard({
     name,
     ourPrice,
     aggregatorPrice,
+    category,
     baseCost,
     hotelProfit,
     imageUrl,
     veg,
+    measureUnit,
+    packingZone,
     merchantId,
     merchantName,
     addItem,
@@ -134,33 +146,17 @@ export const MenuItemCard = memo(function MenuItemCard({
         {!isAvailable ? "Unavailable" : "Add"}
       </button>
     ) : (
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => (qty === 1 ? removeItem(itemId) : updateQty(itemId, qty - 1))}
-          className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl flex items-center justify-center text-white transition-transform hover:scale-105 active:scale-95"
-          style={{ background: "var(--primary-fill)" }}
-          aria-label={`Decrease quantity of ${name}`}
-        >
-          <Minus className="w-4 h-4" aria-hidden="true" />
-        </button>
-        <span className="font-bold w-6 text-center tabular-nums animate-count-up" key={qty}>
-          {qty}
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            if (!isAvailable) return;
-            updateQty(itemId, qty + 1);
-          }}
-          disabled={!isAvailable}
-          className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl flex items-center justify-center text-white transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
-          style={{ background: "var(--primary-fill)" }}
-          aria-label={`Increase quantity of ${name}`}
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-        </button>
-      </div>
+      <BrassUnitDial
+        name={name}
+        qty={qty}
+        measureUnit={measureUnit}
+        isAvailable={isAvailable}
+        onDecrement={() => (qty === 1 ? removeItem(itemId) : updateQty(itemId, qty - 1))}
+        onIncrement={() => {
+          if (!isAvailable) return;
+          updateQty(itemId, qty + 1);
+        }}
+      />
     );
 
   return (

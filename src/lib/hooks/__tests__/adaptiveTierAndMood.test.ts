@@ -7,7 +7,11 @@ import path from "node:path";
 import {
   resolveAdaptiveTier,
   readBrowserAdaptiveSignals,
+  readAdaptiveTierOverride,
+  setAdaptiveTierOverride,
+  UI_TIER_OVERRIDE_STORAGE_KEY,
   useAdaptiveTier,
+  useAdaptiveTierControl,
   type AdaptiveSignals,
 } from "@/lib/hooks/useAdaptiveTier";
 import {
@@ -101,6 +105,53 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
       ).toBe("cinema");
     });
 
+    it("returns 'flagship' (Gear 4) on fast networks with flagship RAM+CPU or fine-pointer high-core desktop, and downgrades on lowBattery", () => {
+      expect(
+        resolveAdaptiveTier(
+          makeSignals({
+            effectiveType: "4g",
+            deviceMemoryGb: 8,
+            hardwareConcurrency: 8,
+          })
+        )
+      ).toBe("flagship");
+
+      // Safari/macOS desktop without deviceMemory/connection but >= 8 cores + fine pointer
+      expect(
+        resolveAdaptiveTier(
+          makeSignals({
+            effectiveType: null,
+            deviceMemoryGb: null,
+            hardwareConcurrency: 8,
+            finePointer: true,
+          })
+        )
+      ).toBe("flagship");
+
+      // Low battery (<15% unplugged) forces Gear 1 even on flagship hardware
+      expect(
+        resolveAdaptiveTier(
+          makeSignals({
+            effectiveType: "4g",
+            deviceMemoryGb: 8,
+            hardwareConcurrency: 12,
+            lowBattery: true,
+          })
+        )
+      ).toBe("light");
+
+      // Slow network (3g) forces Gear 1 even on flagship hardware
+      expect(
+        resolveAdaptiveTier(
+          makeSignals({
+            effectiveType: "3g",
+            deviceMemoryGb: 8,
+            hardwareConcurrency: 12,
+          })
+        )
+      ).toBe("light");
+    });
+
     it("readBrowserAdaptiveSignals degrades safely in Node/SSR environment without throwing", () => {
       expect(readBrowserAdaptiveSignals()).toEqual({
         reducedMotion: false,
@@ -108,19 +159,66 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
         effectiveType: null,
         deviceMemoryGb: null,
         hardwareConcurrency: null,
+        finePointer: false,
       });
+    });
+
+    it("readAdaptiveTierOverride and setAdaptiveTierOverride safely persist and clear overrides in client storage", () => {
+      // In Node SSR without window, readAdaptiveTierOverride returns "auto"
+      expect(readAdaptiveTierOverride()).toBe("auto");
+
+      const store = new Map<string, string>();
+      const dispatched: string[] = [];
+      const fakeWindow = {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            store.set(k, v);
+          },
+          removeItem: (k: string) => {
+            store.delete(k);
+          },
+        },
+        dispatchEvent: (e: Event) => {
+          dispatched.push(e.type);
+          return true;
+        },
+      };
+
+      const prevWindow = (globalThis as { window?: unknown }).window;
+      (globalThis as { window?: unknown }).window = fakeWindow;
+      try {
+        setAdaptiveTierOverride("flagship");
+        expect(store.get(UI_TIER_OVERRIDE_STORAGE_KEY)).toBe("flagship");
+        expect(readAdaptiveTierOverride()).toBe("flagship");
+        expect(dispatched.length).toBeGreaterThanOrEqual(1);
+
+        // Invalid stored value falls back to "auto"
+        store.set(UI_TIER_OVERRIDE_STORAGE_KEY, "invalid-tier");
+        expect(readAdaptiveTierOverride()).toBe("auto");
+
+        // Resetting to "auto" removes key
+        setAdaptiveTierOverride("auto");
+        expect(store.has(UI_TIER_OVERRIDE_STORAGE_KEY)).toBe(false);
+        expect(readAdaptiveTierOverride()).toBe("auto");
+      } finally {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
     });
   });
 
   describe("SSR hydration safety", () => {
-    it("useAdaptiveTier renders 'light' and useStorefrontMood renders null on SSR", () => {
+    it("useAdaptiveTier and useAdaptiveTierControl render 'light' / reducedMotion=false and useStorefrontMood renders null on SSR", () => {
       function Probe() {
         const tier = useAdaptiveTier();
+        const ctrl = useAdaptiveTierControl();
         const mood = useStorefrontMood();
         return React.createElement(
           "div",
           {
             "data-tier": tier,
+            "data-ctrl-tier": ctrl.tier,
+            "data-reduced-motion": String(ctrl.reducedMotion),
             "data-mood": mood === null ? "null" : mood,
           },
           `${tier}:${String(mood)}`
@@ -129,6 +227,8 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
 
       const html = renderToStaticMarkup(React.createElement(Probe));
       expect(html).toContain('data-tier="light"');
+      expect(html).toContain('data-ctrl-tier="light"');
+      expect(html).toContain('data-reduced-motion="false"');
       expect(html).toContain('data-mood="null"');
       expect(html).toContain("light:null");
     });
@@ -167,6 +267,9 @@ describe("Stage 5 Batch 2B — 3-Gear Adaptive Engine, Time-of-Day Mood & CSS Hy
       );
       expect(css).toMatch(
         /:root\[data-ui-tier="cinema"\]\s+\.glass\s*\{[\s\S]*?backdrop-filter:\s*blur\(10px\)\s+saturate\(1\.15\);/
+      );
+      expect(css).toMatch(
+        /:root\[data-ui-tier="flagship"\]\s+\.glass\s*\{[\s\S]*?backdrop-filter:\s*blur\(12px\)\s+saturate\(1\.22\);/
       );
     });
 

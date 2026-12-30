@@ -17,11 +17,18 @@ import {
   isMerchantPubliclyVisible,
   isMerchantSitemapEligible,
 } from "@/lib/seo/sitemapHelper";
+import {
+  isValidPackingZone,
+  toTimestampMs,
+  type PackingZone,
+  type TasteProfile,
+} from "@/lib/storefront/culinaryMetadata";
 
 /**
  * Strict public menu item DTO safe for SSR HTML & RSC flight serialization.
  * Explicitly omits `baseCost`, `hotelProfit`, `margin`, `costPrice`,
- * Firestore `Timestamp` objects, and any internal/unknown fields.
+ * internal `freshBatchToggledAt`, raw Firestore `Timestamp` objects,
+ * and any internal/unknown fields.
  */
 export interface PublicMenuItemDTO {
   id: string;
@@ -34,6 +41,11 @@ export interface PublicMenuItemDTO {
   veg: boolean;
   isAvailable: boolean;
   sortOrder: number;
+  measureUnit?: string | null;
+  packingZone?: PackingZone | null;
+  tasteProfile?: TasteProfile | null;
+  purityNote?: string | null;
+  freshBatchAtMs?: number | null;
 }
 
 export interface PublicStorefrontSSRData {
@@ -84,9 +96,28 @@ export type CachedStorefrontResult =
       menuItems: [];
     };
 
+function sanitizeTasteProfile(raw: unknown): TasteProfile | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const sweetSpicy = obj.sweetSpicy;
+  const lightFeast = obj.lightFeast;
+  if (
+    typeof sweetSpicy !== "number" ||
+    !Number.isFinite(sweetSpicy) ||
+    typeof lightFeast !== "number" ||
+    !Number.isFinite(lightFeast)
+  ) {
+    return null;
+  }
+  return {
+    sweetSpicy: Math.max(0, Math.min(100, Math.round(sweetSpicy))),
+    lightFeast: Math.max(0, Math.min(100, Math.round(lightFeast))),
+  };
+}
+
 /**
  * Pure allowlist projector for public SSR menu items.
- * Returns an object containing ONLY the exact 10 JSON-safe primitive fields.
+ * Returns an object containing ONLY the exact 15 JSON-safe primitive fields.
  */
 export function toPublicMenuItemDTO(
   id: string,
@@ -95,6 +126,14 @@ export function toPublicMenuItemDTO(
   const rawPrice = raw.ourPrice;
   const rawAggPrice = raw.aggregatorPrice;
   const rawSortOrder = raw.sortOrder;
+  const rawMeasureUnit =
+    typeof raw.measureUnit === "string" && raw.measureUnit.trim()
+      ? raw.measureUnit.trim()
+      : null;
+  const rawPurityNote =
+    typeof raw.purityNote === "string" && raw.purityNote.trim()
+      ? raw.purityNote.trim()
+      : null;
 
   return {
     id: String(id),
@@ -114,6 +153,11 @@ export function toPublicMenuItemDTO(
       typeof rawSortOrder === "number" && Number.isFinite(rawSortOrder)
         ? rawSortOrder
         : 0,
+    measureUnit: rawMeasureUnit,
+    packingZone: isValidPackingZone(raw.packingZone) ? raw.packingZone : null,
+    tasteProfile: sanitizeTasteProfile(raw.tasteProfile),
+    purityNote: rawPurityNote,
+    freshBatchAtMs: toTimestampMs(raw.freshBatchAt),
   };
 }
 

@@ -113,7 +113,7 @@ describe("Stage 5 Batch 1 — SSR Public Menu DTO, Read Reduction, Media/CLS & H
     });
   });
 
-  it("toPublicMenuItemDTO returns ONLY the exact 10-field allowlist and strips baseCost, hotelProfit, margin, costPrice & internal fields", () => {
+  it("toPublicMenuItemDTO returns ONLY the exact 15-field JSON-safe allowlist and strips baseCost, hotelProfit, margin, costPrice, freshBatchToggledAt & internal fields", () => {
     const rawDoc: Record<string, unknown> = {
       name: "Kesar Rasmalai",
       description: "Saffron-infused cottage cheese dumplings",
@@ -124,6 +124,11 @@ describe("Stage 5 Batch 1 — SSR Public Menu DTO, Read Reduction, Media/CLS & H
       veg: true,
       isAvailable: true,
       sortOrder: 4,
+      measureUnit: "250g",
+      packingZone: "mithai_box",
+      tasteProfile: { sweetSpicy: 10, lightFeast: 35 },
+      purityNote: "Pure buffalo milk & Kashmiri kesar",
+      freshBatchAt: { toMillis: () => 1710000000000 },
       // Forbidden internal / financial fields
       baseCost: 52,
       hotelProfit: 68,
@@ -131,6 +136,7 @@ describe("Stage 5 Batch 1 — SSR Public Menu DTO, Read Reduction, Media/CLS & H
       costPrice: 52,
       secretNote: "internal-supplier-id-99",
       updatedAt: { seconds: 1700000000, nanoseconds: 0 },
+      freshBatchToggledAt: { seconds: 1710000000, nanoseconds: 0 },
     };
 
     const dto = toPublicMenuItemDTO("dish-rasmalai", rawDoc);
@@ -139,12 +145,17 @@ describe("Stage 5 Batch 1 — SSR Public Menu DTO, Read Reduction, Media/CLS & H
       "aggregatorPrice",
       "category",
       "description",
+      "freshBatchAtMs",
       "id",
       "imageUrl",
       "isAvailable",
+      "measureUnit",
       "name",
       "ourPrice",
+      "packingZone",
+      "purityNote",
       "sortOrder",
+      "tasteProfile",
       "veg",
     ]);
     expect(dto).toEqual({
@@ -158,6 +169,11 @@ describe("Stage 5 Batch 1 — SSR Public Menu DTO, Read Reduction, Media/CLS & H
       veg: true,
       isAvailable: true,
       sortOrder: 4,
+      measureUnit: "250g",
+      packingZone: "mithai_box",
+      tasteProfile: { sweetSpicy: 10, lightFeast: 35 },
+      purityNote: "Pure buffalo milk & Kashmiri kesar",
+      freshBatchAtMs: 1710000000000,
     });
     expect("baseCost" in dto).toBe(false);
     expect("hotelProfit" in dto).toBe(false);
@@ -165,6 +181,8 @@ describe("Stage 5 Batch 1 — SSR Public Menu DTO, Read Reduction, Media/CLS & H
     expect("costPrice" in dto).toBe(false);
     expect("secretNote" in dto).toBe(false);
     expect("updatedAt" in dto).toBe(false);
+    expect("freshBatchAt" in dto).toBe(false);
+    expect("freshBatchToggledAt" in dto).toBe(false);
   });
 
   it("CouponSlot skips internal Firestore getDocs when coupons prop is provided and renders eligible coupons immediately", () => {

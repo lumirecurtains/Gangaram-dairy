@@ -4,6 +4,11 @@ import { memo, useState, useCallback, useEffect, useRef } from "react";
 import { useCart } from "@/lib/contexts";
 import { Minus, Plus, Trash2, IndianRupee } from "lucide-react";
 import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
+import { RollingNumber } from "@/lib/components/common/RollingNumber";
+import {
+  formatDisplayNameWithMeasure,
+  resolveItemMeasure,
+} from "@/lib/storefront/culinaryMetadata";
 
 interface CartItemProps {
   itemId: string;
@@ -12,6 +17,7 @@ interface CartItemProps {
   qty: number;
   veg?: boolean;
   imageUrl?: string;
+  measureUnit?: string | null;
 }
 
 export const CartItemRow = memo(function CartItemRow({
@@ -21,6 +27,7 @@ export const CartItemRow = memo(function CartItemRow({
   qty,
   veg,
   imageUrl,
+  measureUnit,
 }: CartItemProps) {
   const { updateQty, removeItem } = useCart();
   const [animatingId, setAnimatingId] = useState<string | null>(null);
@@ -62,6 +69,13 @@ export const CartItemRow = memo(function CartItemRow({
   const fallbackVariant =
     veg === true ? "veg" : veg === false ? "non_veg" : "neutral";
 
+  const measure = resolveItemMeasure({ name, measureUnit });
+  const { cleanName, measureLabel } = formatDisplayNameWithMeasure(
+    name,
+    measure,
+    qty
+  );
+
   return (
     <div
       className="flex items-center gap-3 py-3 animate-fade-in"
@@ -75,7 +89,7 @@ export const CartItemRow = memo(function CartItemRow({
       >
         <SafeFoodImage
           src={imageUrl}
-          alt={name}
+          alt={cleanName}
           sizes="56px"
           fallbackVariant={fallbackVariant}
           className="object-cover"
@@ -84,15 +98,15 @@ export const CartItemRow = memo(function CartItemRow({
 
       {/* Details */}
       <div className="flex-1 min-w-0">
-        <h4 className="font-medium text-sm truncate">{name}</h4>
+        <h4 className="font-medium text-sm truncate">{cleanName}</h4>
         <p className="flex items-center text-sm font-semibold mt-0.5 tabular-nums">
           <IndianRupee className="w-3.5 h-3.5" aria-hidden="true" />
           {ourPrice}
         </p>
       </div>
 
-      {/* Quantity Controls */}
-      <div className="flex items-center gap-2">
+      {/* Quantity Controls (Single-Measure Rule) */}
+      <div className="flex items-center gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={handleDecrement}
@@ -109,10 +123,10 @@ export const CartItemRow = memo(function CartItemRow({
           )}
         </button>
         <span
-          className="font-bold w-5 text-center text-sm tabular-nums animate-count-up"
-          key={`${itemId}-${qty}`}
+          className="font-bold min-w-[36px] px-1 text-center text-xs sm:text-sm tabular-nums whitespace-nowrap animate-count-up"
+          key={`${itemId}-${qty}-${measureLabel}`}
         >
-          {qty}
+          {measureLabel}
         </span>
         <button
           type="button"
@@ -131,7 +145,7 @@ export const CartItemRow = memo(function CartItemRow({
       <div className="text-right min-w-[60px]">
         <p className="font-bold text-sm tabular-nums">
           <IndianRupee className="w-3 h-3 inline" aria-hidden="true" />
-          {ourPrice * qty}
+          <RollingNumber value={ourPrice * qty} />
         </p>
       </div>
     </div>

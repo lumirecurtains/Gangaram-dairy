@@ -136,6 +136,8 @@ export function FeaturedSection({
                     imageSizes="(max-width: 640px) 280px, 300px"
                     orderingDisabled={orderingDisabled}
                     onBlockedAdd={onBlockedAdd}
+                    measureUnit={item.measureUnit}
+                    packingZone={item.packingZone}
                   />
                 </div>
               ))}

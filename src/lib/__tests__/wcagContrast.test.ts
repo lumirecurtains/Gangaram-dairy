@@ -337,3 +337,49 @@ describe("TWP-012: Together & Partner WCAG 2.1 AA composited palette", () => {
     }
   });
 });
+
+describe("Stage 5 Batch 3A: Brass Dial & Dynamic Island WCAG 2.1 AA tokens", () => {
+  const globalsCss = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/globals.css"),
+    "utf8"
+  );
+  const light = extractCssBlockVariables(globalsCss, ":root");
+  const dark = extractCssBlockVariables(globalsCss, ".dark");
+
+  it("meets WCAG 2.1 AA (>= 4.5:1) for --brass-text in Light & Dark themes over all surfaces and --brass-rail", () => {
+    expect(light["--brass-text"].toUpperCase()).toBe("#6E4209");
+    expect(light["--brass-rail"].toUpperCase()).toBe("#EADBC4");
+    expect(dark["--brass-text"].toUpperCase()).toBe("#E5B96F");
+    expect(dark["--brass-rail"].toUpperCase()).toBe("#2C2634");
+
+    for (const surface of [
+      light["--bg"],
+      light["--surface"],
+      light["--surface-muted"],
+      light["--brass-rail"],
+    ]) {
+      expect(
+        contrastRatio(light["--brass-text"], surface),
+        `Light --brass-text over ${surface}`
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+
+    for (const surface of [
+      dark["--bg"],
+      dark["--surface"],
+      dark["--surface-muted"],
+      dark["--brass-rail"],
+    ]) {
+      expect(
+        contrastRatio(dark["--brass-text"], surface),
+        `Dark --brass-text over ${surface}`
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("meets WCAG 2.1 AA (>= 4.5:1) for Dynamic Island dark pill canvas (#181512) and Direct Savings badge (#146C32)", () => {
+    expect(contrastRatio("#FFFFFF", "#181512")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#FFFFFF", "#146C32")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#FFFFFF", light["--primary-fill"])).toBeGreaterThanOrEqual(4.5);
+  });
+});

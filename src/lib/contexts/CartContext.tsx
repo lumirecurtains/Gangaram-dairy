@@ -11,6 +11,15 @@ import {
   type ReactNode,
 } from "react";
 import { showToast } from "@/lib/components/common/Toast";
+import {
+  clearCheckoutSurpriseDraft,
+  computeCartDirectSavings,
+  isValidPackingZone,
+  MEASURE_UNIT_MAX_LENGTH,
+  type PackingZone,
+} from "@/lib/storefront/culinaryMetadata";
+
+export { computeCartDirectSavings };
 
 export const CART_STORAGE_KEY = "gangaram_cart";
 export const CART_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -27,6 +36,9 @@ export interface CartItem {
   qty: number;
   imageUrl?: string;
   veg?: boolean;
+  measureUnit?: string | null;
+  packingZone?: PackingZone | null;
+  category?: string;
 }
 
 export type MerchantSwitchSource =
@@ -141,6 +153,75 @@ function normalizeQty(rawQty: unknown): number {
   return Math.min(MAX_CART_ITEM_QTY, normalizePositiveQty(rawQty));
 }
 
+function sanitizeCartMeasureUnit(val: unknown): string | null | undefined {
+  if (val === null) return null;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.length > 0 && trimmed.length <= MEASURE_UNIT_MAX_LENGTH) {
+      return trimmed;
+    }
+  }
+  return undefined;
+}
+
+function sanitizeCartPackingZone(val: unknown): PackingZone | null | undefined {
+  if (val === null) return null;
+  if (isValidPackingZone(val)) return val;
+  return undefined;
+}
+
+function sanitizeCartCategory(val: unknown): string | undefined {
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.length > 0 && trimmed.length <= 80) {
+      return trimmed;
+    }
+  }
+  return undefined;
+}
+
+function buildNormalizedCartItem(
+  incoming: CartItem,
+  qty: number,
+  prev?: CartItem
+): CartItem {
+  const imageUrl =
+    incoming.imageUrl !== undefined ? incoming.imageUrl : prev?.imageUrl;
+  const veg = incoming.veg !== undefined ? incoming.veg : prev?.veg;
+
+  const incomingMeasure = sanitizeCartMeasureUnit(incoming.measureUnit);
+  const prevMeasure = sanitizeCartMeasureUnit(prev?.measureUnit);
+  const measureUnit =
+    incomingMeasure !== undefined ? incomingMeasure : prevMeasure;
+
+  const incomingZone = sanitizeCartPackingZone(incoming.packingZone);
+  const prevZone = sanitizeCartPackingZone(prev?.packingZone);
+  const packingZone = incomingZone !== undefined ? incomingZone : prevZone;
+
+  const incomingCategory = sanitizeCartCategory(incoming.category);
+  const prevCategory = sanitizeCartCategory(prev?.category);
+  const category =
+    incomingCategory !== undefined ? incomingCategory : prevCategory;
+
+  const base: CartItem = {
+    itemId: incoming.itemId,
+    name: incoming.name,
+    ourPrice: incoming.ourPrice,
+    aggregatorPrice: incoming.aggregatorPrice,
+    baseCost: incoming.baseCost,
+    hotelProfit: incoming.hotelProfit,
+    qty,
+  };
+
+  if (imageUrl !== undefined) base.imageUrl = imageUrl;
+  if (veg !== undefined) base.veg = veg;
+  if (measureUnit !== undefined) base.measureUnit = measureUnit;
+  if (packingZone !== undefined) base.packingZone = packingZone;
+  if (category !== undefined) base.category = category;
+
+  return base;
+}
+
 /**
  * Normalizes quantities to integers in [1, MAX_CART_ITEM_QTY], merges duplicate
  * itemIds by summing quantities (clamping at MAX_CART_ITEM_QTY), and enforces
@@ -178,13 +259,7 @@ export function normalizeCartItemsWithLimits(
           appliedQty: MAX_CART_ITEM_QTY,
         });
       }
-      merged[existingIdx] = {
-        ...prev,
-        ...item,
-        qty: capped,
-        veg: item.veg !== undefined ? item.veg : prev.veg,
-        imageUrl: item.imageUrl !== undefined ? item.imageUrl : prev.imageUrl,
-      };
+      merged[existingIdx] = buildNormalizedCartItem(item, capped, prev);
     } else if (merged.length >= MAX_CART_DISTINCT_ITEMS) {
       if (!droppedById.has(item.itemId)) {
         droppedById.set(item.itemId, { itemId: item.itemId, name: item.name });
@@ -200,7 +275,7 @@ export function normalizeCartItemsWithLimits(
         });
       }
       indexById.set(item.itemId, merged.length);
-      merged.push({ ...item, qty: capped });
+      merged.push(buildNormalizedCartItem(item, capped));
     }
   }
 
@@ -573,6 +648,7 @@ interface CartContextType {
   replaceCart: (items: CartItem[], merchantId: string, merchantName: string) => void;
   itemCount: number;
   subTotal: number;
+  totalSavings: number;
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -733,11 +809,15 @@ export function CartProvider({ children }: { children: ReactNode }) {
         type: "CONFIRM_MERCHANT_SWITCH",
         requestId,
       });
-      return Boolean(
+      const confirmed = Boolean(
         prev.pendingSwitch &&
           prev.pendingSwitch.requestId === requestId &&
           next.pendingSwitch === null
       );
+      if (confirmed) {
+        clearCheckoutSurpriseDraft();
+      }
+      return confirmed;
     },
     [dispatchSynced]
   );
@@ -751,7 +831,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const removeItem = useCallback(
     (itemId: string) => {
-      dispatchSynced({ type: "REMOVE_ITEM", itemId });
+      const { prev, next } = dispatchSynced({ type: "REMOVE_ITEM", itemId });
+      if (prev.items.length > 0 && next.items.length === 0) {
+        clearCheckoutSurpriseDraft();
+      }
     },
     [dispatchSynced]
   );
@@ -759,7 +842,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const updateQty = useCallback(
     (itemId: string, qty: number) => {
       const targetItem = stateRef.current.items.find((i) => i.itemId === itemId);
-      dispatchSynced({ type: "UPDATE_QTY", itemId, qty });
+      const { prev, next } = dispatchSynced({ type: "UPDATE_QTY", itemId, qty });
+      if (prev.items.length > 0 && next.items.length === 0) {
+        clearCheckoutSurpriseDraft();
+      }
       if (targetItem && Math.floor(Number(qty)) > MAX_CART_ITEM_QTY) {
         const notice = formatCartLimitNotice({
           clampedQtyItems: [
@@ -782,17 +868,23 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const closeCartDrawer = useCallback(() => setCartDrawerOpen(false), []);
 
   const clearCart = useCallback(() => {
-    dispatchSynced({ type: "CLEAR_CART" });
+    const { prev } = dispatchSynced({ type: "CLEAR_CART" });
+    if (prev.items.length > 0) {
+      clearCheckoutSurpriseDraft();
+    }
   }, [dispatchSynced]);
 
   const replaceCart = useCallback(
     (newItems: CartItem[], mId: string, mName: string) => {
-      dispatchSynced({
+      const { prev, next } = dispatchSynced({
         type: "REPLACE_CART",
         items: newItems,
         merchantId: mId,
         merchantName: mName,
       });
+      if ((prev.merchantId && prev.merchantId !== mId) || next.items.length === 0) {
+        clearCheckoutSurpriseDraft();
+      }
       const limitNotice = formatCartLimitNotice(
         normalizeCartItemsWithLimits(newItems).adjustment
       );
@@ -805,6 +897,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const itemCount = countTotalItems(state.items);
   const subTotal = state.items.reduce((sum, i) => sum + i.ourPrice * i.qty, 0);
+  const totalSavings = computeCartDirectSavings(state.items);
 
   return (
     <CartContext.Provider
@@ -827,6 +920,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         closeCartDrawer,
         itemCount,
         subTotal,
+        totalSavings,
       }}
     >
       {children}
