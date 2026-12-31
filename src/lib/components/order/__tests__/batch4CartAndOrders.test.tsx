@@ -606,6 +606,10 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
       expect(activeCheckoutHtml).toContain('tabindex="-1"');
       expect(activeCheckoutHtml).toContain('aria-label="Back to cart"');
       expect(activeCheckoutHtml).toContain("min-w-[44px] min-h-[44px]");
+      expect(activeCheckoutHtml).toContain("Kitchen instructions, packaging");
+      // Per-item notes stay neatly collapsed behind "+ Note" button instead of cluttering checkout
+      expect(activeCheckoutHtml).not.toContain('placeholder="Note for Rasmalai');
+      expect(activeCheckoutHtml).not.toContain('id="order-cooking-notes"');
     });
 
     it("verifies TrackOrderPage accessibility landmarks, MenuItemCard veg pass-through, and CustomerOrderCard navigation hygiene", () => {

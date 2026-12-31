@@ -18,6 +18,12 @@ import { useAuth, useCart, useNotification, useTheme } from "@/lib/contexts";
 import { getAccessibleDashboards } from "@/lib/auth/tokenClaimsHelper";
 import { loadMaintenanceNotice } from "@/lib/components/layout/Navbar";
 import { formatGreetingName } from "@/lib/profile/profileHelpers";
+import {
+  PROFILE_AVATAR_CHANGE_EVENT,
+  getProfileAvatarImageSrc,
+  readProfileAvatarId,
+  type ProfileAvatarId,
+} from "@/lib/profile/profileAvatars";
 import type {
   LocationResolutionStatus,
   ResolvedBranchDTO,
@@ -49,6 +55,21 @@ export function StorefrontTopBar({
 
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState("");
+  const [avatarId, setAvatarId] = useState<ProfileAvatarId>("initial");
+
+  useEffect(() => {
+    const syncAvatar = () => {
+      setAvatarId(readProfileAvatarId(user?.uid));
+    };
+    syncAvatar();
+    if (typeof window === "undefined") return;
+    window.addEventListener(PROFILE_AVATAR_CHANGE_EVENT, syncAvatar);
+    window.addEventListener("storage", syncAvatar);
+    return () => {
+      window.removeEventListener(PROFILE_AVATAR_CHANGE_EVENT, syncAvatar);
+      window.removeEventListener("storage", syncAvatar);
+    };
+  }, [user?.uid]);
 
   useEffect(() => {
     let mounted = true;
@@ -67,6 +88,7 @@ export function StorefrontTopBar({
     : null;
   const greetingText = firstName ? `Hi, ${firstName}` : "Gangaram";
   const avatarInitial = firstName ? firstName.charAt(0).toUpperCase() : "G";
+  const avatarImageSrc = user ? getProfileAvatarImageSrc(avatarId) : null;
 
   const accessibleDashboards = user ? getAccessibleDashboards(claims) : [];
   const primaryDashboard = accessibleDashboards[0] ?? null;
@@ -133,14 +155,23 @@ export function StorefrontTopBar({
               <Link
                 href={user ? "/profile" : "/login"}
                 aria-label={user ? "Profile" : "Login"}
-                className="inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full text-sm font-bold flex-shrink-0 border shadow-xs transition-transform active:scale-95"
+                className="relative overflow-hidden inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full text-sm font-bold flex-shrink-0 border shadow-xs transition-transform active:scale-95"
                 style={{
                   background: "var(--surface)",
                   borderColor: "var(--border)",
                   color: "var(--text)",
                 }}
               >
-                {avatarInitial}
+                {avatarImageSrc ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={avatarImageSrc}
+                    alt=""
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  avatarInitial
+                )}
               </Link>
             )}
 

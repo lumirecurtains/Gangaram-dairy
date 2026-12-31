@@ -129,7 +129,13 @@ export function normalizeNominatimAddress(
     a.county,
   ]);
 
-  const roadPart = firstNonEmptyString([a.road, a.pedestrian]);
+  const roadPart = firstNonEmptyString([
+    a.road,
+    a.pedestrian,
+    a.house_number,
+    a.building,
+    a.amenity,
+  ]);
   const areaPart = firstNonEmptyString([
     a.neighbourhood,
     a.suburb,
@@ -143,6 +149,17 @@ export function normalizeNominatimAddress(
     if (!part) continue;
     const dup = streetParts.some((existing) => existing.toLowerCase() === part.toLowerCase());
     if (!dup) streetParts.push(part);
+  }
+  if (streetParts.length === 0) {
+    const localityFallback = firstNonEmptyString([
+      a.village,
+      a.town,
+      a.city_district,
+      city,
+    ]);
+    if (localityFallback) {
+      streetParts.push(localityFallback);
+    }
   }
   const street = streetParts.join(", ");
 

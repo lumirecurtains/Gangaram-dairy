@@ -43,11 +43,19 @@ interface AddressFormProps {
 
 const REQUIRED_FIELDS = ["flat", "street", "city", "pincode"] as const;
 const FIELD_LABELS: Record<"flat" | "street" | "city" | "pincode" | "landmark", string> = {
-  flat: "Flat / House / Apt",
-  street: "Street / Area",
-  city: "City",
+  flat: "House / Mohalla / Flat",
+  street: "Road / Area / Locality",
+  city: "City / Town",
   pincode: "Pincode",
   landmark: "Landmark",
+};
+
+const FIELD_PLACEHOLDERS: Record<"flat" | "street" | "city" | "pincode" | "landmark", string> = {
+  flat: "e.g., Ward 12, Near Shiv Mandir or Flat 101",
+  street: "e.g., Panhas Chowk, Main Road or Colony",
+  city: "e.g., Begusarai",
+  pincode: "6-digit pincode",
+  landmark: "Nearby temple, chowk or shop (optional)",
 };
 
 export const PINCODE_ASSIST_DEBOUNCE_MS = 350;
@@ -108,7 +116,7 @@ export async function runDetectCurrentLocationAutofill(params: {
   return {
     ok: true,
     nextAddress,
-    statusMessage: "Location detected! Please verify your Flat / House number.",
+    statusMessage: "Location detected! Please verify your Flat / House / Mohalla details.",
     errorMessage: null,
   };
 }
@@ -304,6 +312,9 @@ export function AddressForm({
       setAddress(outcome.nextAddress);
       setDetectStatus(outcome.statusMessage);
       setDetectError(outcome.errorMessage);
+      if (outcome.ok && isValidAddressPincode(outcome.nextAddress.pincode)) {
+        pincodeControllerRef.current?.schedule(outcome.nextAddress.pincode);
+      }
     } finally {
       setDetecting(false);
     }
@@ -449,7 +460,7 @@ export function AddressForm({
           ref={flatInputRef}
           id="address-flat"
           maxLength={MAX_ADDRESS_FLAT_LENGTH}
-          placeholder={`${FIELD_LABELS.flat} *`}
+          placeholder={FIELD_PLACEHOLDERS.flat}
           value={address.flat}
           onChange={(e) => setAddress((p) => ({ ...p, flat: e.target.value }))}
           onBlur={() => setTouched((p) => ({ ...p, flat: true }))}
@@ -476,7 +487,7 @@ export function AddressForm({
         <input
           id="address-street"
           maxLength={MAX_ADDRESS_STREET_LENGTH}
-          placeholder={`${FIELD_LABELS.street} *`}
+          placeholder={FIELD_PLACEHOLDERS.street}
           value={address.street}
           onChange={(e) => setAddress((p) => ({ ...p, street: e.target.value }))}
           onBlur={() => setTouched((p) => ({ ...p, street: true }))}
@@ -504,7 +515,7 @@ export function AddressForm({
           <input
             id="address-city"
             maxLength={MAX_ADDRESS_CITY_LENGTH}
-            placeholder={`${FIELD_LABELS.city} *`}
+            placeholder={FIELD_PLACEHOLDERS.city}
             value={address.city}
             onChange={(e) => setAddress((p) => ({ ...p, city: e.target.value }))}
             onBlur={() => setTouched((p) => ({ ...p, city: true }))}
@@ -530,7 +541,7 @@ export function AddressForm({
           <input
             id="address-pincode"
             maxLength={6}
-            placeholder={`${FIELD_LABELS.pincode} *`}
+            placeholder={FIELD_PLACEHOLDERS.pincode}
             value={address.pincode}
             inputMode="numeric"
             onChange={(e) => handlePincodeChange(e.target.value)}
@@ -607,7 +618,7 @@ export function AddressForm({
         <input
           id="address-landmark"
           maxLength={MAX_ADDRESS_LANDMARK_LENGTH}
-          placeholder="Landmark (optional)"
+          placeholder={FIELD_PLACEHOLDERS.landmark}
           value={address.landmark}
           onChange={(e) => setAddress((p) => ({ ...p, landmark: e.target.value }))}
           className="w-full min-h-[44px] p-3 rounded-xl text-sm"

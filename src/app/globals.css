@@ -463,6 +463,19 @@ a, button, input, select, textarea, .interactive {
   animation: floating-bag-pop 380ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Gear 4 ("flagship"): ultra-crisp porcelain/velvet depth + subtle specular hairline */
+:root[data-ui-tier="flagship"] .flagship-surface {
+  box-shadow:
+    0 12px 28px rgba(24, 21, 18, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.dark:root[data-ui-tier="flagship"] .flagship-surface {
+  box-shadow:
+    0 16px 34px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
 .confetti-particle {
   position: absolute;
   width: 8px;

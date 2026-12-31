@@ -467,7 +467,7 @@ export default function ProfilePage() {
                     onClick={() => handleSelectAvatar(preset.id)}
                     aria-label={preset.label}
                     aria-pressed={selected}
-                    className="w-12 h-12 min-w-[44px] min-h-[44px] rounded-full overflow-hidden flex items-center justify-center transition-transform hover:scale-105 active:scale-95"
+                    className="w-14 h-14 min-w-[44px] min-h-[44px] rounded-full overflow-hidden flex items-center justify-center transition-transform hover:scale-105 active:scale-95 shadow-xs"
                     style={{
                       background: preset.bgLight,
                       color: preset.accent,

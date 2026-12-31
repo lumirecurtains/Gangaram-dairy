@@ -32,7 +32,7 @@ export default function CartPage() {
       <main
         id="main-content"
         tabIndex={-1}
-        className="flex-1 px-4 py-6 max-w-3xl mx-auto w-full pb-24 focus:outline-none"
+        className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-28 focus:outline-none"
       >
         {/* Header */}
         <div className="flex items-center justify-between mb-6">

@@ -7,7 +7,19 @@ import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { showToast } from "@/lib/components/common/Toast";
-import { IndianRupee, ArrowLeft, Loader2, CreditCard, CheckCircle, AlertCircle, ShoppingCart as CartIcon } from "lucide-react";
+import {
+  IndianRupee,
+  Loader2,
+  CreditCard,
+  CheckCircle,
+  AlertCircle,
+  ShoppingCart as CartIcon,
+  ChevronDown,
+  ChevronUp,
+  MessageSquarePlus,
+} from "lucide-react";
+import { SmartBackButton } from "@/lib/components/common/SmartBackButton";
+import { RollingNumber } from "@/lib/components/common/RollingNumber";
 import { AddressSelector } from "@/lib/components/address/AddressSelector";
 import type { AddressData } from "@/lib/components/address/AddressForm";
 import {
@@ -239,6 +251,8 @@ export default function CheckoutPage() {
   const [discreetMode, setDiscreetMode] = useState(false);
   const [surpriseNote, setSurpriseNote] = useState("");
   const [itemNotes, setItemNotes] = useState<Record<string, string>>({});
+  const [expandedItemNoteIds, setExpandedItemNoteIds] = useState<Record<string, boolean>>({});
+  const [showSpecialOptions, setShowSpecialOptions] = useState(false);
 
 
 
@@ -335,9 +349,9 @@ export default function CheckoutPage() {
 
     // Validate required fields & strict 6-digit Indian pincode
     const requiredCheck: Array<[string, string]> = [
-      ["Flat / House / Apt", selectedAddress.flat],
-      ["Street / Area", selectedAddress.street],
-      ["City", selectedAddress.city],
+      ["House / Mohalla / Flat", selectedAddress.flat],
+      ["Road / Area / Locality", selectedAddress.street],
+      ["City / Town", selectedAddress.city],
       ["Pincode", selectedAddress.pincode],
     ];
     const missing = requiredCheck.filter(([, v]) => !v?.trim()).map(([label]) => label);
@@ -474,16 +488,9 @@ export default function CheckoutPage() {
     <div className="min-h-screen flex flex-col">
       <RazorpayScript strategy="lazyOnload" />
       <Navbar />
-      <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 focus:outline-none">
-        <div className="flex items-center gap-3 mb-6">
-          <Link
-            href="/cart"
-            aria-label="Back to cart"
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-          </Link>
+      <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-28 focus:outline-none">
+        <div className="flex items-center gap-3 mb-5">
+          <SmartBackButton fallbackHref="/" aria-label="Back to cart" />
           <h1 className="text-2xl font-bold heading-tight">Checkout</h1>
         </div>
 
@@ -559,99 +566,172 @@ export default function CheckoutPage() {
             )}
         </div>
 
-        {/* Order Summary */}
-        <div className="rounded-xl p-5 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-          <h2 className="font-bold mb-3">Order Summary</h2>
-          {items.map((item) => (
-            <div key={item.itemId} className="py-1.5 border-b last:border-b-0" style={{ borderColor: "var(--border)" }}>
-              <div className="flex justify-between text-sm">
-                <span style={{ color: "var(--text-secondary)" }}>{item.name} x{item.qty}</span>
-                <span className="font-medium tabular-nums">
-                  <IndianRupee className="w-3 h-3 inline" />{item.ourPrice * item.qty}
-                </span>
-              </div>
-              <input
-                type="text"
-                maxLength={MAX_ITEM_COOKING_NOTES_LENGTH}
-                value={itemNotes[item.itemId] ?? ""}
-                onChange={(e) =>
-                  setItemNotes((prev) => ({ ...prev, [item.itemId]: e.target.value }))
-                }
-                placeholder={`Cooking note for ${item.name} (optional, max ${MAX_ITEM_COOKING_NOTES_LENGTH} chars)`}
-                className="mt-1.5 w-full px-3 py-1.5 rounded-lg border text-xs outline-none focus:border-[var(--primary)]"
-                style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
-              />
-            </div>
-          ))}
-
-          {/* Overall Cooking Instructions */}
-          <div className="mt-3 pt-3 border-t" style={{ borderColor: "var(--border)" }}>
-            <label htmlFor="order-cooking-notes" className="block text-xs font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>
-              Kitchen Cooking Notes (Optional)
-            </label>
-            <textarea
-              id="order-cooking-notes"
-              rows={2}
-              maxLength={MAX_ORDER_NOTES_LENGTH}
-              value={orderNotes}
-              onChange={(e) => setOrderNotes(e.target.value)}
-              placeholder="e.g., Less spicy, no onion/garlic, pack chutney separately"
-              className="w-full px-3 py-2 rounded-lg border text-xs outline-none focus:border-[var(--primary)] resize-none"
-              style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
-            />
-
-            {/* Discreet Mode Optional Request */}
-            <label className="mt-3 flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer" style={{ background: "var(--bg)", borderColor: "var(--border)" }}>
-              <input
-                type="checkbox"
-                checked={discreetMode}
-                onChange={(e) => setDiscreetMode(e.target.checked)}
-                className="mt-0.5 rounded accent-[var(--primary)]"
-              />
-              <span className="text-xs leading-relaxed">
-                <strong className="block" style={{ color: "var(--text)" }}>
-                  Discreet Mode (Optional Kitchen Request)
-                </strong>
-                <span style={{ color: "var(--text-secondary)" }}>
-                  Appends a plain-packaging request to your kitchen notes (300-char limit). Subject
-                  to restaurant availability; standard order notifications still apply.
-                </span>
+        {/* Order Summary (Compact rows — per-dish notes open only when tapped) */}
+        <div
+          className="order-card-enter flagship-surface rounded-2xl p-4 sm:p-5 mb-4"
+          style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+        >
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-bold text-base heading-tight">
+              Order Summary ({items.length})
+            </h2>
+            {merchantName && (
+              <span className="text-xs font-medium truncate max-w-[180px]" style={{ color: "var(--text-secondary)" }}>
+                {merchantName}
               </span>
-            </label>
+            )}
+          </div>
+          <div className="divide-y" style={{ borderColor: "var(--border)" }}>
+            {items.map((item) => {
+              const hasItemNote = Boolean((itemNotes[item.itemId] ?? "").trim());
+              const noteOpen = Boolean(expandedItemNoteIds[item.itemId]) || hasItemNote;
+              return (
+                <div key={item.itemId} className="py-2.5 first:pt-0 last:pb-0">
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <span className="font-medium">{item.name}</span>
+                      <span className="ml-1.5 text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                        ×{item.qty}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedItemNoteIds((prev) => ({
+                            ...prev,
+                            [item.itemId]: !noteOpen,
+                          }))
+                        }
+                        aria-expanded={noteOpen}
+                        aria-label={`${noteOpen ? "Hide" : "Add"} note for ${item.name}`}
+                        className="inline-flex items-center gap-1 min-h-[44px] px-2 -my-2 rounded-lg text-[11px] font-semibold transition-opacity hover:opacity-80"
+                        style={{
+                          color: hasItemNote ? "var(--primary)" : "var(--text-secondary)",
+                        }}
+                      >
+                        <MessageSquarePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{hasItemNote ? "Note" : "+ Note"}</span>
+                      </button>
+                      <span className="font-semibold tabular-nums min-w-[52px] text-right">
+                        <IndianRupee className="w-3 h-3 inline" aria-hidden="true" />
+                        {item.ourPrice * item.qty}
+                      </span>
+                    </div>
+                  </div>
+                  {noteOpen && (
+                    <input
+                      type="text"
+                      maxLength={MAX_ITEM_COOKING_NOTES_LENGTH}
+                      value={itemNotes[item.itemId] ?? ""}
+                      onChange={(e) =>
+                        setItemNotes((prev) => ({ ...prev, [item.itemId]: e.target.value }))
+                      }
+                      placeholder={`Note for ${item.name} (max ${MAX_ITEM_COOKING_NOTES_LENGTH} chars)`}
+                      className="mt-2 w-full min-h-[44px] px-3 py-2 rounded-xl border text-xs outline-none focus:border-[var(--primary)]"
+                      style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
 
-            {/* Digital Surprise Note (Optional — Batch 3 Tracking Magic) */}
-            <div className="mt-3 pt-3 border-t" style={{ borderColor: "var(--border)" }}>
-              <label
-                htmlFor="digital-surprise-note"
-                className="block text-xs font-semibold mb-1"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Digital Surprise Note for Partner Tracking (Optional · max {MAX_SURPRISE_NOTE_LENGTH} chars)
-              </label>
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                {SURPRISE_NOTE_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setSurpriseNote(preset)}
-                    className="px-2.5 py-1 rounded-full text-[11px] font-medium border hover:border-[var(--primary)] transition-colors"
-                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+          {/* Collapsible Special Instructions & Packaging Options (Zero wall-of-inputs clutter) */}
+          <div className="mt-3 pt-3 border-t" style={{ borderColor: "var(--border)" }}>
+            <button
+              type="button"
+              onClick={() => setShowSpecialOptions((v) => !v)}
+              aria-expanded={showSpecialOptions}
+              className="flex items-center justify-between w-full min-h-[44px] text-left rounded-xl px-1 hover:opacity-85 transition-opacity"
+            >
+              <span className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--text)" }}>
+                <span>Kitchen instructions, packaging &amp; gift note</span>
+                {(orderNotes.trim() || discreetMode || surpriseNote.trim()) && (
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[11px] font-bold"
+                    style={{ background: "var(--primary-light)", color: "var(--primary)" }}
                   >
-                    {preset.slice(0, 34)}…
-                  </button>
-                ))}
+                    Added
+                  </span>
+                )}
+              </span>
+              {showSpecialOptions ? (
+                <ChevronUp className="w-4 h-4 flex-shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-4 h-4 flex-shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              )}
+            </button>
+
+            {showSpecialOptions && (
+              <div className="mt-2 space-y-3 pt-2 animate-fade-in">
+                <div>
+                  <label htmlFor="order-cooking-notes" className="block text-xs font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>
+                    Kitchen Cooking Notes (Optional)
+                  </label>
+                  <textarea
+                    id="order-cooking-notes"
+                    rows={2}
+                    maxLength={MAX_ORDER_NOTES_LENGTH}
+                    value={orderNotes}
+                    onChange={(e) => setOrderNotes(e.target.value)}
+                    placeholder="e.g., Less spicy, no onion/garlic, pack chutney separately"
+                    className="w-full px-3 py-2 rounded-xl border text-xs outline-none focus:border-[var(--primary)] resize-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+                  />
+                </div>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer" style={{ background: "var(--bg)", borderColor: "var(--border)" }}>
+                  <input
+                    type="checkbox"
+                    checked={discreetMode}
+                    onChange={(e) => setDiscreetMode(e.target.checked)}
+                    className="mt-0.5 rounded accent-[var(--primary)]"
+                  />
+                  <span className="text-xs leading-relaxed">
+                    <strong className="block" style={{ color: "var(--text)" }}>
+                      Discreet Packaging Request
+                    </strong>
+                    <span style={{ color: "var(--text-secondary)" }}>
+                      Requests plain unbranded packaging in your kitchen note when available.
+                    </span>
+                  </span>
+                </label>
+
+                <div>
+                  <label
+                    htmlFor="digital-surprise-note"
+                    className="block text-xs font-semibold mb-1"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Gift / Partner Surprise Note (Optional · max {MAX_SURPRISE_NOTE_LENGTH} chars)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {SURPRISE_NOTE_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setSurpriseNote(preset)}
+                        className="min-h-[36px] px-2.5 py-1 rounded-full text-[11px] font-medium border hover:border-[var(--primary)] transition-colors"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      >
+                        {preset.slice(0, 32)}…
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    id="digital-surprise-note"
+                    rows={2}
+                    maxLength={MAX_SURPRISE_NOTE_LENGTH}
+                    value={surpriseNote}
+                    onChange={(e) => setSurpriseNote(e.target.value)}
+                    placeholder="Write a personal note shown on your partner tracking link..."
+                    className="w-full px-3 py-2 rounded-xl border text-xs outline-none focus:border-[var(--primary)] resize-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+                  />
+                </div>
               </div>
-              <textarea
-                id="digital-surprise-note"
-                rows={2}
-                maxLength={MAX_SURPRISE_NOTE_LENGTH}
-                value={surpriseNote}
-                onChange={(e) => setSurpriseNote(e.target.value)}
-                placeholder="Write a sweet Hinglish note shown ONLY on your safe partner tracking link..."
-                className="w-full px-3 py-2 rounded-lg border text-xs outline-none focus:border-[var(--primary)] resize-none"
-                style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
-              />
-            </div>
+            )}
           </div>
         </div>
 
@@ -693,7 +773,7 @@ export default function CheckoutPage() {
         <button
           onClick={handlePlaceOrder}
           disabled={loading || !checkoutBranchEligibility.allowed}
-          className="w-full flex items-center justify-center gap-2 py-4 rounded-xl text-white font-bold text-lg transition-all hover:scale-[1.02] hover:shadow-lg disabled:opacity-50 disabled:hover:scale-100 shadow-glow"
+          className="w-full flex items-center justify-center gap-2 min-h-[52px] py-4 rounded-2xl text-white font-bold text-lg transition-all hover:scale-[1.015] active:scale-[0.985] hover:shadow-lg disabled:opacity-50 disabled:hover:scale-100 shadow-glow"
           style={{ background: "var(--primary-fill)" }}
         >
           {loading ? (
@@ -702,8 +782,9 @@ export default function CheckoutPage() {
             </>
           ) : (
             <>
-              <CreditCard className="w-5 h-5" /> Place Order · <IndianRupee className="w-4 h-4" />
-              {grandTotal}
+              <CreditCard className="w-5 h-5" />
+              <span>Place Order ·</span>
+              <RollingNumber value={grandTotal} prefix="₹" />
             </>
           )}
         </button>

@@ -283,6 +283,7 @@ describe("Batch 4 — AddressForm ₹0 Autofill, Pincode Auto-Assist & Multi-Add
     );
 
     expect(html).toContain("Detect Current Location");
+    expect(html).toContain("House / Mohalla / Flat");
     expect(html).toContain(">Home<");
     expect(html).toContain(">Work<");
     expect(html).toContain(">Other<");
@@ -295,6 +296,24 @@ describe("Batch 4 — AddressForm ₹0 Autofill, Pincode Auto-Assist & Multi-Add
     expect(html).not.toContain("outline-none");
     // GPS NEVER requested automatically on render/mount
     expect(getPosSpy).not.toHaveBeenCalled();
+  });
+
+  it("populates non-empty street locality for Tier-2/village Nominatim results lacking road/suburb", async () => {
+    const { normalizeNominatimAddress } = await import("@/lib/location/geocodingHelpers");
+    const panhas = normalizeNominatimAddress({
+      address: {
+        village: "Panhas",
+        state_district: "Begusarai",
+        state: "Bihar",
+        postcode: "851218",
+      },
+    });
+    expect(panhas).toEqual({
+      street: "Panhas",
+      city: "Panhas",
+      state: "Bihar",
+      pincode: "851218",
+    });
   });
 
   // =========================================================================
