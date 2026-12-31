@@ -222,6 +222,9 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     expect(src).toContain("plate-slow-reveal");
     expect(src).toContain("plate-pedestal-rise");
     expect(src).toContain("box-launch-up");
+    expect(src).toContain("/studio/vessels/ceramic-plate.png");
+    expect(src).toContain("/studio/vessels/kraft-box-open.png");
+    expect(src).toContain("/studio/vessels/mithai-box-open.png");
     // Bug #1 regression: outer medallion wrapper must NOT have overflow-hidden so ×N badge is never clipped
     expect(src).toContain("absolute -top-1 -right-1 z-30");
 

@@ -109,11 +109,12 @@ export function DishCardShell({
   );
 
   if (variant === "minimal") {
+    const hasPhoto = Boolean(imageUrl && imageUrl.trim().startsWith("https://"));
     const cardInner = (
       <>
-        {/* Clean White Photo Stage — generous breathing room like video_1.mp4 */}
-        <div className="relative aspect-[4/3] w-full flex items-center justify-center p-3 sm:p-4 overflow-hidden">
-          <div className="relative w-full h-full rounded-2xl overflow-hidden">
+        {/* Clean White Photo Stage — floating studio dish directly on white card (video_1.mp4 00:00) */}
+        <div className="relative aspect-[4/3] w-full flex items-center justify-center px-3 pt-3 pb-1 sm:px-4 sm:pt-4 overflow-hidden">
+          <div className="relative w-full h-full rounded-2xl overflow-hidden flex items-center justify-center">
             <SafeFoodImage
               src={imageUrl}
               alt={name}
@@ -123,7 +124,11 @@ export function DishCardShell({
               }
               priority={priority}
               fallbackVariant={fallbackVariant}
-              className="object-contain sm:object-cover rounded-2xl"
+              className={
+                hasPhoto
+                  ? "object-contain p-1 drop-shadow-[0_10px_18px_rgba(24,21,18,0.14)]"
+                  : "object-cover rounded-2xl"
+              }
             />
           </div>
           {!isAvailable && (

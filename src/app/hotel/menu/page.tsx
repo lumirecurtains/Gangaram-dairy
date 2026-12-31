@@ -10,6 +10,26 @@ import { validateMenuImageUrl } from "@/lib/hotel/menuValidation";
 import { Loader2, MenuSquare, Plus, Edit2, Trash2, Tag, ArrowRight, IndianRupee, Gift, Search, X } from "lucide-react";
 import { DATE_BOX_PRESETS } from "@/lib/together/togetherHelpers";
 
+const STUDIO_DISH_PRESETS: ReadonlyArray<{ label: string; file: string }> = [
+  { label: "Butter Chicken", file: "butter-chicken.png" },
+  { label: "Dal Makhani", file: "dal-makhani.png" },
+  { label: "Paneer Tikka", file: "paneer-tikka.png" },
+  { label: "Chicken Biryani", file: "chicken-biryani.png" },
+  { label: "Veg Biryani", file: "veg-biryani.png" },
+  { label: "Rasmalai", file: "rasmalai.png" },
+  { label: "Shahi Paneer", file: "shahi-paneer.png" },
+  { label: "Butter Naan", file: "butter-naan.png" },
+  { label: "Punjabi Samosa", file: "punjabi-samosa.png" },
+  { label: "Mango Lassi", file: "mango-lassi.png" },
+];
+
+function resolveStudioPresetHttpsUrl(file: string): string {
+  if (typeof window !== "undefined" && window.location.origin.startsWith("https://")) {
+    return `${window.location.origin}/studio/dishes/${file}`;
+  }
+  return `https://raw.githubusercontent.com/lumirecurtains/Gangaram-dairy/feat/video-clean-ui/public/studio/dishes/${file}`;
+}
+
 interface MenuItem {
   id: string;
   name: string;
@@ -616,8 +636,48 @@ export default function MenuEditorPage() {
                 aria-describedby="menu-image-url-hint"
               />
               <p id="menu-image-url-hint" className="text-[11px] mt-1" style={{ color: "var(--text-secondary)" }}>
-                Optional. Use a public https:// image URL without credentials. Leave blank to show the default dish icon.
+                Optional. Pick a free Studio Cutout below or paste any public https:// image URL.
               </p>
+
+              {/* Free Zero-Storage Studio Cutout Library */}
+              <div className="mt-2.5">
+                <p className="text-[11px] font-semibold mb-1.5" style={{ color: "var(--text-secondary)" }}>
+                  1-Click Studio Cutouts (No Storage Needed)
+                </p>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {STUDIO_DISH_PRESETS.map((preset) => {
+                    const presetUrl = resolveStudioPresetHttpsUrl(preset.file);
+                    const isPicked = Boolean(
+                      editingItem.imageUrl && editingItem.imageUrl.endsWith(`/studio/dishes/${preset.file}`)
+                    );
+                    return (
+                      <button
+                        key={preset.file}
+                        type="button"
+                        onClick={() => setEditingItem((p) => ({ ...p, imageUrl: presetUrl }))}
+                        aria-label={`Use ${preset.label} studio photo`}
+                        aria-pressed={isPicked}
+                        className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border text-center transition-colors min-h-[44px] ${
+                          isPicked
+                            ? "border-[var(--primary)] bg-[var(--primary-light)]"
+                            : "hover:opacity-85"
+                        }`}
+                        style={!isPicked ? { background: "var(--bg)", borderColor: "var(--border)" } : undefined}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={`/studio/dishes/${preset.file}`}
+                          alt={preset.label}
+                          className="w-10 h-10 object-contain"
+                        />
+                        <span className="text-[11px] font-medium leading-tight line-clamp-1 w-full">
+                          {preset.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <label className="flex items-center gap-2 mt-2 cursor-pointer">

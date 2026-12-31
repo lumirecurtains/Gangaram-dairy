@@ -119,14 +119,14 @@ export function CategoryTabs({
                   src={previewUrl}
                   alt={cat}
                   sizes="56px"
-                  className="object-cover"
+                  className="object-contain p-1.5"
                 />
               ) : (
                 getCategoryIcon(cat)
               )}
             </span>
             <span
-              className={`text-xs leading-tight text-center truncate w-full ${
+              className={`text-xs leading-tight text-center truncate w-full capitalize ${
                 isActive ? "font-bold" : "font-medium"
               }`}
               style={{

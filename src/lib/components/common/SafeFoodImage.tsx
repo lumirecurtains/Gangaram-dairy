@@ -67,6 +67,7 @@ export interface SafeFoodImageProps {
   className?: string;
   priority?: boolean;
   fallbackVariant?: SafeImageFallbackVariant;
+  fallbackShape?: "default" | "circle";
   fallbackLabel?: string;
 }
 
@@ -77,6 +78,7 @@ export function SafeFoodImage({
   className = "object-cover",
   priority = false,
   fallbackVariant = "neutral",
+  fallbackShape = "default",
   fallbackLabel,
 }: SafeFoodImageProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -86,7 +88,11 @@ export function SafeFoodImage({
   if (showFallback) {
     return (
       <div
-        className="w-full h-full flex items-center justify-center"
+        className={`w-full h-full flex items-center justify-center ${
+          fallbackShape === "circle"
+            ? "rounded-full border-2 border-white dark:border-white/20 shadow-sm"
+            : ""
+        }`}
         style={{ background: "var(--surface-muted)" }}
         aria-hidden={alt === "" ? "true" : undefined}
         role={alt !== "" ? "img" : undefined}

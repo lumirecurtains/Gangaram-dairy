@@ -619,22 +619,22 @@ export function PlateStudioComposer({
           )}
 
           {beat !== "sealing" ? (
-            <div className="flex flex-col items-center w-full max-w-[300px] sm:max-w-[360px]">
+            <div className="flex flex-col items-center w-full max-w-[310px] sm:max-w-[360px]">
               <div className="relative w-full aspect-square flex items-center justify-center">
-                {/* Gear 2+ Left/Right Peek Plates on Pack Carousel */}
+                {/* Gear 2+ Left/Right Peeking Porcelain Plates (visible on mobile + desktop like video_1.mp4 00:05) */}
                 {allowMotion && beat === "pick_pack" && prevPeekStep && (
                   <button
                     type="button"
                     onClick={() => handleSelectPackQty(prevPeekStep.qty)}
                     aria-label={`Select ${prevPeekStep.label}`}
-                    className="hidden sm:flex absolute -left-20 w-24 h-24 rounded-full items-center justify-center opacity-50 hover:opacity-85 transition-opacity plate-rim"
+                    className="flex absolute -left-12 sm:-left-20 w-20 h-20 sm:w-24 sm:h-24 rounded-full items-center justify-center opacity-55 hover:opacity-85 transition-opacity"
                   >
-                    <span
-                      className="text-xs font-bold tabular-nums px-2"
-                      style={{ color: "var(--text)" }}
-                    >
-                      {prevPeekStep.label}
-                    </span>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/studio/vessels/ceramic-plate.png"
+                      alt=""
+                      className="w-full h-full object-contain drop-shadow-md"
+                    />
                   </button>
                 )}
                 {allowMotion && beat === "pick_pack" && nextPeekStep && (
@@ -642,34 +642,36 @@ export function PlateStudioComposer({
                     type="button"
                     onClick={() => handleSelectPackQty(nextPeekStep.qty)}
                     aria-label={`Select ${nextPeekStep.label}`}
-                    className="hidden sm:flex absolute -right-20 w-24 h-24 rounded-full items-center justify-center opacity-50 hover:opacity-85 transition-opacity plate-rim"
+                    className="flex absolute -right-12 sm:-right-20 w-20 h-20 sm:w-24 sm:h-24 rounded-full items-center justify-center opacity-55 hover:opacity-85 transition-opacity"
                   >
-                    <span
-                      className="text-xs font-bold tabular-nums px-2"
-                      style={{ color: "var(--text)" }}
-                    >
-                      {nextPeekStep.label}
-                    </span>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/studio/vessels/ceramic-plate.png"
+                      alt=""
+                      className="w-full h-full object-contain drop-shadow-md"
+                    />
                   </button>
                 )}
 
-                {/* Porcelain Plate Disc (nudges left when chilled drinks sit beside right rim) */}
+                {/* Real Studio Ceramic Porcelain Plate (nudges left when chilled drinks sit beside right rim) */}
                 <div
                   key={allowMotion ? plateSlideTick : "static"}
-                  className={`relative aspect-square rounded-full plate-rim flex items-center justify-center transition-transform duration-500 ${
+                  className={`relative aspect-square rounded-full flex items-center justify-center transition-transform duration-500 ${
                     plateLayout.besidePlateSlots.length > 0
-                      ? "w-[74%] sm:w-[76%] -translate-x-[7%]"
-                      : "w-[84%]"
+                      ? "w-[78%] sm:w-[80%] -translate-x-[7%]"
+                      : "w-[88%]"
                   } ${plateSlideClass}`}
                 >
-                  {/* Subtle ceramic inner glaze ring */}
-                  <div
+                  {/* Real studio porcelain plate image with soft ceramic shadow */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/studio/vessels/ceramic-plate.png"
+                    alt=""
                     aria-hidden="true"
-                    className="absolute inset-[8%] rounded-full border opacity-35"
-                    style={{ borderColor: "var(--border)" }}
+                    className="pointer-events-none select-none absolute inset-0 w-full h-full object-contain drop-shadow-[0_22px_36px_rgba(24,21,18,0.18)]"
                   />
 
-                  {/* On-Plate Medallions: non-clipped outer wrapper (Fix #1) + layered fan stack for qty >= 2 */}
+                  {/* On-Plate Food Cutouts: non-clipped outer wrapper (Fix #1) + layered fan stack for qty >= 2 */}
                   {plateLayout.onPlateSlots.map((slot) => {
                     const slotItem = itemById.get(slot.itemId);
                     if (!slotItem) return null;
@@ -679,11 +681,14 @@ export function PlateStudioComposer({
                         : selectedPairings[slot.itemId] ?? 1;
                     const isPairingMulti =
                       slot.itemId !== heroItem.id && slotQty >= 2;
+                    const hasSlotPhoto = Boolean(
+                      slotItem.imageUrl && slotItem.imageUrl.trim().startsWith("https://")
+                    );
                     const basePct =
                       slot.itemId === heroItem.id &&
                       plateLayout.onPlateSlots.length === 1
-                        ? 58
-                        : 40;
+                        ? 62
+                        : 42;
                     return (
                       <div
                         key={slot.itemId}
@@ -702,9 +707,13 @@ export function PlateStudioComposer({
                         {isPairingMulti && (
                           <div
                             aria-hidden="true"
-                            className="absolute inset-0 rounded-full plate-medallion overflow-hidden opacity-85"
+                            className={`absolute inset-0 ${
+                              hasSlotPhoto
+                                ? ""
+                                : "rounded-full plate-medallion overflow-hidden"
+                            } opacity-90`}
                             style={{
-                              transform: "translate3d(-6px, -4px, 0) rotate(-8deg)",
+                              transform: "translate3d(-7px, -4px, 0) rotate(-8deg)",
                             }}
                           >
                             <SafeFoodImage
@@ -712,16 +721,25 @@ export function PlateStudioComposer({
                               alt=""
                               sizes="120px"
                               fallbackVariant={fallbackVariantFor(slotItem)}
-                              className="object-cover rounded-full"
+                              fallbackShape="circle"
+                              className={
+                                hasSlotPhoto
+                                  ? "object-contain drop-shadow-[0_6px_12px_rgba(24,21,18,0.2)]"
+                                  : "object-cover rounded-full"
+                              }
                             />
                           </div>
                         )}
                         {isPairingMulti && slotQty >= 3 && (
                           <div
                             aria-hidden="true"
-                            className="absolute inset-0 rounded-full plate-medallion overflow-hidden opacity-70"
+                            className={`absolute inset-0 ${
+                              hasSlotPhoto
+                                ? ""
+                                : "rounded-full plate-medallion overflow-hidden"
+                            } opacity-80`}
                             style={{
-                              transform: "translate3d(-11px, -7px, 0) rotate(-14deg)",
+                              transform: "translate3d(-13px, -8px, 0) rotate(-14deg)",
                             }}
                           >
                             <SafeFoodImage
@@ -729,20 +747,36 @@ export function PlateStudioComposer({
                               alt=""
                               sizes="120px"
                               fallbackVariant={fallbackVariantFor(slotItem)}
-                              className="object-cover rounded-full"
+                              fallbackShape="circle"
+                              className={
+                                hasSlotPhoto
+                                  ? "object-contain drop-shadow-[0_6px_12px_rgba(24,21,18,0.2)]"
+                                  : "object-cover rounded-full"
+                              }
                             />
                           </div>
                         )}
 
-                        {/* Inner clipped circular ceramic medallion */}
-                        <div className="relative w-full h-full rounded-full plate-medallion overflow-hidden">
+                        {/* Real food cutout floats directly on porcelain plate; fallback stays strictly circular */}
+                        <div
+                          className={`relative w-full h-full ${
+                            hasSlotPhoto
+                              ? ""
+                              : "rounded-full plate-medallion overflow-hidden"
+                          }`}
+                        >
                           <SafeFoodImage
                             src={slotItem.imageUrl}
                             alt={slotItem.name}
                             sizes="180px"
                             priority={slot.itemId === heroItem.id}
                             fallbackVariant={fallbackVariantFor(slotItem)}
-                            className="object-cover rounded-full"
+                            fallbackShape="circle"
+                            className={
+                              hasSlotPhoto
+                                ? "object-contain drop-shadow-[0_10px_18px_rgba(24,21,18,0.24)]"
+                                : "object-cover rounded-full"
+                            }
                           />
                         </div>
 
@@ -763,11 +797,14 @@ export function PlateStudioComposer({
                   })}
                 </div>
 
-                {/* Chilled Drinks outside right rim (non-clipped badge + zero edge clipping) */}
+                {/* Chilled Drinks outside right rim (non-clipped badge + direct cutout float) */}
                 {plateLayout.besidePlateSlots.map((slot) => {
                   const drinkItem = itemById.get(slot.itemId);
                   if (!drinkItem) return null;
                   const drinkQty = selectedPairings[slot.itemId] ?? 1;
+                  const hasDrinkPhoto = Boolean(
+                    drinkItem.imageUrl && drinkItem.imageUrl.trim().startsWith("https://")
+                  );
                   return (
                     <div
                       key={slot.itemId}
@@ -777,18 +814,29 @@ export function PlateStudioComposer({
                       style={{
                         left: `${slot.xPct}%`,
                         top: `${slot.yPct}%`,
-                        width: `${Math.round(slot.scale * 50)}%`,
+                        width: `${Math.round(slot.scale * 52)}%`,
                         aspectRatio: "1 / 1",
                         zIndex: slot.zIndex,
                       }}
                     >
-                      <div className="relative w-full h-full rounded-full plate-medallion overflow-hidden">
+                      <div
+                        className={`relative w-full h-full ${
+                          hasDrinkPhoto
+                            ? ""
+                            : "rounded-full plate-medallion overflow-hidden"
+                        }`}
+                      >
                         <SafeFoodImage
                           src={drinkItem.imageUrl}
                           alt={drinkItem.name}
                           sizes="110px"
                           fallbackVariant={fallbackVariantFor(drinkItem)}
-                          className="object-cover rounded-full"
+                          fallbackShape="circle"
+                          className={
+                            hasDrinkPhoto
+                              ? "object-contain drop-shadow-[0_10px_18px_rgba(24,21,18,0.22)]"
+                              : "object-cover rounded-full"
+                          }
                         />
                       </div>
                       {drinkQty > 1 && (
@@ -813,45 +861,69 @@ export function PlateStudioComposer({
               </div>
             </div>
           ) : (
-            /* Beat 4–5: Category-Smart Cream-Gold / Kraft Box Seal, 3D Lid Fold & Launch Up */
+            /* Beat 4–5: Exact-aspect Real Studio Cream-Gold Mithai / Open Kraft Box Seal, 3D Lid Fold & Launch Up */
             <div
-              className={`relative w-full max-w-[280px] sm:max-w-[320px] flex flex-col items-center justify-center py-4 ${
+              className={`relative w-full flex flex-col items-center justify-center py-2 ${
                 boxLaunching && allowMotion ? "box-launch-up" : ""
               }`}
             >
               <div
-                className="relative w-full aspect-[4/3] rounded-2xl border p-4 shadow-2xl flex flex-col items-center justify-center overflow-hidden"
-                style={{
-                  background: vessel.surfaceBg,
-                  borderColor: vessel.borderHex,
-                }}
+                className={`relative mx-auto flex items-center justify-center ${
+                  vessel.mode === "mithai_velvet_box"
+                    ? "w-[144px] sm:w-[156px] aspect-[314/601]"
+                    : "w-[158px] sm:w-[172px] aspect-[377/671]"
+                }`}
               >
-                <div
-                  className="w-full h-full rounded-xl flex items-center justify-center gap-2 p-3 flex-wrap"
-                  style={{ background: vessel.innerWellBg }}
-                >
-                  {batchCartItems.slice(0, 4).map((item) => (
-                    <div
-                      key={item.itemId}
-                      className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border-2 border-white/50 transition-transform duration-500"
-                      style={{
-                        transform: lidClosed ? "scale(0.84) translateY(8px)" : "scale(1)",
-                      }}
-                    >
-                      <SafeFoodImage
-                        src={item.imageUrl}
-                        alt={item.name}
-                        sizes="56px"
-                        fallbackVariant={fallbackVariantFor(item)}
-                        className="object-cover rounded-full"
-                      />
-                    </div>
-                  ))}
+                {/* Tight-cropped edge-to-edge Open Kraft (377×671) or Mithai Box (314×601) */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={
+                    vessel.mode === "mithai_velvet_box"
+                      ? "/studio/vessels/mithai-box-open.png"
+                      : "/studio/vessels/kraft-box-open.png"
+                  }
+                  alt={vessel.title}
+                  className="w-full h-full object-fill drop-shadow-[0_18px_32px_rgba(24,21,18,0.22)]"
+                />
+
+                {/* Food cutouts settled neatly inside the open lower cavity — zero overhang */}
+                <div className="absolute inset-x-[12%] bottom-[8%] top-[53%] flex items-center justify-center gap-1 flex-wrap">
+                  {batchCartItems.slice(0, 4).map((item) => {
+                    const hasItemPhoto = Boolean(
+                      item.imageUrl && item.imageUrl.trim().startsWith("https://")
+                    );
+                    return (
+                      <div
+                        key={item.itemId}
+                        className={`relative w-10 h-10 sm:w-12 sm:h-12 transition-transform duration-500 ${
+                          hasItemPhoto
+                            ? ""
+                            : "rounded-full overflow-hidden border-2 border-white/60"
+                        }`}
+                        style={{
+                          transform: lidClosed ? "scale(0.84) translateY(8px)" : "scale(1)",
+                        }}
+                      >
+                        <SafeFoodImage
+                          src={item.imageUrl}
+                          alt={item.name}
+                          sizes="56px"
+                          fallbackVariant={fallbackVariantFor(item)}
+                          fallbackShape="circle"
+                          className={
+                            hasItemPhoto
+                              ? "object-contain drop-shadow-md"
+                              : "object-cover rounded-full"
+                          }
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
 
-                {/* Folding Branded Lid — centered obsidian pill brand seal like video_1.mp4 00:21.5 */}
+                {/* Folding Branded Lid aligned strictly inside vessel walls — zero left/right overhang */}
                 <div
-                  className={`absolute inset-0 rounded-2xl border flex flex-col items-center justify-center px-5 text-center box-lid-fold ${
+                  className={`absolute inset-x-[5%] bottom-[3%] top-[50%] rounded-xl border flex flex-col items-center justify-center px-2.5 text-center shadow-xl box-lid-fold ${
                     lidClosed ? "box-lid-closed" : "box-lid-open"
                   }`}
                   style={{
@@ -860,12 +932,12 @@ export function PlateStudioComposer({
                     color: vessel.sealTextColor,
                   }}
                 >
-                  <span className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#181512] text-white text-sm sm:text-base font-bold tracking-tight shadow-md max-w-full">
-                    <Package className="w-4 h-4 flex-shrink-0 opacity-85" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#181512] text-white text-[11px] sm:text-xs font-bold tracking-tight shadow-md max-w-full">
+                    <Package className="w-3 h-3 flex-shrink-0 opacity-85" aria-hidden="true" />
                     <span className="truncate">{vessel.lidBrandText}</span>
                   </span>
                   <span
-                    className="mt-2.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
+                    className="mt-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border max-w-full truncate"
                     style={{
                       borderColor: vessel.borderHex,
                       color: vessel.sealTextColor,
@@ -876,7 +948,7 @@ export function PlateStudioComposer({
                 </div>
               </div>
               <p
-                className="mt-3 text-xs font-semibold flex items-center gap-1.5"
+                className="mt-2 text-xs font-semibold flex items-center gap-1.5"
                 style={{ color: "var(--text-secondary)" }}
               >
                 <Check className="w-4 h-4" aria-hidden="true" />
@@ -886,9 +958,9 @@ export function PlateStudioComposer({
           )}
         </div>
 
-        {/* RIGHT / BOTTOM: Pure White Vertical Pedestal Card (exact video_1.mp4 00:05-00:18) */}
+        {/* RIGHT / BOTTOM: Floating Pure White Vertical Pedestal Card with clean margins (video_1.mp4 00:05) */}
         <div
-          className={`lg:col-span-5 flex flex-col flex-1 min-h-0 rounded-t-[36px] lg:rounded-none shadow-[0_-10px_30px_rgba(24,21,18,0.06)] lg:shadow-none lg:border-l ${
+          className={`lg:col-span-5 flex flex-col flex-1 min-h-0 mx-3 mb-3 lg:mx-0 lg:mb-0 rounded-[32px] lg:rounded-none shadow-[0_8px_32px_rgba(24,21,18,0.08)] lg:shadow-none lg:border-l overflow-hidden ${
             allowMotion ? "plate-pedestal-rise" : ""
           }`}
           style={{ borderColor: "var(--border)", background: "var(--surface)" }}
@@ -1060,13 +1132,18 @@ export function PlateStudioComposer({
                               }`}
                               style={{ background: "var(--bg)" }}
                             >
-                              <div className="relative w-full h-full rounded-full overflow-hidden">
+                              <div className="relative w-full h-full flex items-center justify-center">
                                 <SafeFoodImage
                                   src={item.imageUrl}
                                   alt={pCleanName}
                                   sizes="64px"
                                   fallbackVariant={fallbackVariantFor(item)}
-                                  className="object-cover rounded-full"
+                                  fallbackShape="circle"
+                                  className={
+                                    item.imageUrl && item.imageUrl.trim().startsWith("https://")
+                                      ? "object-contain drop-shadow-sm"
+                                      : "object-cover rounded-full"
+                                  }
                                 />
                               </div>
                             </button>
