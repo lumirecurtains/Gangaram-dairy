@@ -314,31 +314,31 @@ export function getBoxVesselVisual(
       return {
         ...meta,
         lidBrandText,
-        surfaceBg: "#3B1726",
-        innerWellBg: "#240E17",
-        lidBg: "#4E1D31",
-        accentHex: "#E5B96F",
-        borderHex: "rgba(229, 185, 111, 0.48)",
-        sealTextColor: "#F6DFB0",
+        surfaceBg: "#F7F1E3",
+        innerWellBg: "#EFE6D2",
+        lidBg: "#FBF7EE",
+        accentHex: "#B8893A",
+        borderHex: "rgba(184, 137, 58, 0.55)",
+        sealTextColor: "#2A2118",
       };
     case "chilled_dairy_caddy":
       return {
         ...meta,
         lidBrandText,
-        surfaceBg: "#15323F",
-        innerWellBg: "#0D2029",
-        lidBg: "#1C4354",
-        accentHex: "#7DD3FC",
-        borderHex: "rgba(125, 211, 252, 0.42)",
-        sealTextColor: "#E0F2FE",
+        surfaceBg: "#E8F1F5",
+        innerWellBg: "#D5E6EE",
+        lidBg: "#F2F8FB",
+        accentHex: "#1C4354",
+        borderHex: "rgba(28, 67, 84, 0.28)",
+        sealTextColor: "#15323F",
       };
     case "eco_snack_pouch":
       return {
         ...meta,
         lidBrandText,
-        surfaceBg: "#C9A574",
-        innerWellBg: "#8B6941",
-        lidBg: "#D8B88A",
+        surfaceBg: "#CCA777",
+        innerWellBg: "#A98355",
+        lidBg: "#D8B88C",
         accentHex: "#1E1916",
         borderHex: "rgba(30, 25, 22, 0.28)",
         sealTextColor: "#1E1916",
@@ -347,23 +347,23 @@ export function getBoxVesselVisual(
       return {
         ...meta,
         lidBrandText,
-        surfaceBg: "#262332",
-        innerWellBg: "#16141E",
-        lidBg: "#332E42",
+        surfaceBg: "#231F26",
+        innerWellBg: "#17141A",
+        lidBg: "#2D2832",
         accentHex: "#E5B96F",
         borderHex: "rgba(229, 185, 111, 0.45)",
-        sealTextColor: "#F8F5F0",
+        sealTextColor: "#FAF6F0",
       };
     case "hot_thermal_box":
     default:
       return {
         ...meta,
         lidBrandText,
-        surfaceBg: "#C9A276",
-        innerWellBg: "#7D5E3C",
-        lidBg: "#D7B48A",
+        surfaceBg: "#CCA777",
+        innerWellBg: "#A98355",
+        lidBg: "#D8B88C",
         accentHex: "#1E1916",
-        borderHex: "rgba(30, 25, 22, 0.30)",
+        borderHex: "rgba(30, 25, 22, 0.28)",
         sealTextColor: "#1E1916",
       };
   }

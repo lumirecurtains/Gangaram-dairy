@@ -234,6 +234,26 @@ a, button, input, select, textarea, .interactive {
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes top-island-enter {
+  from { opacity: 0; transform: translate3d(0, -14px, 0) scale(0.96); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes plate-carousel-left {
+  from { opacity: 0.4; transform: translate3d(-26px, 0, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes plate-carousel-right {
+  from { opacity: 0.4; transform: translate3d(26px, 0, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes plate-medallion-enter {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.84); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
 @keyframes confetti {
   0% { transform: translateY(0) rotate(0deg); opacity: 1; }
   100% { transform: translateY(200px) rotate(720deg); opacity: 0; }
@@ -269,6 +289,76 @@ a, button, input, select, textarea, .interactive {
 
 .rolling-num-down {
   animation: rolling-num-down 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ========== STAGE 5 RESET STEP 2: PORCELAIN STUDIO & 6-BEAT PLATE-TO-BOX ========== */
+.porcelain-stage {
+  background: radial-gradient(circle at 50% 42%, #FFFFFF 0%, #FAF6F0 58%, #EFE6D8 100%);
+}
+
+.dark .porcelain-stage {
+  background: radial-gradient(circle at 50% 42%, #26222E 0%, #17151D 58%, #121116 100%);
+}
+
+.plate-rim {
+  background: radial-gradient(circle at 46% 42%, #FFFFFF 0%, #FBF8F3 68%, #ECE3D5 100%);
+  border: 1px solid rgba(212, 196, 172, 0.65);
+  box-shadow:
+    0 20px 44px rgba(30, 25, 22, 0.14),
+    inset 0 2px 6px rgba(255, 255, 255, 0.9),
+    inset 0 -8px 18px rgba(30, 25, 22, 0.06);
+}
+
+.dark .plate-rim {
+  background: radial-gradient(circle at 46% 42%, #2B2735 0%, #1F1C26 68%, #17141C 100%);
+  border: 1px solid rgba(248, 245, 240, 0.14);
+  box-shadow:
+    0 22px 48px rgba(0, 0, 0, 0.55),
+    inset 0 1px 4px rgba(255, 255, 255, 0.1),
+    inset 0 -8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.plate-medallion {
+  background: var(--surface);
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 10px 22px rgba(30, 25, 22, 0.18);
+}
+
+.dark .plate-medallion {
+  border-color: rgba(248, 245, 240, 0.22);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.52);
+}
+
+.plate-carousel-enter-left {
+  animation: plate-carousel-left 520ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.plate-carousel-enter-right {
+  animation: plate-carousel-right 520ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.plate-medallion-enter {
+  animation: plate-medallion-enter 560ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.box-lid-fold {
+  transform-origin: top center;
+  backface-visibility: hidden;
+  transition: transform 560ms cubic-bezier(0.16, 1, 0.3, 1), opacity 320ms ease;
+}
+
+.box-lid-open {
+  opacity: 0;
+  transform: perspective(900px) rotateX(-88deg);
+}
+
+.box-lid-closed {
+  opacity: 1;
+  transform: perspective(900px) rotateX(0deg);
+}
+
+.top-island-enter {
+  animation: top-island-enter 340ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .confetti-particle {
@@ -334,9 +424,18 @@ a, button, input, select, textarea, .interactive {
   .animate-count-up,
   .rolling-num-up,
   .rolling-num-down,
+  .plate-carousel-enter-left,
+  .plate-carousel-enter-right,
+  .plate-medallion-enter,
+  .top-island-enter,
   .sold-out-stripes,
   .confetti-particle {
     animation: none !important;
+  }
+
+  .box-lid-fold {
+    transition: none !important;
+    transform: none !important;
   }
 
   .glass {

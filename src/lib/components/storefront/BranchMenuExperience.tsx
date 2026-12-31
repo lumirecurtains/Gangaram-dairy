@@ -11,6 +11,8 @@
 // ============================================================
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import dynamic from "next/dynamic";
+import { Check } from "lucide-react";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import {
   collection,
@@ -22,6 +24,7 @@ import {
   orderBy,
 } from "firebase/firestore";
 import { useAuth, useCart } from "@/lib/contexts";
+import { useAdaptiveTierControl } from "@/lib/hooks/useAdaptiveTier";
 import { MenuItemCard } from "@/lib/components/menu/MenuItemCard";
 import { CategoryTabs } from "@/lib/components/menu/CategoryTabs";
 import { PriceComparison } from "@/lib/components/menu/PriceComparison";
@@ -46,6 +49,43 @@ import {
   type FeaturedSectionRecord,
   type PlatformLayoutDefaults,
 } from "@/lib/storefront/storefrontHelpers";
+import {
+  toTimestampMs,
+  type PackingZone,
+} from "@/lib/storefront/culinaryMetadata";
+import type { PlateSealConfirmPayload } from "@/lib/components/storefront/PlateStudioComposer";
+
+function CalmPorcelainLoadingOverlay() {
+  return (
+    <div
+      role="status"
+      aria-label="Preparing plate view"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-6"
+    >
+      <div
+        className="w-40 h-40 rounded-full plate-rim flex items-center justify-center shadow-2xl"
+      >
+        <span
+          className="text-xs font-semibold"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          Preparing plate...
+        </span>
+      </div>
+    </div>
+  );
+}
+
+const PlateStudioComposer = dynamic(
+  () =>
+    import("@/lib/components/storefront/PlateStudioComposer").then(
+      (m) => m.PlateStudioComposer
+    ),
+  {
+    ssr: false,
+    loading: () => <CalmPorcelainLoadingOverlay />,
+  }
+);
 
 export interface StorefrontExperienceData {
   id?: string;
@@ -86,6 +126,8 @@ export interface BranchMenuItemData {
   imageUrl: string;
   veg: boolean;
   sortOrder: number;
+  measureUnit?: string | null;
+  packingZone?: PackingZone | null;
 }
 
 export interface BranchMenuExperienceProps {
@@ -98,15 +140,6 @@ export interface BranchMenuExperienceProps {
   onBlockedAdd?: () => void;
   fallbackBranchName?: string;
   fallbackCity?: string;
-}
-
-function toTimestampMs(value: unknown): number | null {
-  if (!value || typeof value !== "object") return null;
-  const ts = value as { toMillis?: () => number; seconds?: number; _seconds?: number };
-  if (typeof ts.toMillis === "function") return ts.toMillis();
-  if (typeof ts.seconds === "number") return ts.seconds * 1000;
-  if (typeof ts._seconds === "number") return ts._seconds * 1000;
-  return null;
 }
 
 export function BranchMenuExperience({
@@ -122,6 +155,7 @@ export function BranchMenuExperience({
 }: BranchMenuExperienceProps) {
   const { user } = useAuth();
   const { items: cartItems } = useCart();
+  const { tier: activeAdaptiveTier } = useAdaptiveTierControl();
 
   const [storefront, setStorefront] = useState<StorefrontExperienceData | null>(
     initialStorefront
@@ -140,6 +174,10 @@ export function BranchMenuExperience({
   const [highlightedProduct, setHighlightedProduct] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [activePlateItem, setActivePlateItem] = useState<BranchMenuItemData | null>(null);
+  const [topIslandToast, setTopIslandToast] = useState<PlateSealConfirmPayload | null>(
+    null
+  );
 
   const hydratedInitialMerchantRef = useRef<string | null>(
     initialMenuItems !== undefined
@@ -148,11 +186,14 @@ export function BranchMenuExperience({
   );
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const topIslandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastInspectItemIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
       if (scrollTimerRef.current !== null) clearTimeout(scrollTimerRef.current);
       if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
+      if (topIslandTimerRef.current !== null) clearTimeout(topIslandTimerRef.current);
     };
   }, []);
 
@@ -161,6 +202,7 @@ export function BranchMenuExperience({
     setSelectedCategory(null);
     setSearchQuery("");
     setHighlightedProduct(null);
+    setActivePlateItem(null);
     if (initialStorefront && initialStorefront.merchantId === merchantId) {
       setStorefront(initialStorefront);
     } else if (!initialStorefront) {
@@ -482,6 +524,34 @@ export function BranchMenuExperience({
       ? Math.round(((totalAggregatorPrice - totalOurPrice) / totalAggregatorPrice) * 100)
       : 0;
 
+  const handleOpenPlateComposer = useCallback((item: BranchMenuItemData) => {
+    lastInspectItemIdRef.current = item.id;
+    setActivePlateItem(item);
+  }, []);
+
+  const handleClosePlateComposer = useCallback(() => {
+    const returnId = lastInspectItemIdRef.current;
+    setActivePlateItem(null);
+    if (returnId && typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        const cardEl = document.getElementById(`product-${returnId}`);
+        const triggerBtn = cardEl?.querySelector<HTMLButtonElement>("button");
+        triggerBtn?.focus();
+      });
+    }
+  }, []);
+
+  const handleSealedConfirm = useCallback((payload: PlateSealConfirmPayload) => {
+    setTopIslandToast(payload);
+    if (topIslandTimerRef.current !== null) {
+      clearTimeout(topIslandTimerRef.current);
+    }
+    topIslandTimerRef.current = setTimeout(() => {
+      setTopIslandToast(null);
+      topIslandTimerRef.current = null;
+    }, 2600);
+  }, []);
+
   const layoutConfig = mergeStorefrontLayoutConfig(
     storefront?.layoutConfig,
     initialPlatformConfig
@@ -489,6 +559,31 @@ export function BranchMenuExperience({
 
   return (
     <div className="space-y-6">
+      {/* Transient Top Obsidian Dynamic Island Confirmation Pill (Beat 5) */}
+      {topIslandToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] max-w-[calc(100vw-24px)] overflow-hidden rounded-full bg-[#181512] text-white border border-white/15 shadow-xl px-3.5 py-2 flex items-center gap-2.5 top-island-enter"
+        >
+          <span
+            className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#146C32] text-white flex-shrink-0"
+            aria-hidden="true"
+          >
+            <Check className="w-3.5 h-3.5" />
+          </span>
+          <span className="text-xs sm:text-sm font-semibold truncate">
+            Added to your bag · {topIslandToast.heroName}
+            {topIslandToast.extraCount > 0
+              ? ` + ${topIslandToast.extraCount} extra${topIslandToast.extraCount === 1 ? "" : "s"}`
+              : ""}
+          </span>
+          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/10 text-white/90 flex-shrink-0">
+            {topIslandToast.modeLabel}
+          </span>
+        </div>
+      )}
+
       {/* 1. Hero Banner Slot */}
       {layoutConfig.showHeroBanner && (
         <HeroBanner
@@ -515,7 +610,7 @@ export function BranchMenuExperience({
         <CustomerBanners banners={banners} onBannerClick={handleBannerClick} />
       )}
 
-      {/* 2. Search Bar Slot */}
+      {/* 2. Search Bar Slot (full width — zero Mood/Compass clutter) */}
       {layoutConfig.showSearch && <RestaurantSearch onSearch={setSearchQuery} />}
 
       {/* 3. Coupon Slot */}
@@ -538,6 +633,7 @@ export function BranchMenuExperience({
           loading={featuredLoading}
           orderingDisabled={orderingDisabled}
           onBlockedAdd={onBlockedAdd}
+          onInspectItem={handleOpenPlateComposer}
         />
       )}
 
@@ -552,7 +648,7 @@ export function BranchMenuExperience({
         </div>
       )}
 
-      {/* 6. Menu Items Slot */}
+      {/* 6. Menu Items Slot (video_1.mp4 2-col mobile grid) */}
       {layoutConfig.showMenu && (
         <div className="pt-2">
           {menuLoading ? (
@@ -576,7 +672,7 @@ export function BranchMenuExperience({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
+            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 sm:gap-5">
               {filteredItems.map((item, idx) => (
                 <MenuItemCard
                   key={item.id}
@@ -599,6 +695,9 @@ export function BranchMenuExperience({
                   priority={idx < 3}
                   orderingDisabled={orderingDisabled}
                   onBlockedAdd={onBlockedAdd}
+                  measureUnit={item.measureUnit}
+                  packingZone={item.packingZone}
+                  onInspect={() => handleOpenPlateComposer(item)}
                 />
               ))}
             </div>
@@ -615,6 +714,21 @@ export function BranchMenuExperience({
             reviewCount={storefront?.reviewCount}
           />
         </div>
+      )}
+
+      {/* Lazy-Loaded 6-Beat Plate-to-Box Cinema Composer */}
+      {activePlateItem && (
+        <PlateStudioComposer
+          heroItem={activePlateItem}
+          allMenuItems={menuItems}
+          merchantId={effectiveMerchantId}
+          merchantName={effectiveBranchName}
+          sessionTier={activeAdaptiveTier}
+          orderingDisabled={orderingDisabled}
+          onBlockedAdd={onBlockedAdd}
+          onClose={handleClosePlateComposer}
+          onSealedConfirm={handleSealedConfirm}
+        />
       )}
     </div>
   );

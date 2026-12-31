@@ -384,14 +384,12 @@ describe("Stage 5 Clean Engine — 4-Gear Adaptive Engine, Hysteresis Network-Fl
       expect(reducedTail).toContain(".rolling-num-up");
       expect(reducedTail).toContain(".rolling-num-down");
 
-      // Zero retired UI clutter tokens/classes on clean engine baseline
+      // Zero permanently retired UI clutter tokens/classes
       expect(css).not.toContain("--brass-rail");
       expect(css).not.toContain("--brass-text");
       expect(css).not.toContain(".brass-dial-rail");
       expect(css).not.toContain(".dynamic-island-pill");
       expect(css).not.toContain(".hero-specular-edge");
-      expect(css).not.toContain(".porcelain-stage");
-      expect(css).not.toContain(".box-lid-fold");
 
       const pulseDotMatch = css.match(/@keyframes\s+pulse-dot\s*\{([\s\S]*?)\n\}/);
       expect(pulseDotMatch).not.toBeNull();

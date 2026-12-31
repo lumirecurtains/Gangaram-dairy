@@ -18,6 +18,7 @@ interface FeaturedSectionProps {
   loading?: boolean;
   orderingDisabled?: boolean;
   onBlockedAdd?: () => void;
+  onInspectItem?: (item: any) => void;
 }
 
 export function FeaturedSection({
@@ -28,6 +29,7 @@ export function FeaturedSection({
   loading: providedLoading,
   orderingDisabled = false,
   onBlockedAdd,
+  onInspectItem,
 }: FeaturedSectionProps) {
   const [fetchedSections, setFetchedSections] = useState<FeaturedSectionRecord[]>([]);
   const [fetchedLoading, setFetchedLoading] = useState(providedSections === undefined);
@@ -136,6 +138,9 @@ export function FeaturedSection({
                     imageSizes="(max-width: 640px) 280px, 300px"
                     orderingDisabled={orderingDisabled}
                     onBlockedAdd={onBlockedAdd}
+                    measureUnit={item.measureUnit}
+                    packingZone={item.packingZone}
+                    onInspect={onInspectItem ? () => onInspectItem(item) : undefined}
                   />
                 </div>
               ))}

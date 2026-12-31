@@ -13,7 +13,7 @@ export function BottomNav() {
   const pathname = usePathname() || "/";
 
   const baseClass =
-    "flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-1 gap-0.5 text-[11px] font-medium rounded-lg transition-opacity";
+    "flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-1 gap-0.5 text-[11px] font-medium rounded-full transition-opacity";
   const activeClass = "text-[var(--primary)] opacity-100";
   const inactiveClass = "opacity-75 hover:opacity-100";
   const isAlertsActive =
@@ -22,17 +22,19 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Bottom navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-50 h-16 border-t glass"
-      style={{ borderColor: "var(--border)" }}
+      className="md:hidden fixed bottom-0 left-0 right-0 z-50 px-3 pb-[max(8px,env(safe-area-inset-bottom))] pointer-events-none"
     >
-      <div className="h-full flex items-center justify-around px-1">
+      <div
+        className="pointer-events-auto mx-auto max-w-md h-16 rounded-full border shadow-lg glass flex items-center justify-around px-2"
+        style={{ borderColor: "var(--border)" }}
+      >
         <NavLink href="/" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
           <Store className="w-5 h-5" aria-hidden="true" />
           <span>Home</span>
         </NavLink>
 
         <NavLink href="/together" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-          <Heart className="w-5 h-5 text-pink-500" aria-hidden="true" />
+          <Heart className="w-5 h-5" style={{ color: "var(--primary)" }} aria-hidden="true" />
           <span>Together</span>
         </NavLink>
 
