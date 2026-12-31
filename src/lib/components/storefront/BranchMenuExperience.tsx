@@ -1,18 +1,19 @@
 "use client";
 
 // ============================================================
-// SHARED BRANCH MENU EXPERIENCE (Step 2 — Batch 5)
+// CLEAN-SLATE VIDEO_1.MP4 BRANCH MENU EXPERIENCE
 // Consumed by BOTH Unified Homepage (/) and Direct Storefront (/h/[slug]).
-// Reuses HeroBanner, PriceComparison, CustomerBanners, RestaurantSearch,
-// CouponSlot, FeaturedSection, CategoryTabs, MenuItemCard/DishCardShell,
-// ReviewsSection, and storefrontHelpers without duplication.
+// - Exact video_1.mp4 editorial calm: 1-line headline, Search + obsidian Veg filter,
+//   rounded-square category tiles, pure white 2-col cards (ZERO "+" / "-" clutter).
+// - Gear 1 ("light"): Inline 0-ms QuickAddSheet (0 KB extra lazy JS).
+// - Gear 2–4 ("signature"/"cinema"/"flagship"): Lazy 6-Beat PlateStudioComposer.
 //
 // Security: NEVER reads private merchants/{id} or deliveryZones via Client SDK.
 // ============================================================
 
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
-import { Check } from "lucide-react";
+import { Check, Package } from "lucide-react";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import {
   collection,
@@ -20,39 +21,22 @@ import {
   query,
   where,
   onSnapshot,
-  getDocs,
-  orderBy,
 } from "firebase/firestore";
-import { useAuth, useCart } from "@/lib/contexts";
 import { useAdaptiveTierControl } from "@/lib/hooks/useAdaptiveTier";
 import { MenuItemCard } from "@/lib/components/menu/MenuItemCard";
 import { CategoryTabs } from "@/lib/components/menu/CategoryTabs";
-import { PriceComparison } from "@/lib/components/menu/PriceComparison";
 import { ReviewsSection } from "@/lib/components/review/ReviewsSection";
 import { MenuItemSkeleton } from "@/lib/components/common/Skeleton";
-import { showToast } from "@/lib/components/common/Toast";
-import { HeroBanner } from "@/lib/components/storefront/HeroBanner";
-import { CouponSlot, type StorefrontCoupon } from "@/lib/components/storefront/CouponSlot";
-import { FeaturedSection } from "@/lib/components/storefront/FeaturedSection";
-import type { PublicMenuItemDTO } from "@/lib/storefront/serverStorefrontLoader";
 import { RestaurantSearch } from "@/lib/components/storefront/RestaurantSearch";
-import {
-  CustomerBanners,
-  type StorefrontBanner,
-} from "@/lib/components/storefront/CustomerBanners";
-import { resolveCouponEligibility } from "@/lib/promotions/resolvers/couponResolver";
+import { QuickAddSheet } from "@/lib/components/storefront/QuickAddSheet";
+import type { PublicMenuItemDTO } from "@/lib/storefront/serverStorefrontLoader";
 import {
   mergeLiveStorefrontSnapshot,
   mergeStorefrontLayoutConfig,
-  resolveDishBadgeMap,
   sortMenuItemsByOrder,
-  type FeaturedSectionRecord,
   type PlatformLayoutDefaults,
 } from "@/lib/storefront/storefrontHelpers";
-import {
-  toTimestampMs,
-  type PackingZone,
-} from "@/lib/storefront/culinaryMetadata";
+import { type PackingZone } from "@/lib/storefront/culinaryMetadata";
 import type { PlateSealConfirmPayload } from "@/lib/components/storefront/PlateStudioComposer";
 
 function CalmPorcelainLoadingOverlay() {
@@ -62,9 +46,7 @@ function CalmPorcelainLoadingOverlay() {
       aria-label="Preparing plate view"
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-6"
     >
-      <div
-        className="w-40 h-40 rounded-full plate-rim flex items-center justify-center shadow-2xl"
-      >
+      <div className="w-40 h-40 rounded-full plate-rim flex items-center justify-center shadow-2xl">
         <span
           className="text-xs font-semibold"
           style={{ color: "var(--text-secondary)" }}
@@ -153,8 +135,6 @@ export function BranchMenuExperience({
   fallbackBranchName,
   fallbackCity,
 }: BranchMenuExperienceProps) {
-  const { user } = useAuth();
-  const { items: cartItems } = useCart();
   const { tier: activeAdaptiveTier } = useAdaptiveTierControl();
 
   const [storefront, setStorefront] = useState<StorefrontExperienceData | null>(
@@ -166,33 +146,25 @@ export function BranchMenuExperience({
   const [menuLoading, setMenuLoading] = useState<boolean>(
     initialMenuItems === undefined
   );
-  const [featuredSections, setFeaturedSections] = useState<FeaturedSectionRecord[]>([]);
-  const [featuredLoading, setFeaturedLoading] = useState(true);
-  const [banners, setBanners] = useState<StorefrontBanner[]>([]);
-  const [coupons, setCoupons] = useState<StorefrontCoupon[]>([]);
-  const [couponsLoading, setCouponsLoading] = useState(true);
-  const [highlightedProduct, setHighlightedProduct] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [activePlateItem, setActivePlateItem] = useState<BranchMenuItemData | null>(null);
-  const [topIslandToast, setTopIslandToast] = useState<PlateSealConfirmPayload | null>(
+  const [vegOnly, setVegOnly] = useState(false);
+  const [activePlateItem, setActivePlateItem] = useState<BranchMenuItemData | null>(
     null
   );
+  const [topIslandToast, setTopIslandToast] =
+    useState<PlateSealConfirmPayload | null>(null);
 
   const hydratedInitialMerchantRef = useRef<string | null>(
     initialMenuItems !== undefined
       ? initialStorefront?.merchantId || merchantId
       : null
   );
-  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const topIslandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastInspectItemIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
-      if (scrollTimerRef.current !== null) clearTimeout(scrollTimerRef.current);
-      if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
       if (topIslandTimerRef.current !== null) clearTimeout(topIslandTimerRef.current);
     };
   }, []);
@@ -201,7 +173,7 @@ export function BranchMenuExperience({
   useEffect(() => {
     setSelectedCategory(null);
     setSearchQuery("");
-    setHighlightedProduct(null);
+    setVegOnly(false);
     setActivePlateItem(null);
     if (initialStorefront && initialStorefront.merchantId === merchantId) {
       setStorefront(initialStorefront);
@@ -265,7 +237,6 @@ export function BranchMenuExperience({
   const effectiveMerchantId = storefront?.merchantId || merchantId;
   const effectiveBranchName =
     storefront?.name || fallbackBranchName || "Gangaram Dairy";
-  const effectiveCity = storefront?.city || fallbackCity || "";
 
   // Real-time menu listener (public subcollection when storefront is LIVE)
   useEffect(() => {
@@ -295,212 +266,31 @@ export function BranchMenuExperience({
     return unsub;
   }, [effectiveMerchantId]);
 
-  // One-shot featured sections load (shared between FeaturedSection & dish badges)
-  useEffect(() => {
-    if (!effectiveMerchantId) return;
-    let active = true;
-    setFeaturedLoading(true);
-
-    const loadFeatured = async () => {
-      try {
-        const db = getFirebaseFirestore();
-        const q = query(
-          collection(db, `merchants/${effectiveMerchantId}/featuredSections`),
-          where("isActive", "==", true),
-          orderBy("priority", "desc")
-        );
-        const snap = await getDocs(q);
-        if (!active) return;
-        const fetched = snap.docs.map(
-          (d) => ({ id: d.id, ...d.data() }) as FeaturedSectionRecord
-        );
-        setFeaturedSections(fetched);
-      } catch (err) {
-        console.error("Failed to load featured sections", err);
-        if (active) setFeaturedSections([]);
-      } finally {
-        if (active) setFeaturedLoading(false);
-      }
-    };
-
-    void loadFeatured();
-    return () => {
-      active = false;
-    };
-  }, [effectiveMerchantId]);
-
-  // One-shot banners fetch (merchant + global active banners) with stale-response cancellation
-  useEffect(() => {
-    if (!effectiveMerchantId) return;
-    let cancelled = false;
-
-    const loadBanners = async () => {
-      try {
-        const db = getFirebaseFirestore();
-        const qMerchant = query(
-          collection(db, `merchants/${effectiveMerchantId}/banners`),
-          where("isActive", "==", true)
-        );
-        const qGlobal = query(
-          collection(db, "globalBanners"),
-          where("isActive", "==", true)
-        );
-
-        const [merchantSnap, globalSnap] = await Promise.all([
-          getDocs(qMerchant),
-          getDocs(qGlobal),
-        ]);
-        if (cancelled) return;
-
-        const now = Date.now();
-        const allDocs = [
-          ...merchantSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
-          ...globalSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
-        ] as Array<StorefrontBanner & { startDate?: unknown; endDate?: unknown; priority?: number }>;
-
-        const validBanners = allDocs.filter((b) => {
-          const startMs = toTimestampMs(b.startDate) ?? 0;
-          const endMs = toTimestampMs(b.endDate) ?? Infinity;
-          return now >= startMs && now <= endMs;
-        });
-
-        const uniqueBanners = Array.from(
-          new Map(validBanners.map((item) => [item.id, item])).values()
-        );
-        setBanners(uniqueBanners.sort((a, b) => (b.priority || 0) - (a.priority || 0)));
-      } catch (err) {
-        console.error("Failed to load banners:", err);
-        if (!cancelled) setBanners([]);
-      }
-    };
-
-    void loadBanners();
-    return () => {
-      cancelled = true;
-    };
-  }, [effectiveMerchantId]);
-
-  // One-shot coupons fetch (shared with CouponSlot to eliminate duplicate reads)
-  useEffect(() => {
-    if (!effectiveMerchantId) return;
-    let cancelled = false;
-    setCouponsLoading(true);
-
-    const loadCoupons = async () => {
-      try {
-        const db = getFirebaseFirestore();
-        const qMerchant = query(
-          collection(db, "coupons"),
-          where("merchantId", "==", effectiveMerchantId),
-          where("isActive", "==", true)
-        );
-        const qGlobal = query(
-          collection(db, "coupons"),
-          where("merchantId", "==", null),
-          where("isActive", "==", true)
-        );
-
-        const [merchantSnap, globalSnap] = await Promise.all([
-          getDocs(qMerchant),
-          getDocs(qGlobal),
-        ]);
-        if (cancelled) return;
-
-        const fetched = [...merchantSnap.docs, ...globalSnap.docs].map((d) => ({
-          id: d.id,
-          ...d.data(),
-        })) as StorefrontCoupon[];
-        setCoupons(fetched);
-      } catch (err) {
-        console.error("Failed to load coupons:", err);
-        if (!cancelled) setCoupons([]);
-      } finally {
-        if (!cancelled) setCouponsLoading(false);
-      }
-    };
-
-    void loadCoupons();
-    return () => {
-      cancelled = true;
-    };
-  }, [effectiveMerchantId]);
-
-  const handleBannerClick = useCallback(
-    (banner: StorefrontBanner) => {
-      if (banner.linkType === "category" && banner.linkTarget) {
-        setSelectedCategory(banner.linkTarget);
-        setSearchQuery("");
-      } else if (banner.linkType === "product" && banner.linkTarget) {
-        setSelectedCategory(null);
-        setSearchQuery("");
-        setHighlightedProduct(banner.linkTarget);
-
-        if (scrollTimerRef.current !== null) clearTimeout(scrollTimerRef.current);
-        if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
-
-        scrollTimerRef.current = setTimeout(() => {
-          const el = document.getElementById(`product-${banner.linkTarget}`);
-          if (el) {
-            const y = el.getBoundingClientRect().top + window.scrollY - 100;
-            window.scrollTo({ top: y, behavior: "smooth" });
-          }
-          scrollTimerRef.current = null;
-        }, 150);
-
-        highlightTimerRef.current = setTimeout(() => {
-          setHighlightedProduct(null);
-          highlightTimerRef.current = null;
-        }, 3000);
-      } else if (banner.linkType === "coupon" && banner.linkTarget) {
-        const coupon = coupons.find((c) => c.id === banner.linkTarget);
-        if (!coupon) {
-          showToast(`Promo code ${banner.linkTarget} is currently unavailable.`, "error");
-          return;
-        }
-
-        const context = {
-          userId: user?.uid || "guest",
-          isFirstOrder: false,
-          cartItems: cartItems as any,
-          cartCategories: [
-            ...new Set(
-              cartItems
-                .map((i: any) => menuItems.find((m) => m.id === i.itemId)?.category)
-                .filter((cat): cat is string => Boolean(cat))
-            ),
-          ],
-          currentTimeMs: Date.now(),
-        };
-
-        const result = resolveCouponEligibility(coupon, context);
-        if (result.eligible) {
-          showToast(
-            `Offer Available! Apply code ${banner.linkTarget} at checkout for ${coupon.discountPercent}% OFF.`,
-            "success"
-          );
-        } else {
-          showToast(
-            `Offer ${banner.linkTarget}: ${result.reason || "Add participating items to your cart to unlock."}`,
-            "info"
-          );
-        }
-      }
-    },
-    [coupons, user, cartItems, menuItems]
-  );
-
-  const dishBadgeMap = useMemo(
-    () => resolveDishBadgeMap(featuredSections),
-    [featuredSections]
-  );
-
   const categories = useMemo(
     () => [...new Set(menuItems.map((item) => item.category).filter(Boolean))],
     [menuItems]
   );
 
+  const categoryPreviews = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const item of menuItems) {
+      if (
+        item.category &&
+        !map[item.category] &&
+        typeof item.imageUrl === "string" &&
+        item.imageUrl.trim().startsWith("https://")
+      ) {
+        map[item.category] = item.imageUrl.trim();
+      }
+    }
+    return map;
+  }, [menuItems]);
+
   const filteredItems = useMemo(() => {
     let items = menuItems;
+    if (vegOnly) {
+      items = items.filter((item) => item.veg === true);
+    }
     if (searchQuery.trim()) {
       const lowerQuery = searchQuery.toLowerCase();
       items = items.filter(
@@ -512,24 +302,14 @@ export function BranchMenuExperience({
       items = items.filter((item) => item.category === selectedCategory);
     }
     return items;
-  }, [menuItems, searchQuery, selectedCategory]);
+  }, [menuItems, vegOnly, searchQuery, selectedCategory]);
 
-  const totalAggregatorPrice = menuItems.reduce(
-    (sum, item) => sum + (item.aggregatorPrice || item.ourPrice),
-    0
-  );
-  const totalOurPrice = menuItems.reduce((sum, item) => sum + item.ourPrice, 0);
-  const avgSavingsPercent =
-    totalAggregatorPrice > 0
-      ? Math.round(((totalAggregatorPrice - totalOurPrice) / totalAggregatorPrice) * 100)
-      : 0;
-
-  const handleOpenPlateComposer = useCallback((item: BranchMenuItemData) => {
+  const handleOpenItemStage = useCallback((item: BranchMenuItemData) => {
     lastInspectItemIdRef.current = item.id;
     setActivePlateItem(item);
   }, []);
 
-  const handleClosePlateComposer = useCallback(() => {
+  const handleCloseItemStage = useCallback(() => {
     const returnId = lastInspectItemIdRef.current;
     setActivePlateItem(null);
     if (returnId && typeof window !== "undefined") {
@@ -552,127 +332,123 @@ export function BranchMenuExperience({
     }, 2600);
   }, []);
 
+  const handleToggleVegOnly = useCallback(() => {
+    setVegOnly((prev) => !prev);
+  }, []);
+
   const layoutConfig = mergeStorefrontLayoutConfig(
     storefront?.layoutConfig,
     initialPlatformConfig
   );
 
+  const cityLabel = storefront?.city || fallbackCity || "";
+  const isLightTier = activeAdaptiveTier === "light";
+
   return (
-    <div className="space-y-6">
-      {/* Transient Top Obsidian Dynamic Island Confirmation Pill (Beat 5) */}
+    <div className="space-y-4 sm:space-y-5">
+      {/* Transient Top Obsidian Dynamic Island Confirmation Pill (exact video_1.mp4 00:23) */}
       {topIslandToast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] max-w-[calc(100vw-24px)] overflow-hidden rounded-full bg-[#181512] text-white border border-white/15 shadow-xl px-3.5 py-2 flex items-center gap-2.5 top-island-enter"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[70] max-w-[calc(100vw-24px)] overflow-hidden rounded-full bg-[#181512] text-white border border-white/15 shadow-2xl px-3 py-2 flex items-center gap-3 top-island-enter"
         >
           <span
-            className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#146C32] text-white flex-shrink-0"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#CCA777]/25 border border-[#CCA777]/45 text-[#F7F1E3] flex-shrink-0"
             aria-hidden="true"
           >
-            <Check className="w-3.5 h-3.5" />
+            <Package className="w-4 h-4" />
           </span>
-          <span className="text-xs sm:text-sm font-semibold truncate">
-            Added to your bag · {topIslandToast.heroName}
-            {topIslandToast.extraCount > 0
-              ? ` + ${topIslandToast.extraCount} extra${topIslandToast.extraCount === 1 ? "" : "s"}`
-              : ""}
-          </span>
-          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/10 text-white/90 flex-shrink-0">
-            {topIslandToast.modeLabel}
+          <div className="min-w-0 flex flex-col">
+            <span className="text-xs sm:text-sm font-bold leading-tight truncate">
+              Added to your bag
+            </span>
+            <span className="text-[11px] text-white/75 leading-tight truncate">
+              {topIslandToast.heroName}
+              {topIslandToast.extraCount > 0
+                ? ` + ${topIslandToast.extraCount} extra${topIslandToast.extraCount === 1 ? "" : "s"}`
+                : ""}
+            </span>
+          </div>
+          <span
+            className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-[#146C32] text-white flex-shrink-0"
+            aria-hidden="true"
+          >
+            <Check className="w-4 h-4" />
           </span>
         </div>
       )}
 
-      {/* 1. Hero Banner Slot */}
-      {layoutConfig.showHeroBanner && (
-        <HeroBanner
-          name={effectiveBranchName}
-          cuisine={storefront?.cuisine ?? null}
-          isOnline={storefront?.isOnline}
-          openingHours={storefront?.openingHours ?? null}
-          priceForTwo={storefront?.priceForTwo ?? null}
-          averageRating={storefront?.averageRating}
-          reviewCount={storefront?.reviewCount}
-          city={effectiveCity}
-          brandColor={storefront?.brandColor ?? null}
-          promoBanner={storefront?.promoBanner ?? null}
+      {/* Exact video_1.mp4 1-Line Editorial Headline (Zero double hero / zero banner clutter) */}
+      <div className="pt-1">
+        <h1 className="text-[26px] sm:text-3xl font-bold leading-tight heading-tight">
+          <span style={{ color: "var(--text)" }}>Good food, </span>
+          <span
+            className="font-medium"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            made fresh
+          </span>
+        </h1>
+        {cityLabel && (
+          <span className="sr-only">
+            {effectiveBranchName}, {cityLabel}
+          </span>
+        )}
+      </div>
+
+      {/* Rounded-full Search Pill + Solid Obsidian Veg Filter Circle */}
+      {layoutConfig.showSearch && (
+        <RestaurantSearch
+          value={searchQuery}
+          onSearch={setSearchQuery}
+          vegOnly={vegOnly}
+          onToggleVegOnly={handleToggleVegOnly}
         />
       )}
 
-      {/* Savings Banner */}
-      {layoutConfig.showMenu && avgSavingsPercent > 0 && (
-        <PriceComparison ourPrice={totalOurPrice} aggregatorPrice={totalAggregatorPrice} />
-      )}
-
-      {/* Smart Banner Engine Slot */}
-      {banners.length > 0 && (
-        <CustomerBanners banners={banners} onBannerClick={handleBannerClick} />
-      )}
-
-      {/* 2. Search Bar Slot (full width — zero Mood/Compass clutter) */}
-      {layoutConfig.showSearch && <RestaurantSearch onSearch={setSearchQuery} />}
-
-      {/* 3. Coupon Slot */}
-      {layoutConfig.showCouponSlot && (
-        <CouponSlot
-          merchantId={effectiveMerchantId}
-          menuItems={menuItems}
-          coupons={coupons}
-          loading={couponsLoading}
-        />
-      )}
-
-      {/* 4. Featured Section Slot */}
-      {layoutConfig.showFeaturedSection && (
-        <FeaturedSection
-          merchantId={effectiveMerchantId}
-          merchantName={effectiveBranchName}
-          menuItems={menuItems}
-          sections={featuredSections}
-          loading={featuredLoading}
-          orderingDisabled={orderingDisabled}
-          onBlockedAdd={onBlockedAdd}
-          onInspectItem={handleOpenPlateComposer}
-        />
-      )}
-
-      {/* 5. Category Navigation Slot */}
+      {/* Rounded-Square Category Icon/Thumbnail Rail */}
       {layoutConfig.showCategories && categories.length > 0 && !searchQuery.trim() && (
-        <div className="sticky top-[64px] z-20 py-2" style={{ background: "var(--bg)" }}>
-          <CategoryTabs
-            categories={categories}
-            selected={selectedCategory}
-            onSelect={setSelectedCategory}
-          />
-        </div>
+        <CategoryTabs
+          categories={categories}
+          selected={selectedCategory}
+          onSelect={setSelectedCategory}
+          categoryPreviews={categoryPreviews}
+        />
       )}
 
-      {/* 6. Menu Items Slot (video_1.mp4 2-col mobile grid) */}
+      {/* Clean 2-Col Pure White Dish Cards (Zero "+" / "-" buttons on card face) */}
       {layoutConfig.showMenu && (
-        <div className="pt-2">
+        <div>
           {menuLoading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5">
+            <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-5">
               {Array.from({ length: 6 }).map((_, i) => (
                 <MenuItemSkeleton key={i} variant="vertical" />
               ))}
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="text-center py-12">
-              <p className="font-medium">No items found</p>
-              {searchQuery && (
+            <div
+              className="text-center py-12 rounded-3xl border"
+              style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+            >
+              <p className="font-semibold text-sm">No items found</p>
+              {(searchQuery || vegOnly || selectedCategory) && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="inline-flex items-center justify-center min-h-[44px] px-4 text-sm mt-2 font-medium hover:underline"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setVegOnly(false);
+                    setSelectedCategory(null);
+                  }}
+                  className="inline-flex items-center justify-center min-h-[44px] px-4 text-sm mt-2 font-semibold hover:underline"
                   style={{ color: "var(--primary)" }}
                 >
-                  Clear search
+                  Show all dishes
                 </button>
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3 sm:gap-5">
+            <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-5">
               {filteredItems.map((item, idx) => (
                 <MenuItemCard
                   key={item.id}
@@ -689,15 +465,13 @@ export function BranchMenuExperience({
                   baseCost={item.baseCost}
                   hotelProfit={item.hotelProfit}
                   isAvailable={item.isAvailable === true}
-                  isHighlighted={highlightedProduct === item.id}
-                  badgeLabel={dishBadgeMap[item.id] ?? null}
-                  variant="vertical"
-                  priority={idx < 3}
+                  cardStyle="video_minimal"
+                  priority={idx < 4}
                   orderingDisabled={orderingDisabled}
                   onBlockedAdd={onBlockedAdd}
                   measureUnit={item.measureUnit}
                   packingZone={item.packingZone}
-                  onInspect={() => handleOpenPlateComposer(item)}
+                  onInspect={() => handleOpenItemStage(item)}
                 />
               ))}
             </div>
@@ -705,9 +479,9 @@ export function BranchMenuExperience({
         </div>
       )}
 
-      {/* 7. Reviews Section Slot */}
+      {/* Quiet Customer Reviews Section Below Menu */}
       {layoutConfig.showReviews && (
-        <div className="pt-8">
+        <div className="pt-6">
           <ReviewsSection
             merchantId={effectiveMerchantId}
             averageRating={storefront?.averageRating}
@@ -716,20 +490,31 @@ export function BranchMenuExperience({
         </div>
       )}
 
-      {/* Lazy-Loaded 6-Beat Plate-to-Box Cinema Composer */}
-      {activePlateItem && (
-        <PlateStudioComposer
-          heroItem={activePlateItem}
-          allMenuItems={menuItems}
-          merchantId={effectiveMerchantId}
-          merchantName={effectiveBranchName}
-          sessionTier={activeAdaptiveTier}
-          orderingDisabled={orderingDisabled}
-          onBlockedAdd={onBlockedAdd}
-          onClose={handleClosePlateComposer}
-          onSealedConfirm={handleSealedConfirm}
-        />
-      )}
+      {/* Dual-Speed Card Tap: Gear 1 = 0-ms inline QuickAddSheet; Gear 2–4 = Lazy 6-Beat PlateStudioComposer */}
+      {activePlateItem &&
+        (isLightTier ? (
+          <QuickAddSheet
+            item={activePlateItem}
+            merchantId={effectiveMerchantId}
+            merchantName={effectiveBranchName}
+            orderingDisabled={orderingDisabled}
+            onBlockedAdd={onBlockedAdd}
+            onClose={handleCloseItemStage}
+            onConfirmAdded={handleSealedConfirm}
+          />
+        ) : (
+          <PlateStudioComposer
+            heroItem={activePlateItem}
+            allMenuItems={menuItems}
+            merchantId={effectiveMerchantId}
+            merchantName={effectiveBranchName}
+            sessionTier={activeAdaptiveTier}
+            orderingDisabled={orderingDisabled}
+            onBlockedAdd={onBlockedAdd}
+            onClose={handleCloseItemStage}
+            onSealedConfirm={handleSealedConfirm}
+          />
+        ))}
     </div>
   );
 }

@@ -36,7 +36,7 @@ export function resetNavbarMaintenanceCacheForTests(): void {
   inFlightMaintenanceNotice = null;
 }
 
-async function loadMaintenanceNotice(): Promise<CachedMaintenanceNotice | null> {
+export async function loadMaintenanceNotice(): Promise<CachedMaintenanceNotice | null> {
   const now = Date.now();
   if (
     cachedMaintenanceNotice &&

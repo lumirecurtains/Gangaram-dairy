@@ -26,6 +26,7 @@ export interface MenuItemCardProps {
   isHighlighted?: boolean;
   badgeLabel?: string | null;
   variant?: DishCardVariant;
+  cardStyle?: "video_minimal" | "standard";
   priority?: boolean;
   imageSizes?: string;
   orderingDisabled?: boolean;
@@ -52,6 +53,7 @@ export const MenuItemCard = memo(function MenuItemCard({
   isHighlighted = false,
   badgeLabel = null,
   variant = "compact",
+  cardStyle = "standard",
   priority = false,
   imageSizes,
   orderingDisabled = false,
@@ -134,6 +136,26 @@ export const MenuItemCard = memo(function MenuItemCard({
 
   const measure = resolveItemMeasure({ name, measureUnit });
   const qtyLabel = qty > 0 ? measure.formatForQty(qty) : "";
+
+  if (cardStyle === "video_minimal") {
+    return (
+      <DishCardShell
+        id={`product-${itemId}`}
+        name={name}
+        ourPrice={ourPrice}
+        imageUrl={imageUrl}
+        veg={veg}
+        isAvailable={isAvailable}
+        isHighlighted={isHighlighted}
+        metaLabel={category || null}
+        inCartQtyLabel={qty > 0 ? qtyLabel : null}
+        onInspect={onInspect}
+        variant="minimal"
+        priority={priority}
+        imageSizes={imageSizes}
+      />
+    );
+  }
 
   const actionSlot =
     qty === 0 || orderingDisabled ? (

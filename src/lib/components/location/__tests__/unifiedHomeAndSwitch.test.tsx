@@ -320,7 +320,7 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
     expect(authLoadingHtml).toContain('id="main-content"');
     expect(authLoadingHtml).toContain("Browse-only menu preview");
     expect(authLoadingHtml).toContain('href="/together"');
-    expect(authLoadingHtml).toContain("Login to Order");
+    expect(authLoadingHtml).toContain('href="/login"');
     expect(authLoadingHtml).not.toContain("My Orders");
   });
 

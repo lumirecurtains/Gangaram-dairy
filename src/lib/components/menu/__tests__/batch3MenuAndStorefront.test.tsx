@@ -415,7 +415,7 @@ describe("Batch 3 — SafeFoodImage, DishCardShell, MenuItemCard, Storefront & G
       expect(cardHtml).toContain('loading="lazy"');
     });
 
-    it("F-004 & F-017: enforces 2xl:grid-cols-4, 2xl:max-w-[1440px] containers, and 44px Back link on RestaurantPageClient", async () => {
+    it("F-004 & F-017: enforces 2xl:grid-cols-4 responsive grids, centered storefront containers, and 44px Back link on RestaurantPageClient", async () => {
       const fs = await import("node:fs");
       const path = await import("node:path");
 
@@ -424,27 +424,31 @@ describe("Batch 3 — SafeFoodImage, DishCardShell, MenuItemCard, Storefront & G
         "utf8"
       );
       expect(branchExpSrc).toContain(
-        "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5"
+        "grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-5"
       );
 
       const homeSrc = fs.readFileSync(
         path.resolve(process.cwd(), "src/app/page.tsx"),
         "utf8"
       );
-      expect(homeSrc).toContain("max-w-7xl 2xl:max-w-[1440px]");
+      expect(homeSrc).toContain("max-w-5xl 2xl:max-w-6xl");
       expect(homeSrc).toContain(
-        "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 lg:gap-5"
+        "grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-5"
       );
 
       const restaurantClientSrc = fs.readFileSync(
         path.resolve(process.cwd(), "src/app/h/[slug]/RestaurantPageClient.tsx"),
         "utf8"
       );
-      expect(restaurantClientSrc).toContain("max-w-7xl 2xl:max-w-[1440px]");
-      expect(restaurantClientSrc).not.toContain("max-w-6xl");
-      expect(restaurantClientSrc).toContain(
-        "inline-flex items-center gap-1 min-h-[44px] px-2 -ml-2 rounded-lg text-sm mb-4"
+      expect(restaurantClientSrc).toContain("max-w-5xl 2xl:max-w-6xl");
+      expect(restaurantClientSrc).toContain('backHref="/"');
+
+      const topBarSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/lib/components/storefront/StorefrontTopBar.tsx"),
+        "utf8"
       );
+      expect(topBarSrc).toContain('aria-label="Back to home"');
+      expect(topBarSrc).toContain("min-w-[44px] min-h-[44px]");
     });
   });
 });

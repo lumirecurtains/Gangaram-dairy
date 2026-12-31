@@ -200,9 +200,9 @@ const ON_PLATE_PRESETS: Record<number, ReadonlyArray<{ x: number; y: number; sca
     { x: 65, y: 50, scale: 0.72, z: 12 },
   ],
   3: [
-    { x: 42, y: 40, scale: 0.8, z: 10 },
-    { x: 66, y: 54, scale: 0.62, z: 12 },
-    { x: 36, y: 66, scale: 0.62, z: 14 },
+    { x: 48, y: 34, scale: 0.76, z: 10 },
+    { x: 70, y: 60, scale: 0.58, z: 12 },
+    { x: 30, y: 62, scale: 0.58, z: 14 },
   ],
   4: [
     { x: 50, y: 36, scale: 0.72, z: 10 },

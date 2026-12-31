@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { IndianRupee } from "lucide-react";
 import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
 
-export type DishCardVariant = "vertical" | "compact";
+export type DishCardVariant = "vertical" | "compact" | "minimal";
 
 export function VegIndicator({ veg = true }: { veg?: boolean }) {
   return (
@@ -35,11 +35,12 @@ export interface DishCardShellProps {
   isHighlighted?: boolean;
   badgeLabel?: string | null;
   metaLabel?: string | null;
+  inCartQtyLabel?: string | null;
   onInspect?: () => void;
   variant?: DishCardVariant;
   priority?: boolean;
   imageSizes?: string;
-  actionSlot: ReactNode;
+  actionSlot?: ReactNode;
 }
 
 export function DishCardShell({
@@ -54,6 +55,7 @@ export function DishCardShell({
   isHighlighted = false,
   badgeLabel = null,
   metaLabel = null,
+  inCartQtyLabel = null,
   onInspect,
   variant = "vertical",
   priority = false,
@@ -105,6 +107,109 @@ export function DishCardShell({
       )}
     </div>
   );
+
+  if (variant === "minimal") {
+    const cardInner = (
+      <>
+        {/* Clean White Photo Stage — generous breathing room like video_1.mp4 */}
+        <div className="relative aspect-[4/3] w-full flex items-center justify-center p-3 sm:p-4 overflow-hidden">
+          <div className="relative w-full h-full rounded-2xl overflow-hidden">
+            <SafeFoodImage
+              src={imageUrl}
+              alt={name}
+              sizes={
+                imageSizes ??
+                "(max-width: 640px) 46vw, (max-width: 1024px) 32vw, 24vw"
+              }
+              priority={priority}
+              fallbackVariant={fallbackVariant}
+              className="object-contain sm:object-cover rounded-2xl"
+            />
+          </div>
+          {!isAvailable && (
+            <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/40">
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-bold text-white bg-[#181512]/85">
+                Sold Out
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Crisp Title + Quiet Subtitle + Price Row (Zero + / - buttons, zero divider) */}
+        <div className="px-3.5 pb-3.5 pt-0.5 sm:px-4 sm:pb-4 flex-1 flex flex-col justify-between gap-2 text-left">
+          <div className="min-w-0">
+            <h3
+              className="font-semibold text-[15px] leading-snug line-clamp-1"
+              style={{ color: "var(--text)" }}
+            >
+              {name}
+            </h3>
+            <div className="flex items-center gap-1.5 mt-1 min-w-0">
+              <VegIndicator veg={veg} />
+              <span
+                className="text-xs truncate"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {metaLabel || (veg ? "Pure Veg" : "Fresh Kitchen")}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span
+              className="inline-flex items-center font-bold text-[15px] tabular-nums"
+              style={{ color: "var(--text)" }}
+              aria-label={`₹${ourPrice}`}
+            >
+              ₹{ourPrice}
+            </span>
+
+            {inCartQtyLabel ? (
+              <span
+                className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums bg-[#181512] dark:bg-[var(--primary-fill)] text-white"
+                aria-label={`${inCartQtyLabel} in bag`}
+              >
+                {inCartQtyLabel}
+              </span>
+            ) : (
+              <span
+                className="w-2.5 h-2.5 rounded-full opacity-20"
+                style={{ background: "var(--text-secondary)" }}
+                aria-hidden="true"
+              />
+            )}
+          </div>
+        </div>
+      </>
+    );
+
+    return (
+      <article
+        id={id}
+        className={`relative rounded-[24px] overflow-hidden transition-[transform,box-shadow] duration-200 ease-out ${
+          !isAvailable ? "opacity-70" : "hover:-translate-y-0.5 hover:shadow-md"
+        } ${highlightClasses}`}
+        style={{
+          background: "var(--surface)",
+          boxShadow: "var(--shadow-sm)",
+        }}
+        aria-label={`${name}, ₹${ourPrice}${!isAvailable ? ", currently unavailable" : ""}`}
+      >
+        {onInspect ? (
+          <button
+            type="button"
+            onClick={onInspect}
+            aria-label={`Explore ${name}, ₹${ourPrice}${!isAvailable ? ", currently unavailable" : ""}`}
+            className="flex flex-col w-full h-full min-h-[44px] text-left rounded-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2 active:scale-[0.985] transition-transform"
+          >
+            {cardInner}
+          </button>
+        ) : (
+          <div className="flex flex-col w-full h-full">{cardInner}</div>
+        )}
+      </article>
+    );
+  }
 
   if (variant === "compact") {
     const compactMedia = (

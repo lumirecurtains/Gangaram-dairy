@@ -1,104 +1,82 @@
 "use client";
 
 import Link from "next/link";
-import { NavLink } from "./NavLink";
-import { useAuth, useCart, useNotification } from "@/lib/contexts";
 import { usePathname } from "next/navigation";
-import { Store, ShoppingCart, Bell, User, LogIn, Package, Heart } from "lucide-react";
+import { Heart, Home, LogIn, User, UtensilsCrossed } from "lucide-react";
+import { useAuth } from "@/lib/contexts";
 
 export function BottomNav() {
   const { user } = useAuth();
-  const { itemCount, openCartDrawer } = useCart();
-  const { unreadCount, loading } = useNotification();
   const pathname = usePathname() || "/";
 
-  const baseClass =
-    "flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-1 gap-0.5 text-[11px] font-medium rounded-full transition-opacity";
-  const activeClass = "text-[var(--primary)] opacity-100";
-  const inactiveClass = "opacity-75 hover:opacity-100";
-  const isAlertsActive =
-    pathname === "/notifications" || pathname.startsWith("/notifications/");
+  const isHome = pathname === "/" || pathname.startsWith("/h/");
+  const isTogether = pathname === "/together" || pathname.startsWith("/together/");
+  const isOrders =
+    pathname === "/orders" ||
+    pathname.startsWith("/orders/") ||
+    pathname.startsWith("/order/") ||
+    pathname.startsWith("/track/");
+  const isAccount =
+    pathname === "/profile" ||
+    pathname.startsWith("/profile/") ||
+    pathname === "/login";
+
+  const items = [
+    {
+      href: "/",
+      label: "Home",
+      active: isHome,
+      icon: Home,
+    },
+    {
+      href: "/together",
+      label: "Together",
+      active: isTogether,
+      icon: Heart,
+    },
+    {
+      href: "/orders",
+      label: "Orders",
+      active: isOrders,
+      icon: UtensilsCrossed,
+    },
+    {
+      href: user ? "/profile" : "/login",
+      label: user ? "Profile" : "Login",
+      active: isAccount,
+      icon: user ? User : LogIn,
+    },
+  ];
 
   return (
     <nav
       aria-label="Bottom navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-50 px-3 pb-[max(8px,env(safe-area-inset-bottom))] pointer-events-none"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-50 px-4 pb-[max(12px,env(safe-area-inset-bottom))] pointer-events-none"
     >
-      <div
-        className="pointer-events-auto mx-auto max-w-md h-16 rounded-full border shadow-lg glass flex items-center justify-around px-2"
-        style={{ borderColor: "var(--border)" }}
-      >
-        <NavLink href="/" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-          <Store className="w-5 h-5" aria-hidden="true" />
-          <span>Home</span>
-        </NavLink>
-
-        <NavLink href="/together" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-          <Heart className="w-5 h-5" style={{ color: "var(--primary)" }} aria-hidden="true" />
-          <span>Together</span>
-        </NavLink>
-
-        <button
-          type="button"
-          onClick={openCartDrawer}
-          className={`relative ${baseClass} ${inactiveClass}`}
-          style={{ color: "var(--text)" }}
-          aria-label={`Open cart, ${itemCount} items`}
-        >
-          <ShoppingCart className="w-5 h-5" aria-hidden="true" />
-          <span aria-hidden="true">Cart</span>
-          <span
-            aria-hidden="true"
-            className={`absolute top-0.5 right-1 min-w-[18px] h-[18px] px-1 rounded-full text-white text-[11px] flex items-center justify-center transition-all duration-300 ${
-              itemCount > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"
-            }`}
-            style={{ background: "var(--primary-fill)" }}
-          >
-            {itemCount > 9 ? "9+" : itemCount}
-          </span>
-          <span className="sr-only" aria-live="polite" aria-atomic="true">
-            {itemCount} items in cart
-          </span>
-        </button>
-
-        <NavLink href="/orders" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-          <Package className="w-5 h-5" aria-hidden="true" />
-          <span>Orders</span>
-        </NavLink>
-
-        <Link
-          href="/notifications"
-          className={`${baseClass} ${isAlertsActive ? activeClass : inactiveClass}`}
-          aria-label={`Alerts, ${unreadCount} unread`}
-          aria-current={isAlertsActive ? "page" : undefined}
-        >
-          <div className="relative">
-            <Bell className="w-5 h-5" aria-hidden="true" />
-            <span
-              aria-hidden="true"
-              className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full transition-all duration-300 ${
-                !loading && unreadCount > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"
+      <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100vw-24px)] rounded-full bg-[#181512] dark:bg-[#221F2A] border border-white/15 shadow-2xl p-1.5 flex items-center gap-1">
+        {items.map((item) => {
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-label={item.label}
+              aria-current={item.active ? "page" : undefined}
+              className={`inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                item.active
+                  ? "bg-white text-[#181512] px-4 gap-2 font-semibold text-xs shadow-xs"
+                  : "w-11 h-11 text-white/80 hover:text-white"
               }`}
-              style={{ background: "var(--primary)" }}
-            />
-          </div>
-          <span aria-hidden="true">Alerts</span>
-          <span className="sr-only" aria-live="polite" aria-atomic="true">
-            {unreadCount} unread alerts
-          </span>
-        </Link>
-
-        {user ? (
-          <NavLink href="/profile" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-            <User className="w-5 h-5" aria-hidden="true" />
-            <span>Profile</span>
-          </NavLink>
-        ) : (
-          <NavLink href="/login" className={baseClass} activeClassName={activeClass} inactiveClassName={inactiveClass}>
-            <LogIn className="w-5 h-5" aria-hidden="true" />
-            <span>Login</span>
-          </NavLink>
-        )}
+            >
+              <Icon className="w-[18px] h-[18px] flex-shrink-0" aria-hidden="true" />
+              {item.active && (
+                <span className="whitespace-nowrap text-xs font-semibold">
+                  {item.label}
+                </span>
+              )}
+            </Link>
+          );
+        })}
       </div>
     </nav>
   );

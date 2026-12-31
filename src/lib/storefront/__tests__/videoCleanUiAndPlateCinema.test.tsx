@@ -4,7 +4,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import fs from "node:fs";
 import path from "node:path";
 
-import { getBoxVesselVisual } from "@/lib/storefront/plateComposerHelpers";
+import {
+  computePlateSlotLayout,
+  getBoxVesselVisual,
+} from "@/lib/storefront/plateComposerHelpers";
 
 const mockCartState = {
   items: [] as Array<{
@@ -38,6 +41,7 @@ let mockAdaptiveControl = {
 vi.mock("@/lib/contexts", () => ({
   useCart: () => mockCartState,
   useAuth: () => ({ user: null, claims: null, loading: false, logout: vi.fn() }),
+  useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
   useNotification: () => ({ unreadCount: 0, loading: false }),
 }));
 
@@ -87,6 +91,10 @@ vi.mock("next/image", () => ({
 }));
 
 import { PlateStudioComposer } from "@/lib/components/storefront/PlateStudioComposer";
+import { QuickAddSheet } from "@/lib/components/storefront/QuickAddSheet";
+import { StorefrontTopBar } from "@/lib/components/storefront/StorefrontTopBar";
+import { RestaurantSearch } from "@/lib/components/storefront/RestaurantSearch";
+import { CategoryTabs } from "@/lib/components/menu/CategoryTabs";
 import { DishCardShell } from "@/lib/components/menu/DishCardShell";
 import { MenuItemCard } from "@/lib/components/menu/MenuItemCard";
 import { HeroBanner } from "@/lib/components/storefront/HeroBanner";
@@ -211,7 +219,23 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     expect(src).toContain("useRef<AdaptiveTier>(sessionTier ?? hookTier)");
     expect(src).toContain('prevOverflow === "hidden" ? "" : prevOverflow');
     expect(src).toContain("Select Location to Order");
-    expect(src).toContain("border-b-2");
+    expect(src).toContain("plate-slow-reveal");
+    expect(src).toContain("plate-pedestal-rise");
+    expect(src).toContain("box-launch-up");
+    // Bug #1 regression: outer medallion wrapper must NOT have overflow-hidden so ×N badge is never clipped
+    expect(src).toContain("absolute -top-1 -right-1 z-30");
+
+    // Bug #2 regression: 3-item on-plate polar layout keeps generous spacing between medallions
+    const layout3 = computePlateSlotLayout([
+      { itemId: "a", name: "Butter Chicken", category: "Mains" },
+      { itemId: "b", name: "Butter Naan", category: "Breads" },
+      { itemId: "c", name: "Rasmalai", category: "Sweets" },
+    ]);
+    expect(layout3.onPlateSlots).toHaveLength(3);
+    const [p0, p1, p2] = layout3.onPlateSlots;
+    expect(Math.hypot(p0.xPct - p1.xPct, p0.yPct - p1.yPct)).toBeGreaterThanOrEqual(30);
+    expect(Math.hypot(p0.xPct - p2.xPct, p0.yPct - p2.yPct)).toBeGreaterThanOrEqual(30);
+    expect(Math.hypot(p1.xPct - p2.xPct, p1.yPct - p2.yPct)).toBeGreaterThanOrEqual(35);
 
     // Regression: when freshly mounted composer's own hook starts on SSR default "light",
     // passing sessionTier="cinema" from already-mounted parent enables cinema motion classes.
@@ -229,6 +253,7 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
       })
     );
     expect(sessionCinemaHtml).toContain("plate-medallion-enter");
+    expect(sessionCinemaHtml).toContain("plate-slow-reveal");
     expect(sessionCinemaHtml).toContain("backdrop-blur-xs");
 
     // Gear 1 / reducedMotion renders static without motion classes
@@ -245,8 +270,117 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
       })
     );
     expect(staticHtml).not.toContain("plate-medallion-enter");
+    expect(staticHtml).not.toContain("plate-slow-reveal");
     expect(staticHtml).not.toContain("plate-carousel-enter-");
     expect(staticHtml).not.toContain("backdrop-blur-xs");
+  });
+
+  it("QuickAddSheet (Gear 1 light), video_minimal cards, StorefrontTopBar, RestaurantSearch & CategoryTabs enforce exact video_1.mp4 cleanliness", () => {
+    const quickHtml = renderToStaticMarkup(
+      React.createElement(QuickAddSheet, {
+        item: SAMPLE_MENU[3],
+        merchantId: "branch-a",
+        merchantName: "Panhas Heritage Kitchen",
+        onClose: vi.fn(),
+        onConfirmAdded: vi.fn(),
+      })
+    );
+    expect(quickHtml).toContain('role="dialog"');
+    expect(quickHtml).toContain("250g");
+    expect(quickHtml).toContain("500g");
+    expect(quickHtml).toContain("Add to cart");
+    expect(quickHtml).not.toContain("backdrop-blur");
+
+    // Sold-out dish disables Beat 1 CTA immediately with "Currently Unavailable"
+    const soldOutPlateHtml = renderToStaticMarkup(
+      React.createElement(PlateStudioComposer, {
+        heroItem: { ...SAMPLE_MENU[0], isAvailable: false },
+        allMenuItems: SAMPLE_MENU,
+        merchantId: "branch-a",
+        merchantName: "Panhas Heritage Kitchen",
+        onClose: vi.fn(),
+        onSealedConfirm: vi.fn(),
+      })
+    );
+    expect(soldOutPlateHtml).toContain("Currently Unavailable");
+    expect(soldOutPlateHtml).toContain("disabled");
+
+    // QuickAddSheet uses useFocusTrap
+    const quickSrc = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/lib/components/storefront/QuickAddSheet.tsx"
+      ),
+      "utf8"
+    );
+    expect(quickSrc).toContain("useFocusTrap(dialogRef, true)");
+
+    // video_minimal card has ZERO "+" / "-" buttons, preserves accessible VegIndicator & unavailable label
+    mockCartState.items = [
+      {
+        itemId: "kaju-1",
+        name: "Kaju Katli (250g)",
+        ourPrice: 250,
+        aggregatorPrice: 310,
+        baseCost: 120,
+        hotelProfit: 130,
+        qty: 2,
+      },
+    ];
+    const minimalCardHtml = renderToStaticMarkup(
+      React.createElement(MenuItemCard, {
+        itemId: "kaju-1",
+        merchantId: "m1",
+        merchantName: "Panhas Kitchen",
+        name: "Kaju Katli (250g)",
+        description: "Pure cashew sweet",
+        ourPrice: 250,
+        aggregatorPrice: 310,
+        category: "Sweets",
+        imageUrl: "https://images.unsplash.com/kaju.jpg",
+        veg: true,
+        isAvailable: true,
+        cardStyle: "video_minimal",
+        measureUnit: "250g",
+        packingZone: "mithai_box",
+        onInspect: vi.fn(),
+      })
+    );
+    expect(minimalCardHtml).toContain("500g");
+    expect(minimalCardHtml).toContain("rounded-[24px]");
+    expect(minimalCardHtml).not.toContain("Save ₹60");
+    expect(minimalCardHtml).not.toContain("Decrease quantity");
+    expect(minimalCardHtml).not.toMatch(/<button\b[^>]*>(?:(?!<\/button>)[\s\S])*<button\b/i);
+
+    const searchHtml = renderToStaticMarkup(
+      React.createElement(RestaurantSearch, {
+        onSearch: vi.fn(),
+        vegOnly: false,
+        onToggleVegOnly: vi.fn(),
+      })
+    );
+    expect(searchHtml).toContain("Search the menu...");
+    expect(searchHtml).toContain('aria-pressed="false"');
+
+    const catHtml = renderToStaticMarkup(
+      React.createElement(CategoryTabs, {
+        categories: ["Sweets", "Mains"],
+        selected: null,
+        onSelect: vi.fn(),
+      })
+    );
+    expect(catHtml).toContain("bg-[#181512]");
+    expect(catHtml).toContain(">All<");
+    expect(catHtml).toContain(">Sweets<");
+
+    const topHtml = renderToStaticMarkup(
+      React.createElement(StorefrontTopBar, {
+        locationStatus: "unset",
+        onOpenLocationPicker: vi.fn(),
+      })
+    );
+    expect(topHtml).toContain("Gangaram");
+    expect(topHtml).toContain("Select location");
   });
 
   it("DishCardShell & MenuItemCard keep 0 contexts, sibling onInspect with focus ring, zero nested buttons, F-012 & minimal monochrome stepper", () => {
@@ -383,9 +517,12 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     );
     expect(branchSrc).toContain("next/dynamic");
     expect(branchSrc).toContain("loading: () =>");
-    expect(branchSrc).toContain("min-[360px]:grid-cols-2");
+    expect(branchSrc).toContain("QuickAddSheet");
+    expect(branchSrc).toContain("grid-cols-2");
     expect(branchSrc).toContain("top-island-enter");
     expect((branchSrc.match(/\bonSnapshot\s*\(/g) ?? []).length).toBe(3);
+    expect(branchSrc).not.toContain("<HeroBanner");
+    expect(branchSrc).not.toContain("<PriceComparison");
     expect(branchSrc).not.toContain("TasteCompass");
     expect(branchSrc).not.toContain("INLINE_CRAVING_PRESETS");
     expect(branchSrc).not.toContain("Open Taste Compass");
@@ -408,16 +545,20 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     expect(medallionMatch).not.toBeNull();
     expect(medallionMatch![1]).not.toContain("-50%");
 
-    // Zero forbidden low-contrast classes or text-[10px] across Step 2 UI files
+    // Zero forbidden low-contrast classes or text-[10px] across Step 2 & video_1.mp4 UI files
     const step2Files = [
       "src/lib/components/storefront/PlateStudioComposer.tsx",
+      "src/lib/components/storefront/QuickAddSheet.tsx",
+      "src/lib/components/storefront/StorefrontTopBar.tsx",
+      "src/lib/components/storefront/RestaurantSearch.tsx",
+      "src/lib/components/menu/CategoryTabs.tsx",
       "src/lib/components/menu/DishCardShell.tsx",
       "src/lib/components/menu/MenuItemCard.tsx",
-      "src/lib/components/storefront/FeaturedSection.tsx",
       "src/lib/components/storefront/HeroBanner.tsx",
       "src/lib/components/storefront/BranchMenuExperience.tsx",
       "src/lib/components/cart/FloatingCartButton.tsx",
       "src/lib/components/layout/BottomNav.tsx",
+      "src/app/page.tsx",
     ];
     for (const rel of step2Files) {
       const src = fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");

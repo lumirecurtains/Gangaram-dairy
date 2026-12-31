@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, AlertCircle } from "lucide-react";
-import { Navbar } from "@/lib/components/layout/Navbar";
+import { AlertCircle } from "lucide-react";
+import { StorefrontTopBar } from "@/lib/components/storefront/StorefrontTopBar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { FloatingCartButton } from "@/lib/components/cart/FloatingCartButton";
@@ -29,7 +29,7 @@ export default function RestaurantPageClient({
   if (initialError) {
     return (
       <div className="min-h-screen flex flex-col">
-        <Navbar />
+        <StorefrontTopBar backHref="/" branchSubtitle="Storefront" />
         <main
           id="main-content"
           tabIndex={-1}
@@ -50,23 +50,19 @@ export default function RestaurantPageClient({
     );
   }
 
+  const branchSubtitle = initialStorefront
+    ? `${initialStorefront.name}${initialStorefront.city ? ` · ${initialStorefront.city}` : ""}`
+    : "Fresh Kitchen";
+
   return (
     <div className="min-h-screen flex flex-col">
-      <Navbar />
+      <StorefrontTopBar backHref="/" branchSubtitle={branchSubtitle} />
 
       <main
         id="main-content"
         tabIndex={-1}
-        className="flex-1 max-w-7xl 2xl:max-w-[1440px] mx-auto w-full px-4 py-6 pb-24 md:pb-12 focus:outline-none"
+        className="flex-1 max-w-5xl 2xl:max-w-6xl mx-auto w-full px-4 pt-2 pb-28 md:pb-12 focus:outline-none"
       >
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1 min-h-[44px] px-2 -ml-2 rounded-lg text-sm mb-4 hover:opacity-80 active:scale-[0.98]"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back
-        </Link>
-
         {initialStorefront && (
           <BranchMenuExperience
             merchantId={initialStorefront.merchantId}

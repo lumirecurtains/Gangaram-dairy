@@ -10,12 +10,10 @@ import {
 } from "react";
 import {
   ArrowLeft,
-  ArrowRight,
   Check,
   Minus,
   Package,
-  Plus,
-  X,
+  ShoppingBag,
 } from "lucide-react";
 import { useCart } from "@/lib/contexts";
 import {
@@ -93,7 +91,13 @@ export function PlateStudioComposer({
   onClose,
   onSealedConfirm,
 }: PlateStudioComposerProps) {
-  const { items: cartItems, merchantId: cartMerchantId, addItems } = useCart();
+  const {
+    items: cartItems,
+    itemCount: cartItemCount,
+    merchantId: cartMerchantId,
+    addItems,
+    openCartDrawer,
+  } = useCart();
   const { tier: hookTier, reducedMotion } = useAdaptiveTierControl();
 
   // Session-Locked Tier Guard (Anti-Flap Trap #2):
@@ -104,16 +108,20 @@ export function PlateStudioComposer({
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const sealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const launchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const generationRef = useRef<number>(0);
   const sealedOnceRef = useRef<boolean>(false);
 
   const [beat, setBeat] = useState<ComposerBeat>("pick_pack");
+  const isSealingRef = useRef<boolean>(false);
+  isSealingRef.current = beat === "sealing";
   const [heroQty, setHeroQty] = useState<number>(1);
   const [plateSlideDir, setPlateSlideDir] = useState<"left" | "right" | null>(null);
   const [plateSlideTick, setPlateSlideTick] = useState<number>(0);
   const [selectedPairings, setSelectedPairings] = useState<Record<string, number>>({});
   const [lidClosed, setLidClosed] = useState<boolean>(false);
+  const [boxLaunching, setBoxLaunching] = useState<boolean>(false);
   const [sheenX, setSheenX] = useState<number>(0);
   const [sheenActive, setSheenActive] = useState<boolean>(false);
 
@@ -128,6 +136,10 @@ export function PlateStudioComposer({
     if (sealTimerRef.current !== null) {
       clearTimeout(sealTimerRef.current);
       sealTimerRef.current = null;
+    }
+    if (launchTimerRef.current !== null) {
+      clearTimeout(launchTimerRef.current);
+      launchTimerRef.current = null;
     }
     if (handoffTimerRef.current !== null) {
       clearTimeout(handoffTimerRef.current);
@@ -148,7 +160,7 @@ export function PlateStudioComposer({
       document.body.style.overflow = "hidden";
     }
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !isSealingRef.current) {
         handleSafeClose();
       }
     };
@@ -170,6 +182,10 @@ export function PlateStudioComposer({
   const pairingTabs = useMemo(
     () => buildPairingTabs(heroItem, allMenuItems),
     [heroItem, allMenuItems]
+  );
+  const hasPairings = useMemo(
+    () => pairingTabs.some((tab) => tab.items.length > 0),
+    [pairingTabs]
   );
 
   const defaultTabKey: PlatePairingTabKey = useMemo(() => {
@@ -437,17 +453,25 @@ export function PlateStudioComposer({
     clearTimers();
     setBeat("sealing");
     setLidClosed(false);
+    setBoxLaunching(false);
 
     sealTimerRef.current = setTimeout(() => {
       if (generationRef.current !== gen) return;
       setLidClosed(true);
     }, allowCinema ? 240 : 120);
 
+    if (allowCinema) {
+      launchTimerRef.current = setTimeout(() => {
+        if (generationRef.current !== gen) return;
+        setBoxLaunching(true);
+      }, 760);
+    }
+
     handoffTimerRef.current = setTimeout(() => {
       if (generationRef.current !== gen) return;
       onSealedConfirm(payload);
       onClose();
-    }, allowCinema ? 920 : 480);
+    }, allowCinema ? 1120 : 480);
   }, [
     addItems,
     allowCinema,
@@ -472,11 +496,13 @@ export function PlateStudioComposer({
     item?.veg === true ? "veg" : item?.veg === false ? "non_veg" : "neutral";
 
   const plateSlideClass =
-    allowMotion && plateSlideDir === "right"
-      ? "plate-carousel-enter-right"
-      : allowMotion && plateSlideDir === "left"
-        ? "plate-carousel-enter-left"
-        : "";
+    !allowMotion || beat !== "pick_pack"
+      ? ""
+      : plateSlideDir === "right"
+        ? "plate-carousel-enter-right"
+        : plateSlideDir === "left"
+          ? "plate-carousel-enter-left"
+          : "plate-slow-reveal";
 
   const headerTitle =
     beat === "pick_pack"
@@ -484,7 +510,7 @@ export function PlateStudioComposer({
         ? "Pick your pack"
         : "Pick your plate"
       : beat === "pairings"
-        ? "Complete your plate"
+        ? cleanHeroName
         : `Sealing ${vessel.shortLabel}`;
 
   const finalCtaLabel =
@@ -494,7 +520,7 @@ export function PlateStudioComposer({
         ? "Select Location to Order"
         : beat === "sealing"
           ? "Packing your box..."
-          : "Add to Cart";
+          : "Add to cart";
 
   return (
     <div
@@ -512,50 +538,70 @@ export function PlateStudioComposer({
         style={{ background: "var(--bg)", color: "var(--text)" }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Minimal Header */}
+        {/* Minimal video_1.mp4 Header: circular Back (<), centered title + branch, circular Bag */}
         <div
-          className="lg:col-span-12 flex items-center justify-between px-4 py-3 border-b flex-shrink-0"
-          style={{ borderColor: "var(--border)", background: "var(--surface)" }}
+          className="lg:col-span-12 flex items-center justify-between px-4 pt-3 pb-2 flex-shrink-0"
+          style={{ background: "var(--bg)" }}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            {beat === "pairings" ? (
-              <button
-                type="button"
-                onClick={() => setBeat("pick_pack")}
-                aria-label="Back to pack size"
-                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -ml-2 rounded-full hover:opacity-80"
-                style={{ color: "var(--text)" }}
-              >
-                <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-              </button>
-            ) : null}
-            <div className="min-w-0">
+          <button
+            type="button"
+            disabled={beat === "sealing"}
+            onClick={beat === "pairings" ? () => setBeat("pick_pack") : handleSafeClose}
+            aria-label={beat === "pairings" ? "Back to pack size" : "Close plate composer"}
+            className="inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full border shadow-xs flex-shrink-0 transition-transform active:scale-95 disabled:opacity-40"
+            style={{
+              background: "var(--surface)",
+              borderColor: "var(--border)",
+              color: "var(--text)",
+            }}
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <div className="min-w-0 text-center px-2">
+            <h2 className="text-sm sm:text-base font-bold leading-tight truncate heading-tight">
+              {headerTitle}
+            </h2>
+            {beat === "pick_pack" && (
               <p
-                className="text-xs font-medium truncate"
+                className="text-xs font-medium truncate mt-0.5"
                 style={{ color: "var(--text-secondary)" }}
               >
                 {merchantName || "Fresh Kitchen"}
               </p>
-              <h2 className="text-base sm:text-lg font-bold leading-tight truncate heading-tight">
-                {headerTitle}
-              </h2>
-            </div>
+            )}
           </div>
 
           <button
             type="button"
-            onClick={handleSafeClose}
-            aria-label="Close plate composer"
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] -mr-2 rounded-full hover:opacity-80 flex-shrink-0"
-            style={{ color: "var(--text)" }}
+            disabled={beat === "sealing"}
+            onClick={() => {
+              handleSafeClose();
+              openCartDrawer();
+            }}
+            aria-label={`Open cart, ${cartItemCount} items`}
+            className="relative inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full border shadow-xs flex-shrink-0 transition-transform active:scale-95 disabled:opacity-40"
+            style={{
+              background: "var(--surface)",
+              borderColor: "var(--border)",
+              color: "var(--text)",
+            }}
           >
-            <X className="w-5 h-5" aria-hidden="true" />
+            <ShoppingBag className="w-4 h-4" aria-hidden="true" />
+            {cartItemCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#181512] dark:bg-[var(--primary-fill)] text-white text-[11px] font-bold tabular-nums flex items-center justify-center"
+              >
+                {cartItemCount > 9 ? "9+" : cartItemCount}
+              </span>
+            )}
           </button>
         </div>
 
         {/* LEFT / TOP: Creamy Porcelain Studio Stage & Beat 4 Vessel Box */}
         <div
-          className="relative lg:col-span-7 flex flex-col items-center justify-center px-4 py-5 sm:py-6 overflow-hidden flex-shrink-0 min-h-[280px] sm:min-h-[340px] lg:min-h-0 porcelain-stage"
+          className="relative lg:col-span-7 flex flex-col items-center justify-center px-4 py-3 sm:py-5 overflow-hidden flex-shrink-0 min-h-[260px] sm:min-h-[330px] lg:min-h-0 porcelain-stage"
           onPointerMove={handleStagePointerMove}
           onPointerLeave={handleStagePointerLeave}
         >
@@ -573,7 +619,7 @@ export function PlateStudioComposer({
           )}
 
           {beat !== "sealing" ? (
-            <div className="flex flex-col items-center w-full max-w-[330px] sm:max-w-[380px]">
+            <div className="flex flex-col items-center w-full max-w-[300px] sm:max-w-[360px]">
               <div className="relative w-full aspect-square flex items-center justify-center">
                 {/* Gear 2+ Left/Right Peek Plates on Pack Carousel */}
                 {allowMotion && beat === "pick_pack" && prevPeekStep && (
@@ -609,7 +655,7 @@ export function PlateStudioComposer({
 
                 {/* Porcelain Plate Disc (nudges left when chilled drinks sit beside right rim) */}
                 <div
-                  key={allowMotion && beat === "pick_pack" ? plateSlideTick : "static"}
+                  key={allowMotion ? plateSlideTick : "static"}
                   className={`relative aspect-square rounded-full plate-rim flex items-center justify-center transition-transform duration-500 ${
                     plateLayout.besidePlateSlots.length > 0
                       ? "w-[74%] sm:w-[76%] -translate-x-[7%]"
@@ -623,7 +669,7 @@ export function PlateStudioComposer({
                     style={{ borderColor: "var(--border)" }}
                   />
 
-                  {/* On-Plate Medallions with animated no-clutter ×N badge */}
+                  {/* On-Plate Medallions: non-clipped outer wrapper (Fix #1) + layered fan stack for qty >= 2 */}
                   {plateLayout.onPlateSlots.map((slot) => {
                     const slotItem = itemById.get(slot.itemId);
                     if (!slotItem) return null;
@@ -631,15 +677,17 @@ export function PlateStudioComposer({
                       slot.itemId === heroItem.id
                         ? heroQty
                         : selectedPairings[slot.itemId] ?? 1;
+                    const isPairingMulti =
+                      slot.itemId !== heroItem.id && slotQty >= 2;
                     const basePct =
                       slot.itemId === heroItem.id &&
                       plateLayout.onPlateSlots.length === 1
                         ? 58
-                        : 42;
+                        : 40;
                     return (
                       <div
                         key={slot.itemId}
-                        className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full plate-medallion overflow-hidden ${
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 ${
                           allowMotion ? "plate-medallion-enter" : ""
                         }`}
                         style={{
@@ -650,18 +698,59 @@ export function PlateStudioComposer({
                           zIndex: slot.zIndex,
                         }}
                       >
-                        <SafeFoodImage
-                          src={slotItem.imageUrl}
-                          alt={slotItem.name}
-                          sizes="180px"
-                          priority={slot.itemId === heroItem.id}
-                          fallbackVariant={fallbackVariantFor(slotItem)}
-                          className="object-cover rounded-full"
-                        />
+                        {/* Subtle fanned stack layers for repeated pairings (exact video_1.mp4 00:12-00:13) */}
+                        {isPairingMulti && (
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-full plate-medallion overflow-hidden opacity-85"
+                            style={{
+                              transform: "translate3d(-6px, -4px, 0) rotate(-8deg)",
+                            }}
+                          >
+                            <SafeFoodImage
+                              src={slotItem.imageUrl}
+                              alt=""
+                              sizes="120px"
+                              fallbackVariant={fallbackVariantFor(slotItem)}
+                              className="object-cover rounded-full"
+                            />
+                          </div>
+                        )}
+                        {isPairingMulti && slotQty >= 3 && (
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-full plate-medallion overflow-hidden opacity-70"
+                            style={{
+                              transform: "translate3d(-11px, -7px, 0) rotate(-14deg)",
+                            }}
+                          >
+                            <SafeFoodImage
+                              src={slotItem.imageUrl}
+                              alt=""
+                              sizes="120px"
+                              fallbackVariant={fallbackVariantFor(slotItem)}
+                              className="object-cover rounded-full"
+                            />
+                          </div>
+                        )}
+
+                        {/* Inner clipped circular ceramic medallion */}
+                        <div className="relative w-full h-full rounded-full plate-medallion overflow-hidden">
+                          <SafeFoodImage
+                            src={slotItem.imageUrl}
+                            alt={slotItem.name}
+                            sizes="180px"
+                            priority={slot.itemId === heroItem.id}
+                            fallbackVariant={fallbackVariantFor(slotItem)}
+                            className="object-cover rounded-full"
+                          />
+                        </div>
+
+                        {/* Unclipped outer ×N count badge (Fix #1) */}
                         {slotQty > 1 && (
                           <span
                             key={`${slot.itemId}-qty-${slotQty}`}
-                            className={`absolute bottom-1 right-1 px-1.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums bg-[#181512] text-white border border-white/25 ${
+                            className={`absolute -top-1 -right-1 z-30 min-w-[24px] h-6 px-1.5 rounded-full text-[11px] font-bold tabular-nums bg-[#181512] dark:bg-[var(--primary-fill)] text-white border-2 border-white dark:border-[#1C1A22] shadow-md flex items-center justify-center ${
                               allowMotion ? "animate-count-up" : ""
                             }`}
                             aria-label={`${slotQty} of ${slotItem.name}`}
@@ -674,7 +763,7 @@ export function PlateStudioComposer({
                   })}
                 </div>
 
-                {/* Chilled Drinks outside right rim (zero clipping inside container) */}
+                {/* Chilled Drinks outside right rim (non-clipped badge + zero edge clipping) */}
                 {plateLayout.besidePlateSlots.map((slot) => {
                   const drinkItem = itemById.get(slot.itemId);
                   if (!drinkItem) return null;
@@ -682,7 +771,7 @@ export function PlateStudioComposer({
                   return (
                     <div
                       key={slot.itemId}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full plate-medallion overflow-hidden ${
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 ${
                         allowMotion ? "plate-medallion-enter" : ""
                       }`}
                       style={{
@@ -693,17 +782,19 @@ export function PlateStudioComposer({
                         zIndex: slot.zIndex,
                       }}
                     >
-                      <SafeFoodImage
-                        src={drinkItem.imageUrl}
-                        alt={drinkItem.name}
-                        sizes="110px"
-                        fallbackVariant={fallbackVariantFor(drinkItem)}
-                        className="object-cover rounded-full"
-                      />
+                      <div className="relative w-full h-full rounded-full plate-medallion overflow-hidden">
+                        <SafeFoodImage
+                          src={drinkItem.imageUrl}
+                          alt={drinkItem.name}
+                          sizes="110px"
+                          fallbackVariant={fallbackVariantFor(drinkItem)}
+                          className="object-cover rounded-full"
+                        />
+                      </div>
                       {drinkQty > 1 && (
                         <span
                           key={`${slot.itemId}-qty-${drinkQty}`}
-                          className={`absolute bottom-0.5 right-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums bg-[#181512] text-white border border-white/25 ${
+                          className={`absolute -top-1 -right-1 z-30 min-w-[22px] h-[22px] px-1 rounded-full text-[11px] font-bold tabular-nums bg-[#181512] dark:bg-[var(--primary-fill)] text-white border-2 border-white dark:border-[#1C1A22] shadow-md flex items-center justify-center ${
                             allowMotion ? "animate-count-up" : ""
                           }`}
                         >
@@ -720,22 +811,14 @@ export function PlateStudioComposer({
                   </span>
                 )}
               </div>
-
-              {/* Quiet vessel pill in normal flex flow below plate */}
-              <div
-                className="mt-3 px-3 py-1 rounded-full text-[11px] font-semibold border whitespace-nowrap"
-                style={{
-                  background: "var(--surface)",
-                  color: "var(--text-secondary)",
-                  borderColor: "var(--border)",
-                }}
-              >
-                {vessel.shortLabel}
-              </div>
             </div>
           ) : (
-            /* Beat 4: Category-Smart Cream-Gold / Kraft Box Seal & 3D Lid Fold */
-            <div className="relative w-full max-w-[300px] sm:max-w-[340px] flex flex-col items-center justify-center py-4">
+            /* Beat 4–5: Category-Smart Cream-Gold / Kraft Box Seal, 3D Lid Fold & Launch Up */
+            <div
+              className={`relative w-full max-w-[280px] sm:max-w-[320px] flex flex-col items-center justify-center py-4 ${
+                boxLaunching && allowMotion ? "box-launch-up" : ""
+              }`}
+            >
               <div
                 className="relative w-full aspect-[4/3] rounded-2xl border p-4 shadow-2xl flex flex-col items-center justify-center overflow-hidden"
                 style={{
@@ -766,7 +849,7 @@ export function PlateStudioComposer({
                   ))}
                 </div>
 
-                {/* Folding Branded Lid */}
+                {/* Folding Branded Lid — centered obsidian pill brand seal like video_1.mp4 00:21.5 */}
                 <div
                   className={`absolute inset-0 rounded-2xl border flex flex-col items-center justify-center px-5 text-center box-lid-fold ${
                     lidClosed ? "box-lid-closed" : "box-lid-open"
@@ -777,16 +860,12 @@ export function PlateStudioComposer({
                     color: vessel.sealTextColor,
                   }}
                 >
-                  <Package
-                    className="w-7 h-7 mb-2 opacity-85"
-                    style={{ color: vessel.accentHex }}
-                    aria-hidden="true"
-                  />
-                  <p className="text-lg sm:text-xl font-extrabold tracking-tight leading-tight line-clamp-2">
-                    {vessel.lidBrandText}
-                  </p>
+                  <span className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#181512] text-white text-sm sm:text-base font-bold tracking-tight shadow-md max-w-full">
+                    <Package className="w-4 h-4 flex-shrink-0 opacity-85" aria-hidden="true" />
+                    <span className="truncate">{vessel.lidBrandText}</span>
+                  </span>
                   <span
-                    className="mt-2 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
+                    className="mt-2.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
                     style={{
                       borderColor: vessel.borderHex,
                       color: vessel.sealTextColor,
@@ -807,149 +886,146 @@ export function PlateStudioComposer({
           )}
         </div>
 
-        {/* RIGHT / BOTTOM: Calm Pedestal Panel & Sticky Obsidian Action Bar */}
+        {/* RIGHT / BOTTOM: Pure White Vertical Pedestal Card (exact video_1.mp4 00:05-00:18) */}
         <div
-          className="lg:col-span-5 flex flex-col flex-1 min-h-0 border-t lg:border-t-0 lg:border-l"
+          className={`lg:col-span-5 flex flex-col flex-1 min-h-0 rounded-t-[36px] lg:rounded-none shadow-[0_-10px_30px_rgba(24,21,18,0.06)] lg:shadow-none lg:border-l ${
+            allowMotion ? "plate-pedestal-rise" : ""
+          }`}
           style={{ borderColor: "var(--border)", background: "var(--surface)" }}
         >
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-            {/* Dish Title + Large Crisp Rolling Price */}
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span
-                  className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border tabular-nums"
-                  style={{
-                    background: "var(--surface-muted)",
-                    color: "var(--text)",
-                    borderColor: "var(--border)",
-                  }}
-                >
-                  {heroMeasureLabel}
-                </span>
-                {extraCount > 0 && (
-                  <span
-                    className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums"
-                    style={{
-                      background: "var(--accent-light)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    {extraCount} added
-                  </span>
-                )}
-              </div>
+          <div className="flex-1 overflow-y-auto px-5 pt-5 pb-3 space-y-4">
+            {/* Centered Dish Title + Subtitle + Rolling Price (video_1.mp4 symmetry) */}
+            <div className="text-center space-y-1">
+              {beat === "pick_pack" && (
+                <>
+                  <h3 className="text-xl sm:text-2xl font-bold leading-snug heading-tight">
+                    {cleanHeroName}
+                  </h3>
+                  {heroItem.description && (
+                    <p
+                      className="text-xs sm:text-sm line-clamp-1 max-w-xs mx-auto"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {heroItem.description}
+                    </p>
+                  )}
+                </>
+              )}
 
-              <h3 className="text-xl sm:text-2xl font-bold leading-snug heading-tight">
-                {cleanHeroName}
-              </h3>
-
-              <p className="text-2xl sm:text-3xl font-extrabold tabular-nums tracking-tight">
+              <p className="text-3xl font-extrabold tabular-nums tracking-tight pt-0.5">
                 <RollingNumber value={batchTotal} prefix="₹" />
               </p>
+
+              {beat !== "pick_pack" && (
+                <p
+                  className="text-xs font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {heroMeasureLabel}
+                  {heroItem.description ? ` · ${heroItem.description}` : ""}
+                </p>
+              )}
             </div>
 
             {beat === "pick_pack" && (
-              <div className="space-y-3">
-                <p
-                  className="text-xs font-semibold uppercase tracking-wide"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Choose {heroMeasure.kind === "weight_g" ? "weight" : "portion"}
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5">
-                  {packSteps.map((step) => {
-                    const isSelected = step.qty === heroQty;
-                    return (
-                      <button
-                        key={step.qty}
-                        type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => handleSelectPackQty(step.qty)}
-                        className={`min-h-[56px] px-3 py-2.5 rounded-2xl border flex flex-col items-center justify-center gap-0.5 transition-all active:scale-[0.98] ${
+              <div className="grid grid-cols-4 gap-2.5 pt-1">
+                {packSteps.map((step) => {
+                  const isSelected = step.qty === heroQty;
+                  return (
+                    <button
+                      key={step.qty}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => handleSelectPackQty(step.qty)}
+                      className="flex flex-col items-center gap-1.5 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] rounded-2xl transition-transform active:scale-95"
+                    >
+                      <span
+                        className={`w-full aspect-square max-w-[68px] rounded-2xl flex flex-col items-center justify-center px-1 transition-all ${
                           isSelected
-                            ? "bg-[#181512] dark:bg-[var(--primary-fill)] text-white border-[#181512] dark:border-[var(--primary-fill)]"
-                            : ""
+                            ? "border-2 border-[#181512] dark:border-white shadow-xs"
+                            : "border border-transparent"
                         }`}
-                        style={
-                          !isSelected
-                            ? {
-                                background: "var(--bg)",
-                                borderColor: "var(--border)",
-                                color: "var(--text)",
-                              }
-                            : undefined
-                        }
+                        style={{
+                          background: isSelected ? "var(--surface)" : "var(--bg)",
+                          color: "var(--text)",
+                        }}
                       >
-                        <span className="text-sm font-bold tabular-nums leading-tight">
+                        <span className="text-xs sm:text-sm font-bold tabular-nums leading-tight">
                           {step.label}
                         </span>
                         <span
-                          className={`text-xs font-medium tabular-nums ${
-                            isSelected ? "text-white/85" : ""
-                          }`}
-                          style={
-                            !isSelected
-                              ? { color: "var(--text-secondary)" }
-                              : undefined
-                          }
+                          className="text-[11px] font-medium tabular-nums mt-0.5"
+                          style={{ color: "var(--text-secondary)" }}
                         >
                           ₹{step.totalPrice}
                         </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
 
             {beat === "pairings" && (
-              <div className="space-y-3">
-                {/* Quiet Minimal Underline Pairing Tabs */}
-                <div
-                  className="flex items-center gap-5 overflow-x-auto scrollbar-none border-b"
-                  style={{ borderColor: "var(--border)" }}
-                  role="tablist"
-                  aria-label="Pairing categories"
-                >
-                  {pairingTabs.map((tab) => {
-                    const isActive = tab.key === activeTab?.key;
-                    return (
-                      <button
-                        key={tab.key}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        onClick={() => setActiveTabKey(tab.key)}
-                        className={`min-h-[44px] px-1 border-b-2 text-xs sm:text-sm font-semibold whitespace-nowrap flex-shrink-0 transition-colors ${
-                          isActive
-                            ? "border-[#181512] dark:border-[var(--primary)] text-[var(--text)]"
-                            : "border-transparent hover:opacity-80"
-                        }`}
-                        style={!isActive ? { color: "var(--text-secondary)" } : undefined}
-                      >
-                        {tab.label}
-                        <span className="ml-1 text-[11px] font-normal opacity-75 tabular-nums">
-                          {tab.items.length}
-                        </span>
-                      </button>
-                    );
-                  })}
+              <div className="space-y-3.5">
+                {/* Exact video_1.mp4 Pill Tabs + right-side "Tap to add" / "N added" */}
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    className="flex items-center gap-1.5 overflow-x-auto scrollbar-none"
+                    role="tablist"
+                    aria-label="Pairing categories"
+                  >
+                    {pairingTabs.map((tab) => {
+                      const isActive = tab.key === activeTab?.key;
+                      return (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          onClick={() => setActiveTabKey(tab.key)}
+                          className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap flex-shrink-0 transition-colors ${
+                            isActive
+                              ? "bg-[#181512] dark:bg-[var(--primary-fill)] text-white"
+                              : "hover:opacity-80"
+                          }`}
+                          style={
+                            !isActive
+                              ? {
+                                  background: "var(--bg)",
+                                  color: "var(--text-secondary)",
+                                }
+                              : undefined
+                          }
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <span
+                    className="text-xs font-medium whitespace-nowrap flex-shrink-0 tabular-nums"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {extraCount > 0 ? `${extraCount} added` : "Tap to add"}
+                  </span>
                 </div>
 
-                {/* Clean Pairing Rows */}
+                {/* Horizontal Circular Pairing Carousel (exact video_1.mp4 00:09.5-00:18.5) */}
                 {!activeTab || activeTab.items.length === 0 ? (
                   <p
-                    className="text-sm py-6 text-center rounded-2xl border"
+                    className="text-xs sm:text-sm py-5 text-center rounded-2xl border"
                     style={{
                       background: "var(--bg)",
                       borderColor: "var(--border)",
                       color: "var(--text-secondary)",
                     }}
                   >
-                    No extra items in this tab — tap Add to Cart to seal your box.
+                    No extra items in this tab — tap Add to cart to seal your box.
                   </p>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="flex items-start gap-3 overflow-x-auto pb-2 pt-1.5 scrollbar-none">
                     {activeTab.items.slice(0, 18).map((item) => {
                       const pQty = selectedPairings[item.id] ?? 0;
                       const pMeasure = resolveItemMeasure({
@@ -969,69 +1045,71 @@ export function PlateStudioComposer({
                       return (
                         <div
                           key={item.id}
-                          className="flex items-center gap-3 p-2.5 rounded-2xl border"
-                          style={{
-                            background: "var(--bg)",
-                            borderColor:
-                              pQty > 0 ? "var(--text)" : "var(--border)",
-                          }}
+                          className="flex flex-col items-center gap-1 flex-shrink-0 w-[76px]"
                         >
-                          <div className="relative w-12 h-12 rounded-full overflow-hidden flex-shrink-0 plate-medallion">
-                            <SafeFoodImage
-                              src={item.imageUrl}
-                              alt={pCleanName}
-                              sizes="48px"
-                              fallbackVariant={fallbackVariantFor(item)}
-                              className="object-cover rounded-full"
-                            />
-                          </div>
-
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-semibold truncate">
-                              {pCleanName}
-                            </p>
-                            <p
-                              className="text-xs font-medium tabular-nums"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              ₹{item.ourPrice}
-                              {pMeasure.explicit ? ` · ${pMeasure.formatForQty(1)}` : ""}
-                            </p>
-                          </div>
-
-                          {pQty === 0 ? (
+                          <div className="relative">
                             <button
                               type="button"
-                              disabled={atDistinctCap}
+                              disabled={atDistinctCap || pQty >= MAX_CART_ITEM_QTY}
                               onClick={() => handleIncrementPairing(item.id)}
                               aria-label={`Add ${item.name} to plate`}
-                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[#181512] dark:bg-[var(--primary-fill)] text-white disabled:opacity-40"
+                              className={`relative w-[68px] h-[68px] rounded-2xl p-1.5 flex items-center justify-center transition-transform active:scale-95 disabled:opacity-40 ${
+                                pQty > 0
+                                  ? "border-2 border-[#181512] dark:border-white"
+                                  : "border border-transparent"
+                              }`}
+                              style={{ background: "var(--bg)" }}
                             >
-                              <Plus className="w-4 h-4" aria-hidden="true" />
+                              <div className="relative w-full h-full rounded-full overflow-hidden">
+                                <SafeFoodImage
+                                  src={item.imageUrl}
+                                  alt={pCleanName}
+                                  sizes="64px"
+                                  fallbackVariant={fallbackVariantFor(item)}
+                                  className="object-cover rounded-full"
+                                />
+                              </div>
                             </button>
-                          ) : (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => handleDecrementPairing(item.id)}
-                                aria-label={`Remove one ${item.name} from plate`}
-                                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[#181512] dark:bg-[var(--primary-fill)] text-white"
+
+                            {/* Unclipped top-right obsidian count badge (1, 2, 3) */}
+                            {pQty > 0 && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -top-1.5 -right-1.5 z-20 min-w-[22px] h-[22px] px-1 rounded-full bg-[#181512] dark:bg-[var(--primary-fill)] text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm"
                               >
-                                <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
-                              <span className="min-w-[24px] text-center text-xs font-bold tabular-nums">
                                 {pQty}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => handleIncrementPairing(item.id)}
-                                disabled={pQty >= MAX_CART_ITEM_QTY}
-                                aria-label={`Add one more ${item.name} to plate`}
-                                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[#181512] dark:bg-[var(--primary-fill)] text-white disabled:opacity-40"
-                              >
-                                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
-                            </div>
+                            )}
+                          </div>
+
+                          <span
+                            className="text-xs font-semibold text-center leading-tight line-clamp-1 w-full"
+                            style={{ color: "var(--text)" }}
+                          >
+                            {pCleanName}
+                          </span>
+                          <span
+                            className="text-[11px] font-medium tabular-nums"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            ₹{item.ourPrice}
+                          </span>
+
+                          {pQty > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDecrementPairing(item.id)}
+                              aria-label={`Remove one ${item.name} from plate`}
+                              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] px-2.5 rounded-full border text-xs font-semibold mt-0.5"
+                              style={{
+                                background: "var(--bg)",
+                                borderColor: "var(--border)",
+                                color: "var(--text-secondary)",
+                              }}
+                            >
+                              <Minus className="w-3.5 h-3.5 mr-0.5" aria-hidden="true" />
+                              1
+                            </button>
                           )}
                         </div>
                       );
@@ -1043,7 +1121,7 @@ export function PlateStudioComposer({
 
             {beat === "sealing" && (
               <div
-                className="rounded-2xl p-4 border space-y-1.5"
+                className="rounded-2xl p-4 border space-y-1 text-center"
                 style={{
                   background: "var(--bg)",
                   borderColor: "var(--border)",
@@ -1060,10 +1138,10 @@ export function PlateStudioComposer({
             )}
           </div>
 
-          {/* Sticky Bottom Action Bar — Solid Obsidian Pill CTA */}
+          {/* Sticky Bottom Action Bar — Exact video_1.mp4 Solid Obsidian Pill ("Add to cart  ₹Total") */}
           <div
-            className="px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] border-t space-y-2 flex-shrink-0"
-            style={{ borderColor: "var(--border)", background: "var(--surface)" }}
+            className="px-5 pt-2.5 pb-[max(16px,env(safe-area-inset-bottom))] space-y-1.5 flex-shrink-0"
+            style={{ background: "var(--surface)" }}
           >
             {batchDirectSavings > 0 && (
               <p
@@ -1074,30 +1152,34 @@ export function PlateStudioComposer({
               </p>
             )}
 
-            {beat === "pick_pack" ? (
-              <button
-                type="button"
-                onClick={() => setBeat("pairings")}
-                className="w-full min-h-[52px] px-5 rounded-full bg-[#181512] dark:bg-[var(--primary-fill)] text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-transform active:scale-[0.98]"
-              >
-                <span>{orderingDisabled ? "Explore Pairings" : "Continue to Pairings"}</span>
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={heroItem.isAvailable === false || beat === "sealing"}
-                onClick={handleSealAndAdd}
-                className="w-full min-h-[52px] px-5 rounded-full bg-[#181512] dark:bg-[var(--primary-fill)] text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition-transform active:scale-[0.98] disabled:opacity-50"
-              >
-                <span>{finalCtaLabel}</span>
-                {!orderingDisabled && heroItem.isAvailable !== false && (
-                  <span className="opacity-90">
-                    · <RollingNumber value={batchTotal} prefix="₹" />
-                  </span>
-                )}
-              </button>
-            )}
+            {/* Single persistent CTA button across beats so useFocusTrap cached lastElement never breaks */}
+            <button
+              type="button"
+              disabled={heroItem.isAvailable === false || beat === "sealing"}
+              onClick={() => {
+                if (beat === "pick_pack" && hasPairings) {
+                  setBeat("pairings");
+                } else {
+                  handleSealAndAdd();
+                }
+              }}
+              className="w-full min-h-[54px] px-6 rounded-full bg-[#181512] dark:bg-[var(--primary-fill)] text-white font-semibold text-sm sm:text-base flex items-center justify-center gap-2.5 transition-transform active:scale-[0.98] disabled:opacity-50"
+            >
+              <span>
+                {heroItem.isAvailable === false
+                  ? "Currently Unavailable"
+                  : beat === "pick_pack" && hasPairings
+                    ? orderingDisabled
+                      ? "Explore Pairings"
+                      : "Add to cart"
+                    : finalCtaLabel}
+              </span>
+              {!orderingDisabled && heroItem.isAvailable !== false && (
+                <span className="text-white/90 tabular-nums font-medium">
+                  <RollingNumber value={batchTotal} prefix="₹" />
+                </span>
+              )}
+            </button>
           </div>
         </div>
       </div>

@@ -3,6 +3,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Navbar } from "../layout/Navbar";
 import { BottomNav } from "../layout/BottomNav";
+import { StorefrontTopBar } from "../storefront/StorefrontTopBar";
 import { SearchBar } from "../common/SearchBar";
 import { Modal } from "../common/Modal";
 
@@ -117,20 +118,44 @@ describe("Batch 1 Global Shell Accessibility", () => {
     });
   });
 
-  describe("BottomNav — landmarks, accessible names & 44px touch targets", () => {
-    it("renders accessible names, >=44px touch targets, and F-007 11px primary-fill cart badge", () => {
+  describe("BottomNav & StorefrontTopBar — video_1.mp4 4-icon obsidian dock, landmarks & 44px touch targets", () => {
+    it("renders exact 4-item floating obsidian BottomNav with active white Home pill and >=44px touch targets", () => {
       const html = renderToStaticMarkup(React.createElement(BottomNav));
 
       expect(html).toContain('aria-label="Bottom navigation"');
-      expect(html).toContain('aria-label="Open cart, 2 items"');
-      expect(html).toContain('aria-label="Alerts, 3 unread"');
+      expect(html).toContain("bg-[#181512]");
+      expect(html).toContain("bg-white text-[#181512]");
+      expect(html).toContain('href="/"');
+      expect(html).toContain('href="/together"');
+      expect(html).toContain('href="/orders"');
       expect(html).toContain('href="/profile"');
       expect(html).toContain("min-w-[44px] min-h-[44px]");
-      // F-007: cart badge uses >= 11px typography and --primary-fill
-      expect(html).toContain("text-[11px]");
-      expect(html).toContain("min-w-[18px] h-[18px] px-1");
-      expect(html).toContain("var(--primary-fill)");
       expect(html).not.toContain("text-[10px]");
+    });
+
+    it("renders StorefrontTopBar with accessible Bell, Bag, clickable location trigger, and role-safe dashboard isolation", () => {
+      const customerHtml = renderToStaticMarkup(
+        React.createElement(StorefrontTopBar, {
+          locationStatus: "unset",
+          onOpenLocationPicker: vi.fn(),
+        })
+      );
+      expect(customerHtml).toContain('aria-label="Notifications, 3 unread"');
+      expect(customerHtml).toContain('aria-label="Open cart, 2 items"');
+      expect(customerHtml).toContain("Select location");
+      expect(customerHtml).toContain("min-w-[44px] min-h-[44px]");
+      expect(customerHtml).not.toContain('href="/admin"');
+      expect(customerHtml).not.toContain('href="/hotel"');
+
+      mockAuthState.claims = { hotel_admin: true };
+      const hotelHtml = renderToStaticMarkup(
+        React.createElement(StorefrontTopBar, {
+          locationStatus: "unset",
+          onOpenLocationPicker: vi.fn(),
+        })
+      );
+      expect(hotelHtml).toContain('href="/hotel"');
+      expect(hotelHtml).not.toContain('href="/admin"');
     });
 
     it("F-010: CartPage back link uses aria-label='Back to menu'", async () => {

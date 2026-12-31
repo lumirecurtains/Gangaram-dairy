@@ -681,12 +681,11 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
     });
 
     it(
-      "renders homepage quick-action card labeled Notification Settings instead of Food Preferences",
+      "renders clean video_1.mp4 homepage with top Bell notification link and zero Food Preferences or clutter cards",
       async () => {
         const { default: HomePage } = await import("@/app/page");
         const html = renderToStaticMarkup(React.createElement(HomePage));
-        expect(html).toContain('href="/settings/notifications"');
-        expect(html).toContain("Notification Settings");
+        expect(html).toContain('href="/notifications"');
         expect(html).not.toContain("Food Preferences");
       },
       15000
