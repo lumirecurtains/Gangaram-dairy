@@ -178,7 +178,7 @@ describe("Final UI & Accessibility Polish Batch — Part A & Part B", () => {
     expect(prefPutRes.headers.get("cache-control")).toBe("private, no-store");
   });
 
-  it("Part A.3 & A.4: target customer pages include tabIndex={-1} on #main-content and /profile uses lg+ 2-column max-w-5xl", () => {
+  it("Part A.3 & A.4: target customer pages include tabIndex={-1} on #main-content and /profile uses clean centered max-w-xl", () => {
     const pages = [
       "src/app/page.tsx",
       "src/app/h/[slug]/RestaurantPageClient.tsx",
@@ -195,8 +195,9 @@ describe("Final UI & Accessibility Polish Batch — Part A & Part B", () => {
     }
 
     const profileSrc = readSource("src/app/profile/page.tsx");
-    expect(profileSrc).toContain("max-w-5xl");
-    expect(profileSrc).toContain("lg:grid-cols-12");
+    expect(profileSrc).toContain("max-w-xl");
+    expect(profileSrc).toContain('aria-label="Profile Identity"');
+    expect(profileSrc).toContain('aria-label="Account menu"');
   });
 
   it("Part B.6: validateLayoutConfigPatch strictly allowlists the 7 boolean keys and hotel/branch enforces scope", async () => {

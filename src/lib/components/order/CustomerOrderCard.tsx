@@ -16,10 +16,12 @@ import {
   CheckCircle,
   CreditCard,
   Loader2,
+  Trash2,
 } from "lucide-react";
 import type { Order } from "@/lib/firestoreSchema";
 import { useCart } from "@/lib/contexts/CartContext";
 import { useLocation } from "@/lib/contexts";
+import { isOrderArchivable } from "@/lib/order/orderCleanupHelpers";
 import type { TogetherMenuItem } from "@/lib/together/togetherHelpers";
 import {
   checkReorderBranchCompatibility,
@@ -40,9 +42,11 @@ export {
 
 interface CustomerOrderCardProps {
   order: Order & { id: string };
+  onHide?: (orderId: string) => void;
+  index?: number;
 }
 
-export function CustomerOrderCard({ order }: CustomerOrderCardProps) {
+export function CustomerOrderCard({ order, onHide, index = 0 }: CustomerOrderCardProps) {
   const { addItems } = useCart();
   const { status: locationStatus, resolvedBranch } = useLocation();
   const router = useRouter();
@@ -191,77 +195,71 @@ export function CustomerOrderCard({ order }: CustomerOrderCardProps) {
 
   return (
     <article
-      className="rounded-xl overflow-hidden transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-md flex flex-col justify-between"
-      style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+      className="order-card-enter rounded-2xl overflow-hidden transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.99] flex flex-col justify-between"
+      style={{
+        background: "var(--surface)",
+        border: "1px solid var(--border)",
+        animationDelay: `${Math.min(index, 6) * 35}ms`,
+      }}
       aria-label={`Order #${orderCode}`}
     >
       {/* Clickable Summary Link (zero nested interactive buttons inside) */}
       <Link
         href={`/order/${order.id}`}
-        className="block p-4 pb-3 hover:opacity-95 transition-opacity"
+        className="block p-3.5 pb-2.5 hover:opacity-95 transition-opacity"
       >
-        <div className="flex items-start justify-between gap-2 mb-2">
-          <div>
-            <p className="font-bold text-sm">#{orderCode}</p>
-            <div className="flex items-center gap-2 mt-1">
-              <Clock
-                className="w-3 h-3"
-                style={{ color: "var(--text-secondary)" }}
-                aria-hidden="true"
-              />
-              <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="font-bold text-sm">#{orderCode}</p>
+              <span className="inline-flex items-center gap-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+                <Clock className="w-3 h-3" aria-hidden="true" />
                 {formatDate(order.createdAt)}
               </span>
             </div>
+            <p
+              className="text-sm mt-1.5 line-clamp-1"
+              style={{ color: "var(--text)" }}
+            >
+              {order.items.map((item, i) => (
+                <span key={i}>
+                  {i > 0 && <span className="mx-1">·</span>}
+                  {item.qty}x {item.name}
+                </span>
+              ))}
+            </p>
+            {order.deliveryAddress && (
+              <div
+                className="flex items-center gap-1 mt-1 text-xs"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <MapPin className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {order.deliveryAddress.flat}, {order.deliveryAddress.street},{" "}
+                  {order.deliveryAddress.city}
+                </span>
+              </div>
+            )}
           </div>
-          <div className="flex flex-col items-end gap-2">
+          <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
             {getStatusBadge()}
             <span
-              className="font-bold text-lg flex items-center tabular-nums"
+              className="font-bold text-base flex items-center tabular-nums"
               style={{ color: "var(--accent)" }}
             >
-              <IndianRupee className="w-4 h-4" aria-hidden="true" />
+              <IndianRupee className="w-3.5 h-3.5" aria-hidden="true" />
               {order.grandTotal}
             </span>
           </div>
         </div>
-
-        {/* Items */}
-        <div className="mt-2">
-          <p
-            className="text-sm line-clamp-2"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            {order.items.map((item, i) => (
-              <span key={i}>
-                {i > 0 && <span className="mx-1">·</span>}
-                {item.qty}x {item.name}
-              </span>
-            ))}
-          </p>
-        </div>
-
-        {/* Delivery address */}
-        {order.deliveryAddress && (
-          <div
-            className="flex items-center gap-1.5 mt-2 text-xs"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <MapPin className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {order.deliveryAddress.flat}, {order.deliveryAddress.street},{" "}
-              {order.deliveryAddress.city}
-            </span>
-          </div>
-        )}
       </Link>
 
-      {/* Standalone Action Bar (siblings of the summary Link, never nested) */}
-      <div className="px-4 pb-4 pt-1">
+      {/* Standalone Compact Action Bar (siblings of summary Link, never nested) */}
+      <div className="px-3.5 pb-3 pt-1 flex items-center gap-2">
         {showPayNow && (
           <Link
             href={`/order/${order.id}`}
-            className="inline-flex items-center justify-center gap-1.5 w-full min-h-[44px] py-2.5 px-4 rounded-xl text-white font-semibold text-sm transition-all hover:opacity-95"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-4 rounded-xl text-white font-semibold text-sm transition-all hover:opacity-95 active:scale-[0.98]"
             style={{ background: "var(--primary-fill)" }}
           >
             <CreditCard className="w-4 h-4" aria-hidden="true" />
@@ -270,12 +268,12 @@ export function CustomerOrderCard({ order }: CustomerOrderCardProps) {
         )}
 
         {showReorder && (
-          <div className="flex gap-2">
+          <>
             <button
               type="button"
               onClick={handleReorder}
               disabled={reordering}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] py-2.5 px-4 rounded-xl font-semibold text-sm transition-all hover:opacity-90 disabled:opacity-50"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-4 rounded-xl font-semibold text-sm transition-all hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
               style={{
                 background: "var(--bg)",
                 color: "var(--text)",
@@ -306,13 +304,13 @@ export function CustomerOrderCard({ order }: CustomerOrderCardProps) {
             >
               <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </Link>
-          </div>
+          </>
         )}
 
         {!showPayNow && !showReorder && (
           <Link
             href={`/order/${order.id}`}
-            className="inline-flex items-center justify-center gap-1.5 w-full min-h-[44px] py-2.5 px-4 rounded-xl font-semibold text-sm transition-all hover:opacity-90"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] py-2 px-4 rounded-xl font-semibold text-sm transition-all hover:opacity-90 active:scale-[0.98]"
             style={{
               background: "var(--bg)",
               color: "var(--text)",
@@ -322,6 +320,22 @@ export function CustomerOrderCard({ order }: CustomerOrderCardProps) {
             View Details
             <ChevronRight className="w-4 h-4" aria-hidden="true" />
           </Link>
+        )}
+
+        {onHide && isOrderArchivable(order.status) && (
+          <button
+            type="button"
+            onClick={() => onHide(order.id)}
+            aria-label={`Remove order ${orderCode} from history`}
+            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl border transition-all hover:opacity-85 active:scale-95"
+            style={{
+              background: "var(--bg)",
+              color: "var(--text-secondary)",
+              borderColor: "var(--border)",
+            }}
+          >
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
+          </button>
         )}
       </div>
     </article>

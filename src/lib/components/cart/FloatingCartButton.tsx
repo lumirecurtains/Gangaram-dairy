@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { useCart } from "@/lib/contexts";
 import { ShoppingBag, ChevronRight } from "lucide-react";
 import { RollingNumber } from "@/lib/components/common/RollingNumber";
@@ -7,6 +8,18 @@ import { computeCartDirectSavings } from "@/lib/storefront/culinaryMetadata";
 
 export function FloatingCartButton() {
   const { items, itemCount, subTotal, totalSavings, openCartDrawer } = useCart();
+  const prevCountRef = useRef(itemCount);
+  const [popping, setPopping] = useState(false);
+
+  useEffect(() => {
+    const prev = prevCountRef.current;
+    prevCountRef.current = itemCount;
+    if (itemCount > prev) {
+      setPopping(true);
+      const timer = setTimeout(() => setPopping(false), 390);
+      return () => clearTimeout(timer);
+    }
+  }, [itemCount]);
 
   if (itemCount === 0) return null;
 
@@ -22,7 +35,9 @@ export function FloatingCartButton() {
       type="button"
       onClick={openCartDrawer}
       aria-label={`Open cart, ${itemCount} ${itemLabel}, subtotal ₹${subTotal}`}
-      className="fixed bottom-[82px] md:bottom-6 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-6 z-40 max-w-[calc(100vw-24px)] min-h-[48px] px-3 sm:px-4 py-2 rounded-full overflow-hidden bg-[#181512] text-white border border-white/15 shadow-xl flex items-center gap-2 sm:gap-3 transition-transform hover:scale-[1.02] active:scale-[0.98]"
+      className={`fixed bottom-[82px] md:bottom-6 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-6 z-40 max-w-[calc(100vw-24px)] min-h-[48px] px-3 sm:px-4 py-2 rounded-full overflow-hidden bg-[#181512] text-white border border-white/15 shadow-xl flex items-center gap-2 sm:gap-3 transition-transform hover:scale-[1.02] active:scale-[0.98] ${
+        popping ? "floating-bag-pop" : ""
+      }`}
     >
       <span className="inline-flex items-center gap-1.5 flex-shrink-0">
         <span

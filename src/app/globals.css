@@ -269,6 +269,40 @@ a, button, input, select, textarea, .interactive {
   100% { opacity: 0; transform: translate3d(0, -140px, 0) scale(0.28); }
 }
 
+@keyframes order-card-enter {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes cart-drawer-3d-enter {
+  from {
+    opacity: 0.4;
+    transform: perspective(1000px) translate3d(44px, 0, 0) rotateY(-5deg) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1000px) translate3d(0, 0, 0) rotateY(0deg) scale(1);
+  }
+}
+
+@keyframes cart-item-3d-enter {
+  from {
+    opacity: 0;
+    transform: perspective(700px) rotateX(9deg) translate3d(0, 12px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(700px) rotateX(0deg) translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes floating-bag-pop {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  38% { transform: scale(1.07) translate3d(0, -4px, 0); }
+  72% { transform: scale(0.98) translate3d(0, 1px, 0); }
+  100% { transform: scale(1) translate3d(0, 0, 0); }
+}
+
 @keyframes confetti {
   0% { transform: translateY(0) rotate(0deg); opacity: 1; }
   100% { transform: translateY(200px) rotate(720deg); opacity: 0; }
@@ -388,6 +422,47 @@ a, button, input, select, textarea, .interactive {
   animation: top-island-enter 340ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Tier-gated tactile 3D & spring micro-physics (Gear 1 stays minimal & instant) */
+.cart-drawer-shell {
+  animation: slide-in 220ms ease-out;
+}
+
+.cart-drawer-backdrop {
+  background: rgba(18, 17, 22, 0.5);
+}
+
+:root[data-ui-tier="signature"] .cart-drawer-shell,
+:root[data-ui-tier="cinema"] .cart-drawer-shell,
+:root[data-ui-tier="flagship"] .cart-drawer-shell {
+  transform-origin: right center;
+  animation: cart-drawer-3d-enter 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+:root[data-ui-tier="signature"] .cart-drawer-backdrop,
+:root[data-ui-tier="cinema"] .cart-drawer-backdrop,
+:root[data-ui-tier="flagship"] .cart-drawer-backdrop {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+:root[data-ui-tier="signature"] .cart-item-3d-enter,
+:root[data-ui-tier="cinema"] .cart-item-3d-enter,
+:root[data-ui-tier="flagship"] .cart-item-3d-enter {
+  animation: cart-item-3d-enter 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-ui-tier="signature"] .order-card-enter,
+:root[data-ui-tier="cinema"] .order-card-enter,
+:root[data-ui-tier="flagship"] .order-card-enter {
+  animation: order-card-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-ui-tier="signature"] .floating-bag-pop,
+:root[data-ui-tier="cinema"] .floating-bag-pop,
+:root[data-ui-tier="flagship"] .floating-bag-pop {
+  animation: floating-bag-pop 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .confetti-particle {
   position: absolute;
   width: 8px;
@@ -458,9 +533,18 @@ a, button, input, select, textarea, .interactive {
   .plate-medallion-enter,
   .box-launch-up,
   .top-island-enter,
+  .order-card-enter,
+  .cart-drawer-shell,
+  .cart-item-3d-enter,
+  .floating-bag-pop,
   .sold-out-stripes,
   .confetti-particle {
     animation: none !important;
+  }
+
+  .cart-drawer-backdrop {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 
   .box-lid-fold {

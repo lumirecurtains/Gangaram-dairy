@@ -151,32 +151,34 @@ export function LoyaltyWalletCardView({
     return (
       <section
         aria-label="Loyalty Wallet"
-        className="rounded-xl p-4"
+        className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
         style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
       >
-        <div className="flex items-center gap-2 mb-3">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div
-            className="w-8 h-8 rounded-lg flex items-center justify-center"
+            className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0"
             style={{ background: "var(--error-light)", color: "var(--error)" }}
           >
             <AlertCircle className="w-4 h-4" aria-hidden="true" />
           </div>
-          <h2 className="text-sm font-bold heading-tight">Loyalty Wallet</h2>
+          <div className="min-w-0">
+            <h2 className="text-xs font-bold heading-tight">Loyalty Wallet</h2>
+            <p role="alert" className="text-xs leading-snug line-clamp-2" style={{ color: "var(--text-secondary)" }}>
+              {state.message}
+            </p>
+          </div>
         </div>
-        <p role="alert" className="text-sm mb-3" style={{ color: "var(--error)" }}>
-          {state.message}
-        </p>
         {onRetry && (
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl text-sm font-semibold transition-all hover:opacity-90"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl text-xs font-semibold transition-all hover:opacity-90 flex-shrink-0"
             style={{
               background: "var(--primary-light)",
               color: "var(--primary)",
             }}
           >
-            <RefreshCw className="w-4 h-4" aria-hidden="true" />
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             Retry
           </button>
         )}

@@ -695,8 +695,8 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(customerHtml).toContain('id="main-content"');
       expect(customerHtml).toContain("relative overflow-hidden w-20 h-20");
       expect(customerHtml).toContain('sizes="80px"');
-      expect(customerHtml).toContain('id="profile-name"');
-      expect(customerHtml).toContain(`maxLength="${MAX_PROFILE_NAME_LENGTH}"`);
+      expect(customerHtml).toContain('aria-label="Choose avatar"');
+      expect(customerHtml).toContain('aria-label="Edit name"');
       expect(customerHtml).not.toContain('href="/admin"');
       expect(customerHtml).not.toContain('href="/kitchen"');
 
@@ -739,6 +739,34 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       const fallbackHtml = renderToStaticMarkup(React.createElement(ProfilePage));
       expect(fallbackHtml).not.toContain("<img");
       expect(fallbackHtml).toContain(">G<");
+      // Unnamed phone OTP user sees the inline Your Name editor open right away
+      expect(fallbackHtml).toContain('id="profile-name"');
+      expect(fallbackHtml).toContain(`maxLength="${MAX_PROFILE_NAME_LENGTH}"`);
+
+      const {
+        PROFILE_AVATAR_PRESETS,
+        ProfileAvatarArtwork,
+        isValidProfileAvatarId,
+        readProfileAvatarId,
+        writeProfileAvatarId,
+      } = await import("@/lib/profile/profileAvatars");
+      expect(PROFILE_AVATAR_PRESETS).toHaveLength(6);
+      expect(isValidProfileAvatarId("chef")).toBe(true);
+      expect(isValidProfileAvatarId("unknown")).toBe(false);
+      const avatarMap = new Map<string, string>();
+      const avatarStore = {
+        getItem: (k: string) => avatarMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          avatarMap.set(k, v);
+        },
+      };
+      expect(readProfileAvatarId("u-av", avatarStore)).toBe("initial");
+      writeProfileAvatarId("u-av", "chef", avatarStore);
+      expect(readProfileAvatarId("u-av", avatarStore)).toBe("chef");
+      const chefSvg = renderToStaticMarkup(
+        React.createElement(ProfileAvatarArtwork, { avatarId: "chef", initial: "R" })
+      );
+      expect(chefSvg).toContain("<svg");
 
       const profileSrc = fs.readFileSync(
         path.resolve(process.cwd(), "src/app/profile/page.tsx"),

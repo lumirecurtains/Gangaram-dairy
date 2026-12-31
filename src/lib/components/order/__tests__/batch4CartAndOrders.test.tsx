@@ -464,6 +464,9 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
       expect(drawerHtml).toContain('aria-label="Clear cart"');
       expect(drawerHtml).toContain('role="list"');
       expect(drawerHtml).toContain("min-w-[44px] min-h-[44px]");
+      expect(drawerHtml).toContain("flex flex-col");
+      expect(drawerHtml).toContain("cart-drawer-shell");
+      expect(drawerHtml).toContain("Direct order savings");
 
       const pageHtml = renderToStaticMarkup(React.createElement(CartPage));
       expect(pageHtml).toContain('id="main-content"');
@@ -483,12 +486,15 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
       expect(html).toContain('tabindex="-1"');
       expect(html).toContain('aria-label="Back"');
       expect(html).toContain("min-w-[44px] min-h-[44px]");
-      expect(html).toContain("max-w-5xl");
+      expect(html).toContain("max-w-3xl");
     });
 
-    it("renders CustomerOrderCard as <article> with zero nested <button> inside <a> and no dead chevron on pending orders", () => {
+    it("renders CustomerOrderCard as <article> with zero nested <button> inside <a> and protects active orders from archive", () => {
       const deliveredHtml = renderToStaticMarkup(
-        React.createElement(CustomerOrderCard, { order: makeOrder({ status: "delivered" }) })
+        React.createElement(CustomerOrderCard, {
+          order: makeOrder({ status: "delivered" }),
+          onHide: vi.fn(),
+        })
       );
       expect(deliveredHtml.startsWith("<article")).toBe(true);
       const deliveredAnchors = deliveredHtml.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ?? [];
@@ -500,18 +506,77 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
       expect(deliveredHtml).toContain('type="button"');
       expect(deliveredHtml).toContain("min-h-[44px]");
       expect(deliveredHtml).toContain('href="/order/ord-00001234"');
+      expect(deliveredHtml).toContain("Remove order 00001234 from history");
+
+      const activeHtml = renderToStaticMarkup(
+        React.createElement(CustomerOrderCard, {
+          order: makeOrder({ status: "preparing" }),
+          onHide: vi.fn(),
+        })
+      );
+      expect(activeHtml).toContain("View Details");
+      expect(activeHtml).not.toContain("from history");
 
       const pendingHtml = renderToStaticMarkup(
         React.createElement(CustomerOrderCard, {
           order: makeOrder({ status: "pending_payment" }),
+          onHide: vi.fn(),
         })
       );
       expect(pendingHtml).toContain("Pay Now");
       expect(pendingHtml).not.toContain("Reorder");
+      expect(pendingHtml).not.toContain("from history");
       const pendingAnchors = pendingHtml.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) ?? [];
       for (const anchor of pendingAnchors) {
         expect(anchor).not.toMatch(/<button\b/i);
       }
+    });
+
+    it("archives only finished orders in orderCleanupHelpers while preserving live orders", async () => {
+      const {
+        isOrderArchivable,
+        readAutoHideOldOrders,
+        readHiddenOrderIds,
+        selectOrderIdsForArchive,
+        writeAutoHideOldOrders,
+        writeHiddenOrderIds,
+      } = await import("@/lib/order/orderCleanupHelpers");
+
+      expect(isOrderArchivable("delivered")).toBe(true);
+      expect(isOrderArchivable("cancelled")).toBe(true);
+      expect(isOrderArchivable("refunded")).toBe(true);
+      expect(isOrderArchivable("payment_failed")).toBe(true);
+      expect(isOrderArchivable("paid")).toBe(false);
+      expect(isOrderArchivable("preparing")).toBe(false);
+      expect(isOrderArchivable("ready")).toBe(false);
+      expect(isOrderArchivable("out_for_delivery")).toBe(false);
+      expect(isOrderArchivable("pending_payment")).toBe(false);
+
+      const now = Date.UTC(2027, 0, 1, 12, 0, 0);
+      const dayMs = 86_400_000;
+      const sample = [
+        { id: "live-old", status: "preparing", createdAt: new Date(now - 45 * dayMs) },
+        { id: "done-old", status: "delivered", createdAt: new Date(now - 45 * dayMs) },
+        { id: "done-recent", status: "cancelled", createdAt: new Date(now - 5 * dayMs) },
+      ];
+      expect(selectOrderIdsForArchive(sample, 30, now)).toEqual(["done-old"]);
+      expect(selectOrderIdsForArchive(sample, null, now)).toEqual(["done-old", "done-recent"]);
+
+      const mem = new Map<string, string>();
+      const store = {
+        getItem: (k: string) => mem.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          mem.set(k, v);
+        },
+        removeItem: (k: string) => {
+          mem.delete(k);
+        },
+      };
+      expect(readAutoHideOldOrders("u-1", store)).toBe(false);
+      writeAutoHideOldOrders("u-1", true, store);
+      expect(readAutoHideOldOrders("u-1", store)).toBe(true);
+      writeHiddenOrderIds("u-1", ["done-old", "done-old", "done-recent"], store);
+      expect(readHiddenOrderIds("u-1", store)).toEqual(["done-old", "done-recent"]);
     });
 
     it("renders CheckoutPage empty-cart and active-cart views with main-content tabIndex=-1 and accessible back link", () => {
