@@ -14,6 +14,7 @@ import {
 } from "@/lib/auth/tokenClaimsHelper";
 import {
   MAX_PROFILE_NAME_LENGTH,
+  formatGreetingName,
   getActiveStaffRoles,
   reconcileAuthDisplayName,
   syncProfileName,
@@ -319,6 +320,7 @@ export default function ProfilePage() {
   }
 
   const displayNameHeading = savedName || user.displayName?.trim() || "Customer";
+  const greetingPreview = formatGreetingName(name.trim() ? name : displayNameHeading, user.phoneNumber);
   const avatarInitial = (savedName || user.displayName?.trim() || user.phoneNumber || "G")[0].toUpperCase();
   const activeStaffRoles = getActiveStaffRoles(claims);
   const accessibleDashboards = getAccessibleDashboards(claims);
@@ -360,7 +362,7 @@ export default function ProfilePage() {
           <div className="lg:col-span-5 space-y-4">
             {/* Profile Header */}
             <div
-              className="text-center rounded-2xl p-6"
+              className="text-center rounded-2xl p-6 overflow-hidden min-w-0"
               style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
             >
               <div
@@ -376,8 +378,12 @@ export default function ProfilePage() {
                   fallbackLabel={avatarInitial}
                 />
               </div>
-              <h1 className="text-2xl font-bold heading-tight">{displayNameHeading}</h1>
-              <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>{user.phoneNumber}</p>
+              <h1 className="text-2xl font-bold heading-tight min-w-0 max-w-full break-words [overflow-wrap:anywhere] line-clamp-2">
+                {displayNameHeading}
+              </h1>
+              <p className="text-sm mt-1 truncate" style={{ color: "var(--text-secondary)" }}>
+                {user.phoneNumber}
+              </p>
             </div>
 
             {/* Your Name Editor */}
@@ -416,8 +422,13 @@ export default function ProfilePage() {
                   aria-describedby={nameError ? "profile-name-error profile-name-hint" : "profile-name-hint"}
                 />
                 <p id="profile-name-hint" className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                  Signed in with phone OTP? Add your name so kitchen tickets, delivery updates, and checkout show it clearly.
+                  Add your real name (up to {MAX_PROFILE_NAME_LENGTH} chars) for kitchen tickets, delivery updates, and checkout.
                 </p>
+                {greetingPreview && greetingPreview !== "there" && (
+                  <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                    Home greeting preview: <span style={{ color: "var(--text)" }}>Hi, {greetingPreview}</span>
+                  </p>
+                )}
                 {nameError && (
                   <p id="profile-name-error" role="alert" className="text-xs font-medium" style={{ color: "var(--error)" }}>
                     {nameError}

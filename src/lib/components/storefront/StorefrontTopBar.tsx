@@ -17,6 +17,7 @@ import {
 import { useAuth, useCart, useNotification, useTheme } from "@/lib/contexts";
 import { getAccessibleDashboards } from "@/lib/auth/tokenClaimsHelper";
 import { loadMaintenanceNotice } from "@/lib/components/layout/Navbar";
+import { formatGreetingName } from "@/lib/profile/profileHelpers";
 import type {
   LocationResolutionStatus,
   ResolvedBranchDTO,
@@ -30,20 +31,6 @@ export interface StorefrontTopBarProps {
   onOpenLocationPicker?: () => void;
   backHref?: string;
   branchSubtitle?: string;
-}
-
-function getGreetingFirstName(
-  displayName?: string | null,
-  phoneNumber?: string | null
-): string | null {
-  if (displayName && displayName.trim()) {
-    const first = displayName.trim().split(/\s+/)[0];
-    if (first) return first.slice(0, 18);
-  }
-  if (phoneNumber && phoneNumber.trim()) {
-    return "there";
-  }
-  return null;
 }
 
 export function StorefrontTopBar({
@@ -76,7 +63,7 @@ export function StorefrontTopBar({
   }, []);
 
   const firstName = user
-    ? getGreetingFirstName(user.displayName, user.phoneNumber)
+    ? formatGreetingName(user.displayName, user.phoneNumber)
     : null;
   const greetingText = firstName ? `Hi, ${firstName}` : "Gangaram";
   const avatarInitial = firstName ? firstName.charAt(0).toUpperCase() : "G";
@@ -273,11 +260,13 @@ export function StorefrontTopBar({
               <Bell className="w-[18px] h-[18px]" aria-hidden="true" />
               <span
                 aria-hidden="true"
-                className={`absolute top-2.5 right-2.5 w-2 h-2 rounded-full transition-transform duration-200 ${
+                className={`absolute -top-0.5 -right-0.5 min-w-[20px] h-5 px-1 rounded-full text-white text-[11px] font-bold tabular-nums flex items-center justify-center transition-transform duration-200 ${
                   showUnreadDot ? "scale-100 opacity-100" : "scale-0 opacity-0"
                 }`}
                 style={{ background: "var(--primary-fill)" }}
-              />
+              >
+                {unreadCount > 9 ? "9+" : unreadCount}
+              </span>
               <span className="sr-only" aria-live="polite" aria-atomic="true">
                 {unreadCount} unread notifications
               </span>

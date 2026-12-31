@@ -4,12 +4,24 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import {
   MAX_PROFILE_NAME_LENGTH,
+  formatGreetingName,
   getActiveStaffRoles,
   reconcileAuthDisplayName,
   resolveRazorpayPrefillName,
   syncProfileName,
   validateProfileName,
 } from "@/lib/profile/profileHelpers";
+import {
+  chunkItems,
+  partitionNotificationsByAge,
+  readAutoCleanupEnabled,
+  writeAutoCleanupEnabled,
+} from "@/lib/notifications/notificationCleanupHelpers";
+import {
+  popSmartBackTarget,
+  recordRouteVisit,
+  resolveSmartBackTarget,
+} from "@/lib/navigation/navStack";
 import {
   LoyaltyWalletCardView,
   fetchLoyaltyWallet,
@@ -149,13 +161,83 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
     mockAuthState.loading = false;
   });
 
-  describe("Profile name validation, dual-store sync & Razorpay prefill", () => {
-    it("validates non-empty trimmed name and enforces 100-character max", () => {
+  describe("Profile name validation, anti-spam, smart greeting, dual-store sync & Razorpay prefill", () => {
+    it("enforces readable 40-char limit, rejects spam/gibberish, and accepts clean multi-word names", () => {
+      expect(MAX_PROFILE_NAME_LENGTH).toBe(40);
       expect(validateProfileName("")).toEqual({ ok: false, error: "Please enter your name." });
       expect(validateProfileName("    ")).toEqual({ ok: false, error: "Please enter your name." });
+      expect(validateProfileName("R").ok).toBe(false);
       expect(validateProfileName("  Asha   Devi  ")).toEqual({ ok: true, value: "Asha Devi" });
-      expect(validateProfileName("a".repeat(MAX_PROFILE_NAME_LENGTH)).ok).toBe(true);
-      expect(validateProfileName("a".repeat(MAX_PROFILE_NAME_LENGTH + 1)).ok).toBe(false);
+      expect(validateProfileName("rishi dev")).toEqual({ ok: true, value: "rishi dev" });
+      expect(validateProfileName("राम शर्मा")).toEqual({ ok: true, value: "राम शर्मा" });
+      expect(validateProfileName("प्रिया")).toEqual({ ok: true, value: "प्रिया" });
+      const validMax = "Aaravendra Vikram Sharmaji Devender Pate".slice(0, MAX_PROFILE_NAME_LENGTH);
+      expect(validMax.length).toBe(MAX_PROFILE_NAME_LENGTH);
+      expect(validateProfileName(validMax).ok).toBe(true);
+      expect(validateProfileName(`${validMax} X`).ok).toBe(false);
+      // Reject repeated char spam, unbroken gibberish tokens > 18 chars, and digits
+      expect(validateProfileName("aaaaaaa").ok).toBe(false);
+      expect(validateProfileName("rishidevjsbeueiiwikdkskwkwkwkwk").ok).toBe(false);
+      expect(validateProfileName("User 12345").ok).toBe(false);
+      expect(validateProfileName("One Two Three Four Five Six").ok).toBe(false);
+    });
+
+    it("formats smart Title-Case greetings cleanly for short 2-word and multi-word names", () => {
+      expect(formatGreetingName("rishi dev", "+919876543210")).toBe("Rishi Dev");
+      expect(formatGreetingName("rishi", "+919876543210")).toBe("Rishi");
+      expect(formatGreetingName("rishidev", "+919876543210")).toBe("Rishidev");
+      expect(formatGreetingName("abhishek", "+919876543210")).toBe("Abhishek");
+      expect(formatGreetingName("abhishek choudhary", "+919876543210")).toBe("Abhishek");
+      expect(formatGreetingName("md danish", "+919876543210")).toBe("Md Danish");
+      expect(formatGreetingName(null, "+919876543210")).toBe("there");
+      expect(formatGreetingName(null, null)).toBeNull();
+    });
+
+    it("partitions notifications cleanly by age, chunks batches <= 400, and tracks smart back history without loops", () => {
+      const now = Date.UTC(2026, 5, 20, 12, 0, 0);
+      const dayMs = 86_400_000;
+      const items = [
+        { id: "fresh", createdAt: new Date(now - 2 * dayMs) },
+        { id: "week-old", createdAt: new Date(now - 10 * dayMs) },
+        { id: "month-old", createdAt: new Date(now - 35 * dayMs) },
+      ];
+      expect(partitionNotificationsByAge(items, 7, now).toDelete.map((i) => i.id)).toEqual([
+        "week-old",
+        "month-old",
+      ]);
+      expect(partitionNotificationsByAge(items, 30, now).toDelete.map((i) => i.id)).toEqual([
+        "month-old",
+      ]);
+      expect(partitionNotificationsByAge(items, null, now).toDelete).toHaveLength(3);
+      expect(chunkItems(Array.from({ length: 450 }, (_, i) => i), 400).map((c) => c.length)).toEqual([
+        400,
+        50,
+      ]);
+
+      const store = new Map<string, string>();
+      const memStorage = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      };
+      expect(readAutoCleanupEnabled(memStorage)).toBe(false);
+      writeAutoCleanupEnabled(true, memStorage);
+      expect(readAutoCleanupEnabled(memStorage)).toBe(true);
+
+      recordRouteVisit("/", memStorage);
+      recordRouteVisit("/login", memStorage); // ignored
+      recordRouteVisit("/orders", memStorage);
+      expect(resolveSmartBackTarget("/orders", "/profile", memStorage)).toBe("/");
+      expect(popSmartBackTarget("/orders", "/profile", memStorage)).toBe("/");
+
+      recordRouteVisit("/profile", memStorage);
+      recordRouteVisit("/orders", memStorage);
+      expect(popSmartBackTarget("/orders", "/", memStorage)).toBe("/profile");
+      expect(popSmartBackTarget("/profile", "/", memStorage)).toBe("/");
     });
 
     it("persists to Firestore first, then updates Auth displayName and refreshes ID token", async () => {
@@ -614,7 +696,7 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
       expect(customerHtml).toContain("relative overflow-hidden w-20 h-20");
       expect(customerHtml).toContain('sizes="80px"');
       expect(customerHtml).toContain('id="profile-name"');
-      expect(customerHtml).toContain('maxLength="100"');
+      expect(customerHtml).toContain(`maxLength="${MAX_PROFILE_NAME_LENGTH}"`);
       expect(customerHtml).not.toContain('href="/admin"');
       expect(customerHtml).not.toContain('href="/kitchen"');
 

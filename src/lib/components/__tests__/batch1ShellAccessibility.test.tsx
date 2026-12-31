@@ -8,11 +8,11 @@ import { SearchBar } from "../common/SearchBar";
 import { Modal } from "../common/Modal";
 
 const mockAuthState: {
-  user: { uid: string } | null;
+  user: { uid: string; displayName?: string | null; phoneNumber?: string | null } | null;
   claims: Record<string, unknown> | null;
   logout: ReturnType<typeof vi.fn>;
 } = {
-  user: { uid: "user-1" },
+  user: { uid: "user-1", displayName: "rishi dev", phoneNumber: "+919876543210" },
   claims: {},
   logout: vi.fn(),
 };
@@ -57,7 +57,9 @@ vi.mock("next/link", () => ({
 
 describe("Batch 1 Global Shell Accessibility", () => {
   beforeEach(() => {
-    mockAuthState.user = { uid: "user-1" };
+    mockAuthState.user = { uid: "user-1", displayName: "rishi dev", phoneNumber: "+919876543210" };
+    mockNotificationState.unreadCount = 3;
+    mockNotificationState.loading = false;
     mockAuthState.claims = {};
     mockThemeState.theme = "light";
     mockCartState.itemCount = 2;
@@ -142,12 +144,24 @@ describe("Batch 1 Global Shell Accessibility", () => {
         })
       );
       expect(customerHtml).toContain('aria-label="Notifications, 3 unread"');
+      expect(customerHtml).toContain(">3<");
+      expect(customerHtml).toContain("Hi, Rishi Dev");
       expect(customerHtml).toContain('aria-label="Open cart, 2 items"');
       expect(customerHtml).toContain("Select location");
       expect(customerHtml).toContain("min-w-[44px] min-h-[44px]");
       expect(customerHtml).not.toContain('href="/together"');
       expect(customerHtml).not.toContain('href="/admin"');
       expect(customerHtml).not.toContain('href="/hotel"');
+
+      mockNotificationState.unreadCount = 15;
+      const manyUnreadHtml = renderToStaticMarkup(
+        React.createElement(StorefrontTopBar, {
+          locationStatus: "unset",
+          onOpenLocationPicker: vi.fn(),
+        })
+      );
+      expect(manyUnreadHtml).toContain('aria-label="Notifications, 15 unread"');
+      expect(manyUnreadHtml).toContain(">9+<");
 
       mockAuthState.claims = { hotel_admin: true };
       const hotelHtml = renderToStaticMarkup(

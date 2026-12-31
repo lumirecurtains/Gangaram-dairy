@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { Toaster } from "react-hot-toast";
 import { ThemeProvider, AuthProvider, LocationProvider, CartProvider, NotificationProvider } from "@/lib/contexts";
 import { GlobalCartDrawer } from "@/lib/components/cart/GlobalCartDrawer";
 import { MerchantSwitchModal } from "@/lib/components/cart/MerchantSwitchModal";
 import { useAdaptiveTier } from "@/lib/hooks/useAdaptiveTier";
+import { recordRouteVisit } from "@/lib/navigation/navStack";
 
 function AdaptiveUiSync() {
   const tier = useAdaptiveTier();
@@ -27,6 +29,17 @@ function AdaptiveUiSync() {
   return null;
 }
 
+function NavigationTracker() {
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (!pathname) return;
+    recordRouteVisit(pathname);
+  }, [pathname]);
+
+  return null;
+}
+
 export function Providers({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider>
@@ -35,6 +48,7 @@ export function Providers({ children }: { children: ReactNode }) {
           <CartProvider>
             <NotificationProvider>
               <AdaptiveUiSync />
+              <NavigationTracker />
               <GlobalCartDrawer />
               <MerchantSwitchModal />
               {children}

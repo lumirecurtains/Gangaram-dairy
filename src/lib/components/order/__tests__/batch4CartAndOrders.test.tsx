@@ -475,13 +475,14 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
   });
 
   describe("MyOrdersPage, CustomerOrderCard, Checkout, Tracking & MenuItemCard checks", () => {
-    it("renders MyOrdersPage with exactly ONE 'All' filter chip, main-content landmark, and accessible back link", () => {
+    it("renders MyOrdersPage with exactly ONE 'All' filter chip, main-content landmark, and accessible SmartBackButton", () => {
       const html = renderToStaticMarkup(React.createElement(MyOrdersPage));
       const allChipMatches = html.match(/>All</g) ?? [];
       expect(allChipMatches).toHaveLength(1);
       expect(html).toContain('id="main-content"');
       expect(html).toContain('tabindex="-1"');
-      expect(html).toContain('aria-label="Back to profile"');
+      expect(html).toContain('aria-label="Back"');
+      expect(html).toContain("min-w-[44px] min-h-[44px]");
       expect(html).toContain("max-w-5xl");
     });
 

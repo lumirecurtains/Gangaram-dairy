@@ -10,8 +10,8 @@ import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { OrderStatusTimeline } from "@/lib/components/order/OrderStatusTimeline";
 import { DriverCard } from "@/lib/components/order/DriverCard";
-import { Loader2, ArrowLeft, Bike, CookingPot, Package, Home, Clock, KeyRound, XCircle, CheckCircle } from "lucide-react";
-import Link from "next/link";
+import { Loader2, Bike, CookingPot, Package, Home, Clock, KeyRound, XCircle, CheckCircle } from "lucide-react";
+import { SmartBackButton } from "@/lib/components/common/SmartBackButton";
 
 interface OrderData {
   status: string;
@@ -161,9 +161,12 @@ function TrackedOrder({ id, uid }: { id: string; uid: string }) {
     <div className="min-h-screen flex flex-col">
       <Navbar />
       <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 focus:outline-none">
-        <Link href={`/order/${id}`} className="inline-flex items-center gap-1 text-sm mb-4" style={{ color: "var(--text-secondary)" }}>
-          <ArrowLeft className="w-4 h-4" /> Back to Order
-        </Link>
+        <SmartBackButton
+          fallbackHref={id ? `/order/${id}` : "/orders"}
+          ariaLabel="Back to Order"
+          label="Back to Order"
+          className="inline-flex items-center gap-1.5 min-w-[44px] min-h-[44px] pr-2 text-sm mb-4 rounded-lg hover:opacity-80 active:scale-[0.98]"
+        />
 
         <h1 className="text-2xl font-bold mb-6 heading-tight">Track Order</h1>
 

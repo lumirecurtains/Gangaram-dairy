@@ -1,15 +1,28 @@
 import { parseRawClaims, type UserRole } from "@/lib/auth/tokenClaimsHelper";
 
-export const MAX_PROFILE_NAME_LENGTH = 100;
+export const MAX_PROFILE_NAME_LENGTH = 40;
+export const MIN_PROFILE_NAME_LENGTH = 2;
+export const MAX_PROFILE_NAME_TOKEN_LENGTH = 18;
+export const MAX_PROFILE_NAME_WORDS = 5;
+
+const ALLOWED_NAME_CHAR_RE = /^[\p{L}\p{M}\s.'’-]+$/u;
+const LETTER_RE = /\p{L}/gu;
+const REPEATED_SPAM_RE = /(.)\1{3,}/iu;
 
 export type ProfileNameValidationResult =
   | { ok: true; value: string }
   | { ok: false; error: string };
 
 export function validateProfileName(raw: string): ProfileNameValidationResult {
-  const normalized = raw.replace(/\s+/g, " ").trim();
+  const normalized = raw.normalize("NFC").replace(/\s+/g, " ").trim();
   if (!normalized) {
     return { ok: false, error: "Please enter your name." };
+  }
+  if (normalized.length < MIN_PROFILE_NAME_LENGTH) {
+    return {
+      ok: false,
+      error: `Name must be at least ${MIN_PROFILE_NAME_LENGTH} characters.`,
+    };
   }
   if (normalized.length > MAX_PROFILE_NAME_LENGTH) {
     return {
@@ -17,7 +30,98 @@ export function validateProfileName(raw: string): ProfileNameValidationResult {
       error: `Name cannot exceed ${MAX_PROFILE_NAME_LENGTH} characters.`,
     };
   }
+  if (!ALLOWED_NAME_CHAR_RE.test(normalized)) {
+    return {
+      ok: false,
+      error: "Please use letters only (spaces, dots, hyphens, and apostrophes allowed).",
+    };
+  }
+  const letters = normalized.match(LETTER_RE) ?? [];
+  if (letters.length < MIN_PROFILE_NAME_LENGTH) {
+    return {
+      ok: false,
+      error: "Please include at least 2 letters in your name.",
+    };
+  }
+  if (REPEATED_SPAM_RE.test(normalized)) {
+    return {
+      ok: false,
+      error: "Please enter a real name without repeated spam characters.",
+    };
+  }
+  const words = normalized.split(" ").filter(Boolean);
+  if (words.length > MAX_PROFILE_NAME_WORDS) {
+    return {
+      ok: false,
+      error: `Name can include at most ${MAX_PROFILE_NAME_WORDS} words.`,
+    };
+  }
+  if (words.some((w) => w.length > MAX_PROFILE_NAME_TOKEN_LENGTH)) {
+    return {
+      ok: false,
+      error: `Each part of your name must be ${MAX_PROFILE_NAME_TOKEN_LENGTH} characters or fewer.`,
+    };
+  }
   return { ok: true, value: normalized };
+}
+
+function toTitleCaseToken(token: string): string {
+  return token
+    .split(/([-’'])/)
+    .map((segment) => {
+      if (!segment || segment === "-" || segment === "'" || segment === "’") {
+        return segment;
+      }
+      return segment.charAt(0).toUpperCase() + segment.slice(1).toLowerCase();
+    })
+    .join("");
+}
+
+/**
+ * Formats a clean customer greeting label from displayName (smartly preserving
+ * short 2-word names like "rishi dev" -> "Rishi Dev" and initial prefixes like
+ * "Md Danish", or formatting single/longer names cleanly in Title Case).
+ */
+export function formatGreetingName(
+  displayName?: string | null,
+  phoneNumber?: string | null
+): string | null {
+  const normalized =
+    typeof displayName === "string"
+      ? displayName.normalize("NFC").replace(/\s+/g, " ").trim()
+      : "";
+
+  if (normalized) {
+    const words = normalized
+      .split(" ")
+      .map((w) => w.trim())
+      .filter((w) => /\p{L}/u.test(w));
+
+    if (words.length > 0) {
+      const titled = words.map(toTitleCaseToken);
+      const first = titled[0];
+      const firstAlphaLen = words[0].replace(/[^\p{L}]/gu, "").length;
+
+      if (titled.length === 1) {
+        return first.slice(0, 18);
+      }
+
+      const combinedTwo = `${first} ${titled[1]}`;
+      if (firstAlphaLen <= 2 && titled[1]) {
+        return combinedTwo.slice(0, 18);
+      }
+      if (titled.length === 2 && combinedTwo.length <= 14) {
+        return combinedTwo;
+      }
+      return first.slice(0, 18);
+    }
+  }
+
+  if (typeof phoneNumber === "string" && phoneNumber.trim()) {
+    return "there";
+  }
+
+  return null;
 }
 
 export type SyncProfileNameResult =

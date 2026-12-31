@@ -12,9 +12,10 @@ import { Order } from "@/lib/firestoreSchema";
 import { CustomerOrderCard } from "@/lib/components/order/CustomerOrderCard";
 import { SearchBar } from "@/lib/components/common/SearchBar";
 import { FilterChips } from "@/lib/components/common/FilterChips";
-import { Loader2, PackageX, ArrowLeft } from "lucide-react";
+import { Loader2, PackageX } from "lucide-react";
 import Link from "next/link";
 import { showToast } from "@/lib/components/common/Toast";
+import { SmartBackButton } from "@/lib/components/common/SmartBackButton";
 
 type FilterStatus = "Active" | "Completed" | "Pending Payment" | "Cancelled";
 
@@ -151,14 +152,7 @@ export default function MyOrdersPage() {
       >
         {/* Header */}
         <div className="flex items-center gap-3 mb-6">
-          <Link
-            href="/profile"
-            aria-label="Back to profile"
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-          </Link>
+          <SmartBackButton fallbackHref="/" ariaLabel="Back" />
           <h1 className="text-2xl font-bold heading-tight">My Orders</h1>
         </div>
 

@@ -6,9 +6,10 @@ import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { CartItemRow } from "@/lib/components/cart/CartItem";
 import Link from "next/link";
-import { ShoppingCart, IndianRupee, ArrowLeft, Trash2 } from "lucide-react";
+import { ShoppingCart, IndianRupee, Trash2 } from "lucide-react";
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
 import { showToast } from "@/lib/components/common/Toast";
+import { SmartBackButton } from "@/lib/components/common/SmartBackButton";
 
 export default function CartPage() {
   const { user } = useAuth();
@@ -36,14 +37,7 @@ export default function CartPage() {
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              aria-label="Back to menu"
-              className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-            </Link>
+            <SmartBackButton fallbackHref="/" aria-label="Back to menu" />
             <h1 className="text-2xl font-bold heading-tight">Your Cart</h1>
           </div>
           {items.length > 0 && (

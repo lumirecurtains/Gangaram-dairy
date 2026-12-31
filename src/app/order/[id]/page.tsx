@@ -10,8 +10,9 @@ import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { OrderStatusTimeline } from "@/lib/components/order/OrderStatusTimeline";
 import { PaymentSummary } from "@/lib/components/order/PaymentSummary";
-import { Loader2, CheckCircle, AlertCircle, ArrowLeft } from "lucide-react";
+import { Loader2, CheckCircle, AlertCircle } from "lucide-react";
 import Link from "next/link";
+import { SmartBackButton } from "@/lib/components/common/SmartBackButton";
 import { showToast } from "@/lib/components/common/Toast";
 import { CreditCard, Share2, Heart, Copy, Check, ShieldOff } from "lucide-react";
 import { ReviewForm } from "@/lib/components/review/ReviewForm";
@@ -319,9 +320,12 @@ export default function OrderConfirmationPage() {
         tabIndex={-1}
         className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 focus:outline-none"
       >
-        <Link href="/" className="inline-flex items-center gap-1 text-sm mb-4" style={{ color: "var(--text-secondary)" }}>
-          <ArrowLeft className="w-4 h-4" /> Back
-        </Link>
+        <SmartBackButton
+          fallbackHref="/orders"
+          ariaLabel="Back"
+          label="Back"
+          className="inline-flex items-center gap-1.5 min-w-[44px] min-h-[44px] pr-2 text-sm mb-4 rounded-lg hover:opacity-80 active:scale-[0.98]"
+        />
 
         {/* Success Header */}
         <div className="text-center mb-8">

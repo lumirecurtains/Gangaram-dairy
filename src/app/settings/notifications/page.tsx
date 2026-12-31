@@ -18,8 +18,7 @@ import {
   type NotificationPreferenceKey,
   type NotificationPreferences,
 } from "@/lib/notifications/preferencesClient";
-import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
+import { SmartBackButton } from "@/lib/components/common/SmartBackButton";
 
 export default function NotificationSettingsPage() {
   const { user, loading: authLoading } = useAuth();
@@ -109,14 +108,7 @@ export default function NotificationSettingsPage() {
         className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-24 focus:outline-none"
       >
         <div className="flex items-center gap-3 mb-6">
-          <Link
-            href="/profile"
-            aria-label="Back to profile"
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 active:scale-[0.98]"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-          </Link>
+          <SmartBackButton fallbackHref="/profile" ariaLabel="Back to profile" />
           <h1 className="text-2xl font-bold heading-tight">Notification Settings</h1>
         </div>
 
