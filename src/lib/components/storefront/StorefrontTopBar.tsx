@@ -109,7 +109,6 @@ export function StorefrontTopBar({
 
   const desktopLinks = [
     { href: "/", label: "Home" },
-    { href: "/together", label: "Together" },
     { href: "/orders", label: "Orders" },
   ];
 

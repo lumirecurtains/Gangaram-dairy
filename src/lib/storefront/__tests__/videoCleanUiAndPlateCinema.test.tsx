@@ -358,12 +358,27 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     const searchHtml = renderToStaticMarkup(
       React.createElement(RestaurantSearch, {
         onSearch: vi.fn(),
-        vegOnly: false,
-        onToggleVegOnly: vi.fn(),
+        dietaryFilter: "all",
+        onChangeDietary: vi.fn(),
+        sortBy: "recommended",
+        onChangeSort: vi.fn(),
       })
     );
     expect(searchHtml).toContain("Search the menu...");
-    expect(searchHtml).toContain('aria-pressed="false"');
+    expect(searchHtml).toContain('aria-label="Filter and sort menu"');
+    expect(searchHtml).toContain('aria-haspopup="dialog"');
+
+    const activeFilterHtml = renderToStaticMarkup(
+      React.createElement(RestaurantSearch, {
+        onSearch: vi.fn(),
+        dietaryFilter: "veg",
+        onChangeDietary: vi.fn(),
+        sortBy: "price_asc",
+        onChangeSort: vi.fn(),
+      })
+    );
+    expect(activeFilterHtml).toContain("Pure Veg · Price: Low to High");
+    expect(activeFilterHtml).toContain("bg-[#146C32]");
 
     const catHtml = renderToStaticMarkup(
       React.createElement(CategoryTabs, {

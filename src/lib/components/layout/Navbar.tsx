@@ -15,7 +15,6 @@ import {
   Menu,
   X,
   AlertTriangle,
-  Heart,
   LayoutDashboard,
 } from "lucide-react";
 import { useState, useEffect } from "react";
@@ -156,16 +155,6 @@ export function Navbar() {
               inactiveClassName="text-[var(--text-secondary)] hover:text-[var(--text)]"
             >
               Menu
-            </NavLink>
-
-            <NavLink
-              href="/together"
-              className="inline-flex items-center gap-1.5 min-h-[44px] px-2 text-sm font-semibold transition-opacity rounded-lg"
-              activeClassName="text-[var(--primary)]"
-              inactiveClassName="text-[var(--text-secondary)] hover:text-[var(--text)]"
-            >
-              <Heart className="w-4 h-4 text-pink-500" aria-hidden="true" />
-              Together
             </NavLink>
 
             {/* Notifications */}
@@ -310,13 +299,6 @@ export function Navbar() {
         {/* Mobile Menu Panel */}
         {mobileOpen && (
           <div className="md:hidden px-4 pb-4 pt-2 space-y-1 border-t" style={{ background: "var(--surface)", borderColor: "var(--border)" }}>
-            <Link
-              href="/together"
-              className="flex items-center gap-2 min-h-[44px] px-2 rounded-lg text-sm font-semibold"
-              onClick={() => setMobileOpen(false)}
-            >
-              <Heart className="w-4 h-4 text-pink-500" aria-hidden="true" /> Together (Couples &amp; Friends)
-            </Link>
             <Link
               href="/notifications"
               className="flex items-center gap-2 min-h-[44px] px-2 rounded-lg text-sm font-medium"

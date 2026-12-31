@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Heart, Home, LogIn, User, UtensilsCrossed } from "lucide-react";
+import { Home, LogIn, User, UtensilsCrossed } from "lucide-react";
 import { useAuth } from "@/lib/contexts";
 
 export function BottomNav() {
@@ -10,7 +10,6 @@ export function BottomNav() {
   const pathname = usePathname() || "/";
 
   const isHome = pathname === "/" || pathname.startsWith("/h/");
-  const isTogether = pathname === "/together" || pathname.startsWith("/together/");
   const isOrders =
     pathname === "/orders" ||
     pathname.startsWith("/orders/") ||
@@ -27,12 +26,6 @@ export function BottomNav() {
       label: "Home",
       active: isHome,
       icon: Home,
-    },
-    {
-      href: "/together",
-      label: "Together",
-      active: isTogether,
-      icon: Heart,
     },
     {
       href: "/orders",

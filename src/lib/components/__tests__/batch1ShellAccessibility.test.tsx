@@ -80,6 +80,7 @@ describe("Batch 1 Global Shell Accessibility", () => {
       expect(html).not.toContain('href="/hotel"');
       expect(html).not.toContain('href="/kitchen"');
       expect(html).not.toContain('href="/driver"');
+      expect(html).not.toContain('href="/together"');
     });
 
     it("keeps Profile pointing to /profile for super_admin while showing a separate Dashboard shortcut", () => {
@@ -118,22 +119,22 @@ describe("Batch 1 Global Shell Accessibility", () => {
     });
   });
 
-  describe("BottomNav & StorefrontTopBar — video_1.mp4 4-icon obsidian dock, landmarks & 44px touch targets", () => {
-    it("renders exact 4-item floating obsidian BottomNav with active white Home pill and >=44px touch targets", () => {
+  describe("BottomNav & StorefrontTopBar — 3-icon obsidian dock (/together hidden), landmarks & 44px touch targets", () => {
+    it("renders clean 3-item floating obsidian BottomNav with active white Home pill, zero /together links, and >=44px touch targets", () => {
       const html = renderToStaticMarkup(React.createElement(BottomNav));
 
       expect(html).toContain('aria-label="Bottom navigation"');
       expect(html).toContain("bg-[#181512]");
       expect(html).toContain("bg-white text-[#181512]");
       expect(html).toContain('href="/"');
-      expect(html).toContain('href="/together"');
+      expect(html).not.toContain('href="/together"');
       expect(html).toContain('href="/orders"');
       expect(html).toContain('href="/profile"');
       expect(html).toContain("min-w-[44px] min-h-[44px]");
       expect(html).not.toContain("text-[10px]");
     });
 
-    it("renders StorefrontTopBar with accessible Bell, Bag, clickable location trigger, and role-safe dashboard isolation", () => {
+    it("renders StorefrontTopBar with accessible Bell, Bag, clickable location trigger, zero /together links, and role-safe dashboard isolation", () => {
       const customerHtml = renderToStaticMarkup(
         React.createElement(StorefrontTopBar, {
           locationStatus: "unset",
@@ -144,6 +145,7 @@ describe("Batch 1 Global Shell Accessibility", () => {
       expect(customerHtml).toContain('aria-label="Open cart, 2 items"');
       expect(customerHtml).toContain("Select location");
       expect(customerHtml).toContain("min-w-[44px] min-h-[44px]");
+      expect(customerHtml).not.toContain('href="/together"');
       expect(customerHtml).not.toContain('href="/admin"');
       expect(customerHtml).not.toContain('href="/hotel"');
 

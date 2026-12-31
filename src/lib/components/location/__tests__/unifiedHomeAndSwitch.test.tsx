@@ -267,7 +267,7 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
   // =========================================================================
   // 1. UNIFIED HOMEPAGE & D3 STATES
   // =========================================================================
-  it("replaces Restaurants Near You & RestaurantList on / with Unified Gangaram Menu while keeping /together and zero private Firestore reads", () => {
+  it("replaces Restaurants Near You & RestaurantList on / with Unified Gangaram Menu, hides /together UI links, and keeps zero private Firestore reads", () => {
     const repoRoot = process.cwd();
     const homeSource = fs.readFileSync(path.join(repoRoot, "src/app/page.tsx"), "utf8");
     expect(homeSource).not.toContain("RestaurantList");
@@ -277,12 +277,12 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
     expect(homeSource).not.toContain('collection(db, "merchants")');
     expect(homeSource).toContain("/api/v1/location/preview-branch");
 
-    // 1. unset -> D3 browse-only prompt & /together banner preserved
+    // 1. unset -> D3 browse-only prompt & /together hidden from UI navigation
     mockLocationState.status = "unset";
     const unsetHtml = renderToStaticMarkup(React.createElement(HomePage));
     expect(unsetHtml).toContain("Browse-only menu preview");
     expect(unsetHtml).toContain("Select Location");
-    expect(unsetHtml).toContain('href="/together"');
+    expect(unsetHtml).not.toContain('href="/together"');
     expect(unsetHtml).not.toContain("Restaurants Near You");
 
     // 2. serviceable -> renders resolved branch menu with ordering enabled
@@ -319,7 +319,7 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
     const authLoadingHtml = renderToStaticMarkup(React.createElement(HomePage));
     expect(authLoadingHtml).toContain('id="main-content"');
     expect(authLoadingHtml).toContain("Browse-only menu preview");
-    expect(authLoadingHtml).toContain('href="/together"');
+    expect(authLoadingHtml).not.toContain('href="/together"');
     expect(authLoadingHtml).toContain('href="/login"');
     expect(authLoadingHtml).not.toContain("My Orders");
   });

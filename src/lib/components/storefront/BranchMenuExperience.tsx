@@ -27,7 +27,7 @@ import { MenuItemCard } from "@/lib/components/menu/MenuItemCard";
 import { CategoryTabs } from "@/lib/components/menu/CategoryTabs";
 import { ReviewsSection } from "@/lib/components/review/ReviewsSection";
 import { MenuItemSkeleton } from "@/lib/components/common/Skeleton";
-import { RestaurantSearch } from "@/lib/components/storefront/RestaurantSearch";
+import { RestaurantSearch, type DietaryFilter, type MenuSortOption } from "@/lib/components/storefront/RestaurantSearch";
 import { QuickAddSheet } from "@/lib/components/storefront/QuickAddSheet";
 import type { PublicMenuItemDTO } from "@/lib/storefront/serverStorefrontLoader";
 import {
@@ -148,7 +148,8 @@ export function BranchMenuExperience({
   );
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [vegOnly, setVegOnly] = useState(false);
+  const [dietaryFilter, setDietaryFilter] = useState<DietaryFilter>("all");
+  const [sortBy, setSortBy] = useState<MenuSortOption>("recommended");
   const [activePlateItem, setActivePlateItem] = useState<BranchMenuItemData | null>(
     null
   );
@@ -173,7 +174,8 @@ export function BranchMenuExperience({
   useEffect(() => {
     setSelectedCategory(null);
     setSearchQuery("");
-    setVegOnly(false);
+    setDietaryFilter("all");
+    setSortBy("recommended");
     setActivePlateItem(null);
     if (initialStorefront && initialStorefront.merchantId === merchantId) {
       setStorefront(initialStorefront);
@@ -288,8 +290,10 @@ export function BranchMenuExperience({
 
   const filteredItems = useMemo(() => {
     let items = menuItems;
-    if (vegOnly) {
+    if (dietaryFilter === "veg") {
       items = items.filter((item) => item.veg === true);
+    } else if (dietaryFilter === "non_veg") {
+      items = items.filter((item) => item.veg === false);
     }
     if (searchQuery.trim()) {
       const lowerQuery = searchQuery.toLowerCase();
@@ -301,8 +305,14 @@ export function BranchMenuExperience({
     } else if (selectedCategory) {
       items = items.filter((item) => item.category === selectedCategory);
     }
+    if (sortBy === "price_asc") {
+      return [...items].sort((a, b) => a.ourPrice - b.ourPrice);
+    }
+    if (sortBy === "price_desc") {
+      return [...items].sort((a, b) => b.ourPrice - a.ourPrice);
+    }
     return items;
-  }, [menuItems, vegOnly, searchQuery, selectedCategory]);
+  }, [menuItems, dietaryFilter, searchQuery, selectedCategory, sortBy]);
 
   const handleOpenItemStage = useCallback((item: BranchMenuItemData) => {
     lastInspectItemIdRef.current = item.id;
@@ -330,10 +340,6 @@ export function BranchMenuExperience({
       setTopIslandToast(null);
       topIslandTimerRef.current = null;
     }, 2600);
-  }, []);
-
-  const handleToggleVegOnly = useCallback(() => {
-    setVegOnly((prev) => !prev);
   }, []);
 
   const layoutConfig = mergeStorefrontLayoutConfig(
@@ -397,13 +403,15 @@ export function BranchMenuExperience({
         )}
       </div>
 
-      {/* Rounded-full Search Pill + Solid Obsidian Veg Filter Circle */}
+      {/* Rounded-full Search Pill + Solid Obsidian Filter & Sort Button */}
       {layoutConfig.showSearch && (
         <RestaurantSearch
           value={searchQuery}
           onSearch={setSearchQuery}
-          vegOnly={vegOnly}
-          onToggleVegOnly={handleToggleVegOnly}
+          dietaryFilter={dietaryFilter}
+          onChangeDietary={setDietaryFilter}
+          sortBy={sortBy}
+          onChangeSort={setSortBy}
         />
       )}
 
@@ -432,12 +440,13 @@ export function BranchMenuExperience({
               style={{ background: "var(--surface)", borderColor: "var(--border)" }}
             >
               <p className="font-semibold text-sm">No items found</p>
-              {(searchQuery || vegOnly || selectedCategory) && (
+              {(searchQuery || dietaryFilter !== "all" || sortBy !== "recommended" || selectedCategory) && (
                 <button
                   type="button"
                   onClick={() => {
                     setSearchQuery("");
-                    setVegOnly(false);
+                    setDietaryFilter("all");
+                    setSortBy("recommended");
                     setSelectedCategory(null);
                   }}
                   className="inline-flex items-center justify-center min-h-[44px] px-4 text-sm mt-2 font-semibold hover:underline"
