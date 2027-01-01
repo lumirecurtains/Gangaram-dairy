@@ -90,7 +90,7 @@ export const CartItemRow = memo(function CartItemRow({
       {/* Details — generous readable title without aggressive truncation */}
       <div className="flex-1 min-w-0">
         <h4 className="font-semibold text-sm leading-snug line-clamp-2">{name}</h4>
-        <div className="flex items-center gap-2 mt-1 text-xs tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-xs tabular-nums">
           <span className="font-bold" style={{ color: "var(--text)" }}>
             <IndianRupee className="w-3 h-3 inline" aria-hidden="true" />
             {ourPrice * qty}

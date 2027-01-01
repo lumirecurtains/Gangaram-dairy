@@ -51,8 +51,8 @@ const FIELD_LABELS: Record<"flat" | "street" | "city" | "pincode" | "landmark", 
 };
 
 const FIELD_PLACEHOLDERS: Record<"flat" | "street" | "city" | "pincode" | "landmark", string> = {
-  flat: "e.g., Ward 12, Near Shiv Mandir or Flat 101",
-  street: "e.g., Panhas Chowk, Main Road or Colony",
+  flat: "e.g., House no., Flat, Ward 12, or Near Chowk",
+  street: "e.g., Main Road, Mohalla, or tap a nearby area below",
   city: "e.g., Begusarai",
   pincode: "6-digit pincode",
   landmark: "Nearby temple, chowk or shop (optional)",
@@ -304,18 +304,26 @@ export function AddressForm({
     pincodeControllerRef.current?.cancel();
 
     try {
+      let deferFlatFocus = false;
       const outcome = await runDetectCurrentLocationAutofill({
         current: latestAddressRef.current,
         focusFlat: () => {
-          flatInputRef.current?.focus();
+          deferFlatFocus = true;
         },
       });
       setAddress(outcome.nextAddress);
-      setDetectStatus(outcome.statusMessage);
-      setDetectError(outcome.errorMessage);
       if (outcome.ok && !outcome.nextAddress.street.trim()) {
+        setDetectStatus(
+          "City & pincode detected! Tap a nearby area or type your Flat / House / Road."
+        );
         streetInputRef.current?.focus();
+      } else {
+        setDetectStatus(outcome.statusMessage);
+        if (outcome.ok && deferFlatFocus) {
+          flatInputRef.current?.focus();
+        }
       }
+      setDetectError(outcome.errorMessage);
       if (outcome.ok && isValidAddressPincode(outcome.nextAddress.pincode)) {
         pincodeControllerRef.current?.schedule(outcome.nextAddress.pincode);
       }
@@ -587,27 +595,40 @@ export function AddressForm({
             Nearby areas for {address.pincode}:
           </p>
           <div className="flex flex-wrap gap-1.5">
-            {localitySuggestions.map((loc) => (
-              <button
-                key={loc}
-                type="button"
-                onClick={() =>
-                  setAddress((prev) => ({
-                    ...prev,
-                    street: prev.street.trim() ? prev.street : loc,
-                  }))
-                }
-                className="inline-flex items-center gap-1 min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-medium"
-                style={{
-                  background: "var(--bg)",
-                  color: "var(--text)",
-                  border: "1px solid var(--border)",
-                }}
-              >
-                <MapPin className="w-3 h-3" aria-hidden="true" />
-                {loc}
-              </button>
-            ))}
+            {localitySuggestions.map((loc) => {
+              const selectedLoc =
+                address.street.trim().toLowerCase() === loc.trim().toLowerCase();
+              return (
+                <button
+                  key={loc}
+                  type="button"
+                  aria-pressed={selectedLoc}
+                  onClick={() =>
+                    setAddress((prev) => ({
+                      ...prev,
+                      street: loc,
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                  style={
+                    selectedLoc
+                      ? {
+                          background: "var(--primary-light)",
+                          color: "var(--primary)",
+                          border: "1px solid var(--primary)",
+                        }
+                      : {
+                          background: "var(--bg)",
+                          color: "var(--text)",
+                          border: "1px solid var(--border)",
+                        }
+                  }
+                >
+                  <MapPin className="w-3 h-3" aria-hidden="true" />
+                  {loc}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

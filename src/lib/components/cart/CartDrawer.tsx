@@ -21,13 +21,16 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
 
   useEffect(() => {
     if (isOpen) {
+      const prevOverflow = document.body.style.overflow;
       document.body.style.overflow = "hidden";
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Escape") onClose();
       };
       document.addEventListener("keydown", handleKeyDown);
       return () => {
-        document.body.style.overflow = "";
+        if (!document.querySelector('[role="dialog"][aria-modal="true"]')) {
+          document.body.style.overflow = prevOverflow === "hidden" ? "" : prevOverflow;
+        }
         document.removeEventListener("keydown", handleKeyDown);
       };
     }
@@ -42,7 +45,7 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
       : computeCartDirectSavings(safeItems);
 
   return (
-    <div className="fixed inset-0 z-[60] flex justify-end">
+    <div className="fixed inset-0 z-[60] flex justify-end overflow-hidden">
       <div
         className="absolute inset-0 cart-drawer-backdrop transition-opacity"
         onClick={onClose}
@@ -55,10 +58,10 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
         className="relative w-full max-w-md h-full flex flex-col cart-drawer-shell shadow-2xl"
         style={{ background: "var(--surface)" }}
       >
-        {/* Pinned Header */}
+        {/* Pinned Header (solid surface prevents iOS Safari nested-transform backdrop glitch) */}
         <div
-          className="flex-shrink-0 flex items-center justify-between px-4 py-3 glass border-b"
-          style={{ borderColor: "var(--border)" }}
+          className="flex-shrink-0 flex items-center justify-between px-4 py-3 border-b"
+          style={{ background: "var(--surface)", borderColor: "var(--border)" }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <span
@@ -134,8 +137,8 @@ export function CartDrawer({ isOpen, onClose }: CartDrawerProps) {
         {/* Pinned Bottom Checkout Dock (always anchored at bottom) */}
         {safeItems.length > 0 && (
           <div
-            className="flex-shrink-0 p-4 glass border-t space-y-3"
-            style={{ borderColor: "var(--border)" }}
+            className="flex-shrink-0 p-4 border-t space-y-3"
+            style={{ background: "var(--surface)", borderColor: "var(--border)" }}
           >
             {directSavings > 0 && (
               <div className="flex items-center justify-between text-xs px-3 py-1.5 rounded-xl bg-[#146C32] text-white font-semibold">

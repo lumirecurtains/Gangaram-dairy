@@ -155,7 +155,6 @@ export function normalizeNominatimAddress(
       a.village,
       a.town,
       a.city_district,
-      city,
     ]);
     if (localityFallback) {
       streetParts.push(localityFallback);

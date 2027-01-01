@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Toaster } from "react-hot-toast";
 import { ThemeProvider, AuthProvider, LocationProvider, CartProvider, NotificationProvider } from "@/lib/contexts";
+import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 import { GlobalCartDrawer } from "@/lib/components/cart/GlobalCartDrawer";
 import { MerchantSwitchModal } from "@/lib/components/cart/MerchantSwitchModal";
 import { useAdaptiveTier } from "@/lib/hooks/useAdaptiveTier";
@@ -44,28 +45,30 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <LocationProvider>
-          <CartProvider>
-            <NotificationProvider>
-              <AdaptiveUiSync />
-              <NavigationTracker />
-              <GlobalCartDrawer />
-              <MerchantSwitchModal />
-              {children}
-              <Toaster
-                position="top-right"
-                toastOptions={{
-                  duration: 4000,
-                  style: {
-                    borderRadius: "12px",
-                    padding: "12px 16px",
-                    fontSize: "14px",
-                  },
-                }}
-              />
-            </NotificationProvider>
-          </CartProvider>
-        </LocationProvider>
+        <LanguageProvider>
+          <LocationProvider>
+            <CartProvider>
+              <NotificationProvider>
+                <AdaptiveUiSync />
+                <NavigationTracker />
+                <GlobalCartDrawer />
+                <MerchantSwitchModal />
+                {children}
+                <Toaster
+                  position="top-right"
+                  toastOptions={{
+                    duration: 4000,
+                    style: {
+                      borderRadius: "12px",
+                      padding: "12px 16px",
+                      fontSize: "14px",
+                    },
+                  }}
+                />
+              </NotificationProvider>
+            </CartProvider>
+          </LocationProvider>
+        </LanguageProvider>
       </AuthProvider>
     </ThemeProvider>
   );

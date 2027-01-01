@@ -35,7 +35,7 @@ export function FloatingCartButton() {
       type="button"
       onClick={openCartDrawer}
       aria-label={`Open cart, ${itemCount} ${itemLabel}, subtotal ₹${subTotal}`}
-      className={`fixed bottom-[82px] md:bottom-6 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-6 z-40 max-w-[calc(100vw-24px)] min-h-[48px] px-3 sm:px-4 py-2 rounded-full overflow-hidden bg-[#181512] text-white border border-white/15 shadow-xl flex items-center gap-2 sm:gap-3 transition-transform hover:scale-[1.02] active:scale-[0.98] ${
+      className={`fixed bottom-[calc(82px+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-6 z-40 max-w-[calc(100vw-24px)] min-h-[48px] px-3 sm:px-4 py-2 rounded-full overflow-hidden bg-[#181512] text-white border border-white/15 shadow-xl flex items-center gap-2 sm:gap-3 transition-transform hover:scale-[1.02] active:scale-[0.98] ${
         popping ? "floating-bag-pop" : ""
       }`}
     >

@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useAuth } from "@/lib/contexts";
 import { OTPLogin } from "@/lib/components/auth/OTPLogin";
 import { Navbar } from "@/lib/components/layout/Navbar";
@@ -208,6 +209,29 @@ export default function LoginPage() {
                 </>
               )}
             </button>
+
+            <p
+              className="mt-4 text-center text-xs leading-relaxed"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              By continuing, you agree to our{" "}
+              <Link
+                href="/terms"
+                className="inline-flex items-center min-h-[44px] underline font-medium"
+                style={{ color: "var(--text)" }}
+              >
+                Terms
+              </Link>{" "}
+              &amp;{" "}
+              <Link
+                href="/privacy"
+                className="inline-flex items-center min-h-[44px] underline font-medium"
+                style={{ color: "var(--text)" }}
+              >
+                Privacy Policy
+              </Link>
+              .
+            </p>
           </div>
         </div>
       </main>

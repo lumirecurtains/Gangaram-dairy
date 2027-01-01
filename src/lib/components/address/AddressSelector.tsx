@@ -19,6 +19,7 @@ export interface AddressSelectorProps {
   addresses?: SavedAddress[];
   selectedAddressId?: string | null;
   legacyDraft?: SavedAddressInput | null;
+  showLegacyNotice?: boolean;
   onSelect?: (address: SavedAddress) => void;
   onSaveAddress?: (
     address: AddressData,
@@ -75,7 +76,15 @@ export async function executeAddressSave(
 }
 
 function formatAddressLine(addr: Pick<AddressData, "flat" | "street" | "city" | "pincode">): string {
-  return [addr.flat, addr.street, addr.city, addr.pincode].filter(Boolean).join(", ");
+  const deduped: string[] = [];
+  for (const part of [addr.flat, addr.street, addr.city, addr.pincode]) {
+    const trimmed = typeof part === "string" ? part.trim() : "";
+    if (!trimmed) continue;
+    const prev = deduped[deduped.length - 1];
+    if (prev && prev.toLowerCase() === trimmed.toLowerCase()) continue;
+    deduped.push(trimmed);
+  }
+  return deduped.join(", ");
 }
 
 function SingleAddressSelector({
@@ -196,6 +205,7 @@ export function AddressSelector(props: AddressSelectorProps) {
       addresses={props.addresses ?? []}
       selectedAddressId={props.selectedAddressId ?? null}
       legacyDraft={props.legacyDraft ?? null}
+      showLegacyNotice={props.showLegacyNotice}
       onSelect={props.onSelect}
       onSaveAddress={props.onSaveAddress}
       onDeleteAddress={props.onDeleteAddress}
@@ -209,6 +219,7 @@ function MultiAddressSelector({
   addresses,
   selectedAddressId,
   legacyDraft,
+  showLegacyNotice,
   onSelect,
   onSaveAddress,
   onDeleteAddress,
@@ -218,6 +229,7 @@ function MultiAddressSelector({
   addresses: SavedAddress[];
   selectedAddressId: string | null;
   legacyDraft: SavedAddressInput | null;
+  showLegacyNotice?: boolean;
   onSelect?: (address: SavedAddress) => void;
   onSaveAddress?: (
     address: AddressData,
@@ -265,7 +277,10 @@ function MultiAddressSelector({
         className="p-4 rounded-xl space-y-3"
         style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
       >
-        {mode.kind === "add" && addresses.length === 0 && legacyDraft && (
+        {mode.kind === "add" &&
+          addresses.length === 0 &&
+          legacyDraft &&
+          (showLegacyNotice ?? Boolean(legacyDraft)) && (
           <p className="text-xs rounded-lg p-2.5" style={{ background: "var(--bg)", color: "var(--text-secondary)" }}>
             We prefilled your previous address text below. Add your flat number, city, and pincode to save it.
           </p>

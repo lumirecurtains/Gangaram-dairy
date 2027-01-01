@@ -10,6 +10,10 @@ import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
 import { OrderStatusTimeline } from "@/lib/components/order/OrderStatusTimeline";
 import { PaymentSummary } from "@/lib/components/order/PaymentSummary";
+import {
+  ThermalReceiptSlip,
+  isPostPaymentReceiptStatus,
+} from "@/lib/components/order/ThermalReceiptSlip";
 import { Loader2, CheckCircle, AlertCircle, XCircle, CreditCard } from "lucide-react";
 import Link from "next/link";
 import { SmartBackButton } from "@/lib/components/common/SmartBackButton";
@@ -206,6 +210,14 @@ export default function OrderConfirmationPage() {
   const isRefunded = order.status === "refunded";
   const isDelivered = order.status === "delivered";
   const isLiveTrackable = !isCancelled && !isRefunded && !isDelivered && !isPending && !isPaymentFailed;
+  const showThermalReceipt = isPostPaymentReceiptStatus(order.status);
+  const createdAtMs =
+    order.createdAt && "toMillis" in order.createdAt && typeof order.createdAt.toMillis === "function"
+      ? order.createdAt.toMillis()
+      : order.createdAt && "seconds" in order.createdAt && typeof order.createdAt.seconds === "number"
+        ? order.createdAt.seconds * 1000
+        : null;
+  const deliverySummary = `${order.deliveryAddress.flat}, ${order.deliveryAddress.street}, ${order.deliveryAddress.city}`;
   const canReview = isDelivered && !order.hasBeenReviewed && !reviewSubmitted;
   const alreadyReviewed = isDelivered && (order.hasBeenReviewed || reviewSubmitted);
   const discountPercent =
@@ -315,34 +327,53 @@ export default function OrderConfirmationPage() {
           <OrderStatusTimeline status={order.status} />
         </div>
 
-        {/* Items */}
-        <div className="rounded-xl p-4 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-          <h3 className="font-bold mb-3">Items Ordered</h3>
-          {order.items.map((item, i) => (
-            <div key={i} className="flex justify-between text-sm py-1">
-              <span style={{ color: "var(--text-secondary)" }}>
-                {item.name} x{item.qty}
-              </span>
-              <span className="font-medium tabular-nums">₹{item.ourPrice * item.qty}</span>
+        {/* Thermal Receipt Slip for Confirmed / Paid Orders vs Standard Summary for Unpaid / Cancelled */}
+        {showThermalReceipt ? (
+          <div className="mb-4">
+            <ThermalReceiptSlip
+              orderId={order.id}
+              status={order.status}
+              items={order.items}
+              subTotal={order.subTotal}
+              deliveryFee={order.deliveryFee}
+              discount={discount}
+              grandTotal={order.grandTotal}
+              deliverySummary={deliverySummary}
+              createdAtMs={createdAtMs}
+            />
+          </div>
+        ) : (
+          <>
+            {/* Items */}
+            <div className="rounded-xl p-4 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+              <h3 className="font-bold mb-3">Items Ordered</h3>
+              {order.items.map((item, i) => (
+                <div key={i} className="flex justify-between text-sm py-1">
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    {item.name} x{item.qty}
+                  </span>
+                  <span className="font-medium tabular-nums">₹{item.ourPrice * item.qty}</span>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
 
-        {/* Payment Summary */}
-        <PaymentSummary
-          subTotal={order.subTotal}
-          deliveryFee={order.deliveryFee}
-          discount={discount}
-          grandTotal={order.grandTotal}
-        />
+            {/* Payment Summary */}
+            <PaymentSummary
+              subTotal={order.subTotal}
+              deliveryFee={order.deliveryFee}
+              discount={discount}
+              grandTotal={order.grandTotal}
+            />
 
-        {/* Delivery Address */}
-        <div className="rounded-xl p-4 mt-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-          <h3 className="font-bold mb-2">Delivery To</h3>
-          <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-            {order.deliveryAddress.flat}, {order.deliveryAddress.street}, {order.deliveryAddress.city}
-          </p>
-        </div>
+            {/* Delivery Address */}
+            <div className="rounded-xl p-4 mt-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+              <h3 className="font-bold mb-2">Delivery To</h3>
+              <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+                {deliverySummary}
+              </p>
+            </div>
+          </>
+        )}
 
         {/* Review Section — only for delivered orders */}
         {canReview && (

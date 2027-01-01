@@ -77,6 +77,7 @@ export default function CheckoutPage() {
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [legacyDraft, setLegacyDraft] = useState<SavedAddressInput | null>(null);
+  const [hasLegacyAddressDraft, setHasLegacyAddressDraft] = useState(false);
   const [addressLoading, setAddressLoading] = useState(true);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [contactPhone, setContactPhone] = useState("");
@@ -122,12 +123,14 @@ export default function CheckoutPage() {
             const legacy = extractLegacyAddressDraft(data);
             if (legacy) {
               setLegacyDraft(legacy);
+              setHasLegacyAddressDraft(true);
             } else if (activeLocationRef.current) {
               const loc = activeLocationRef.current;
+              setHasLegacyAddressDraft(false);
               setLegacyDraft({
                 label: "Home",
                 flat: "",
-                street: loc.area ?? "",
+                street: loc.area && loc.area.toLowerCase() !== (loc.city ?? "").toLowerCase() ? loc.area : "",
                 city: loc.city ?? "",
                 pincode: loc.pincode ?? "",
                 landmark: "",
@@ -139,12 +142,13 @@ export default function CheckoutPage() {
         } else {
           setSavedAddresses([]);
           setSelectedAddressId(null);
+          setHasLegacyAddressDraft(false);
           if (activeLocationRef.current) {
             const loc = activeLocationRef.current;
             setLegacyDraft({
               label: "Home",
               flat: "",
-              street: loc.area ?? "",
+              street: loc.area && loc.area.toLowerCase() !== (loc.city ?? "").toLowerCase() ? loc.area : "",
               city: loc.city ?? "",
               pincode: loc.pincode ?? "",
               landmark: "",
@@ -629,6 +633,7 @@ export default function CheckoutPage() {
                 addresses={savedAddresses}
                 selectedAddressId={selectedAddressId}
                 legacyDraft={legacyDraft}
+                showLegacyNotice={hasLegacyAddressDraft}
                 onSelect={(addr) => setSelectedAddressId(addr.id)}
                 onSaveAddress={handleSaveAddress}
                 onDeleteAddress={handleDeleteAddress}
@@ -965,7 +970,13 @@ export default function CheckoutPage() {
           )}
 
           {/* Payment Summary */}
-          <PaymentSummary subTotal={subTotal} deliveryFee={deliveryFee} discount={discountAmount} grandTotal={grandTotal} />
+          <PaymentSummary
+            subTotal={subTotal}
+            deliveryFee={deliveryFee}
+            discount={discountAmount}
+            grandTotal={grandTotal}
+            merchantName={merchantName || undefined}
+          />
 
           {/* Coupon */}
           <div className="p-4 sm:p-5 rounded-2xl" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>

@@ -67,8 +67,14 @@ import {
   X,
   Phone,
   Sparkles,
+  Globe,
+  HelpCircle,
+  ShieldCheck,
+  FileText,
+  RotateCcw,
 } from "lucide-react";
 import Link from "next/link";
+import { useLanguage } from "@/lib/i18n/LanguageContext";
 
 const UI_MODE_OPTIONS: readonly {
   value: UiExperienceMode;
@@ -83,6 +89,7 @@ const UI_MODE_OPTIONS: readonly {
 export default function ProfilePage() {
   const { user, claims, loading: authLoading, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { language, setLanguage, copy } = useLanguage();
   const { unreadCount } = useNotification();
   const {
     uiMode,
@@ -655,29 +662,36 @@ export default function ProfilePage() {
           )}
         </section>
 
-        {/* 2. Unified Settings & Quick Actions Card (Screenshot-inspired low-clutter hierarchy) */}
-        <section
-          aria-label="Account menu"
-          className="rounded-2xl overflow-hidden divide-y"
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border)",
-            borderColor: "var(--border)",
-          }}
-        >
-          <Link
-            href="/orders"
-            className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
-            style={{ borderColor: "var(--border)" }}
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--primary-light)" }}>
-                <Package className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
-              </div>
-              <span className="text-sm font-semibold">My Orders</span>
-            </div>
-            <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
-          </Link>
+        {/* 2. Video-2 Grouped Settings: ACCOUNT · PREFERENCES · SUPPORT & LEGAL */}
+        <section aria-label="Account menu" className="space-y-4">
+          <div className="space-y-1.5">
+            <h2
+              className="px-1 text-xs font-bold uppercase tracking-wider"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {copy.accountSection}
+            </h2>
+            <div
+              className="rounded-2xl overflow-hidden divide-y"
+              style={{
+                background: "var(--surface)",
+                border: "1px solid var(--border)",
+                borderColor: "var(--border)",
+              }}
+            >
+              <Link
+                href="/orders"
+                className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--primary-light)" }}>
+                    <Package className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
+                  </div>
+                  <span className="text-sm font-semibold">{copy.myOrders}</span>
+                </div>
+                <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              </Link>
 
           {/* Collapsible Delivery Addresses Row */}
           <div style={{ borderColor: "var(--border)" }}>
@@ -693,7 +707,7 @@ export default function ProfilePage() {
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold">Addresses</span>
+                    <span className="text-sm font-semibold">{copy.deliveryAddresses}</span>
                     {loaded && savedAddresses.length > 0 && (
                       <span
                         className="px-1.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums"
@@ -741,9 +755,27 @@ export default function ProfilePage() {
               </div>
             )}
           </div>
+            </div>
+          </div>
 
-          <Link
-            href="/notifications"
+          {/* GROUP B: PREFERENCES */}
+          <div className="space-y-1.5">
+            <h2
+              className="px-1 text-xs font-bold uppercase tracking-wider"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {copy.preferencesSection}
+            </h2>
+            <div
+              className="rounded-2xl overflow-hidden divide-y"
+              style={{
+                background: "var(--surface)",
+                border: "1px solid var(--border)",
+                borderColor: "var(--border)",
+              }}
+            >
+              <Link
+                href="/notifications"
             className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
             style={{ borderColor: "var(--border)" }}
           >
@@ -751,7 +783,7 @@ export default function ProfilePage() {
               <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--accent-light)" }}>
                 <Bell className="w-4 h-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
               </div>
-              <span className="text-sm font-semibold">Notifications</span>
+              <span className="text-sm font-semibold">{copy.notifications}</span>
             </div>
             <div className="flex items-center gap-2">
               {unreadCount > 0 && (
@@ -775,14 +807,39 @@ export default function ProfilePage() {
               <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--warning-light)" }}>
                 <SlidersHorizontal className="w-4 h-4" style={{ color: "var(--warning)" }} aria-hidden="true" />
               </div>
-              <span className="text-sm font-semibold">Notification Settings</span>
+              <span className="text-sm font-semibold">{copy.notificationSettings}</span>
             </div>
             <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
           </Link>
 
           <button
             type="button"
+            onClick={() => void setLanguage(language === "hi" ? "en" : "hi")}
+            aria-label={`Switch language, currently ${copy.languageValueLabel}`}
+            className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
+            style={{ borderColor: "var(--border)" }}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--primary-light)" }}>
+                <Globe className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
+              </div>
+              <span className="text-sm font-semibold">{copy.languageLabel}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span
+                className="px-2.5 py-1 rounded-full text-xs font-medium"
+                style={{ background: "var(--bg)", color: "var(--text-secondary)" }}
+              >
+                {copy.languageValueLabel}
+              </span>
+              <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+            </div>
+          </button>
+
+          <button
+            type="button"
             onClick={toggleTheme}
+            aria-label={`Switch appearance, currently ${theme === "dark" ? "Dark" : "Light"}`}
             className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
             style={{ borderColor: "var(--border)" }}
           >
@@ -797,16 +854,17 @@ export default function ProfilePage() {
                   <Moon className="w-4 h-4" style={{ color: "var(--secondary)" }} aria-hidden="true" />
                 )}
               </div>
-              <span className="text-sm font-semibold">
-                {theme === "dark" ? "Light Mode" : "Dark Mode"}
-              </span>
+              <span className="text-sm font-semibold">{copy.appearanceLabel}</span>
             </div>
-            <span
-              className="px-2.5 py-1 rounded-full text-xs font-medium"
-              style={{ background: "var(--bg)", color: "var(--text-secondary)" }}
-            >
-              {theme === "dark" ? "Switch to Light" : "Switch to Dark"}
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className="px-2.5 py-1 rounded-full text-xs font-medium"
+                style={{ background: "var(--bg)", color: "var(--text-secondary)" }}
+              >
+                {theme === "dark" ? "Dark" : "Light"}
+              </span>
+              <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+            </div>
           </button>
 
           {/* Clean UI Experience Row (Auto | 2D | 3D) inside Account Menu */}
@@ -824,7 +882,7 @@ export default function ProfilePage() {
                 >
                   <Sparkles className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
                 </div>
-                <span className="text-sm font-semibold">UI Experience</span>
+                <span className="text-sm font-semibold">{copy.uiExperienceLabel}</span>
               </div>
               <div className="flex items-center gap-2">
                 <span
@@ -887,6 +945,82 @@ export default function ProfilePage() {
                 )}
               </div>
             )}
+          </div>
+            </div>
+          </div>
+
+          {/* GROUP C: SUPPORT & LEGAL */}
+          <div className="space-y-1.5">
+            <h2
+              className="px-1 text-xs font-bold uppercase tracking-wider"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {copy.supportSection}
+            </h2>
+            <div
+              className="rounded-2xl overflow-hidden divide-y"
+              style={{
+                background: "var(--surface)",
+                border: "1px solid var(--border)",
+                borderColor: "var(--border)",
+              }}
+            >
+              <Link
+                href="/help"
+                className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--surface-muted)" }}>
+                    <HelpCircle className="w-4 h-4" style={{ color: "var(--text)" }} aria-hidden="true" />
+                  </div>
+                  <span className="text-sm font-semibold">{copy.helpSupport}</span>
+                </div>
+                <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              </Link>
+
+              <Link
+                href="/privacy"
+                className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--surface-muted)" }}>
+                    <ShieldCheck className="w-4 h-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                  </div>
+                  <span className="text-sm font-semibold">{copy.privacyPolicy}</span>
+                </div>
+                <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              </Link>
+
+              <Link
+                href="/terms"
+                className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--surface-muted)" }}>
+                    <FileText className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                  </div>
+                  <span className="text-sm font-semibold">{copy.termsConditions}</span>
+                </div>
+                <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              </Link>
+
+              <Link
+                href="/refund-policy"
+                className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--surface-muted)" }}>
+                    <RotateCcw className="w-4 h-4" style={{ color: "var(--warning)" }} aria-hidden="true" />
+                  </div>
+                  <span className="text-sm font-semibold">{copy.refundPolicy}</span>
+                </div>
+                <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+              </Link>
+            </div>
           </div>
         </section>
 
@@ -960,7 +1094,7 @@ export default function ProfilePage() {
         >
           <span className="inline-flex items-center gap-3">
             <LogOut className="w-4 h-4" aria-hidden="true" />
-            Logout
+            {copy.logoutLabel}
           </span>
           <ChevronRight className="w-4 h-4 opacity-70" aria-hidden="true" />
         </button>
