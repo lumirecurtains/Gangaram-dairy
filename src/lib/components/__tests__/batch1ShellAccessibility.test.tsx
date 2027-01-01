@@ -360,7 +360,8 @@ describe("Batch 1 Global Shell Accessibility", () => {
       expect(partnerSrc).toContain("bg-emerald-500/15 text-emerald-800 dark:text-emerald-400");
       expect(partnerSrc).toContain("text-pink-800 dark:text-pink-300");
       expect(partnerSrc).toContain("text-violet-700 dark:text-violet-300");
-      expect(orderPageSrc).toContain("bg-emerald-700 hover:bg-emerald-800");
+      expect(orderPageSrc).not.toContain("Split this bill");
+      expect(orderPageSrc).not.toContain("Safe Partner Tracking Link");
 
       // TWP-013: >=44px touch targets across all 3 pages
       expect(togetherSrc).toContain("min-h-[44px]");

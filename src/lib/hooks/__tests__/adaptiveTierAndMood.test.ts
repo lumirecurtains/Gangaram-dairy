@@ -160,6 +160,20 @@ describe("Stage 5 Clean Engine — 4-Gear Adaptive Engine, Hysteresis Network-Fl
       });
     });
 
+    it("floors tier to light (2D) when offline, high RTT (>450ms), or low downlink (<1.2 Mbps)", () => {
+      const baseFlagship = {
+        reducedMotion: false,
+        saveData: false,
+        effectiveType: "4g",
+        deviceMemoryGb: 8,
+        hardwareConcurrency: 8,
+      };
+      expect(resolveAdaptiveTier(baseFlagship)).toBe("flagship");
+      expect(resolveAdaptiveTier({ ...baseFlagship, offline: true })).toBe("light");
+      expect(resolveAdaptiveTier({ ...baseFlagship, rttMs: 650 })).toBe("light");
+      expect(resolveAdaptiveTier({ ...baseFlagship, downlinkMbps: 0.7 })).toBe("light");
+    });
+
     it("readAdaptiveTierOverride and setAdaptiveTierOverride safely persist and clear overrides in client storage", () => {
       expect(readAdaptiveTierOverride()).toBe("auto");
 

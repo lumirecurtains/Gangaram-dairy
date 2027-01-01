@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 
 export type AdaptiveTier = "light" | "signature" | "cinema" | "flagship";
 export type AdaptiveTierOverride = "auto" | AdaptiveTier;
+export type UiExperienceMode = "auto" | "2d" | "3d";
 
 export const UI_TIER_OVERRIDE_STORAGE_KEY = "gangaram_ui_tier_override";
 export const UI_TIER_OVERRIDE_EVENT = "gangaram-ui-tier-override";
@@ -21,6 +22,10 @@ export const UI_TIER_OVERRIDE_EVENT = "gangaram-ui-tier-override";
 export const TIER_DOWNGRADE_DELAY_MS = 2500;
 /** Post-mount upgrade cooldown to prevent oscillation ping-pong. */
 export const TIER_UPGRADE_DELAY_MS = 8000;
+/** Active scroll/touch/tap hold window before non-critical downgrades apply. */
+export const INTERACTION_HOLD_MS = 1600;
+export const HIGH_RTT_THRESHOLD_MS = 450;
+export const LOW_DOWNLINK_THRESHOLD_MBPS = 1.2;
 
 export interface AdaptiveSignals {
   reducedMotion: boolean;
@@ -32,11 +37,17 @@ export interface AdaptiveSignals {
   lowBattery?: boolean;
   /** Optional for backward compatibility with Batch 2B fixtures (defaults to false). */
   finePointer?: boolean;
+  /** Real-time network resilience checks (optional for backward compatibility). */
+  offline?: boolean;
+  rttMs?: number | null;
+  downlinkMbps?: number | null;
 }
 
 interface NetworkInformationLike {
   saveData?: boolean;
   effectiveType?: string;
+  rtt?: number;
+  downlink?: number;
   addEventListener?: (type: "change", listener: () => void) => void;
   removeEventListener?: (type: "change", listener: () => void) => void;
 }
@@ -195,14 +206,28 @@ export function resolveAdaptiveTier(signals: AdaptiveSignals): AdaptiveTier {
 
   const lowBattery = signals.lowBattery === true;
   const finePointer = signals.finePointer === true;
+  const isOffline = signals.offline === true;
+  const rttMs =
+    typeof signals.rttMs === "number" && Number.isFinite(signals.rttMs)
+      ? signals.rttMs
+      : null;
+  const downlinkMbps =
+    typeof signals.downlinkMbps === "number" &&
+    Number.isFinite(signals.downlinkMbps) &&
+    signals.downlinkMbps > 0
+      ? signals.downlinkMbps
+      : null;
 
-  // Gear 1 ("light") — hard safety floor
+  // Gear 1 ("light" / 2D) — hard safety floor including flaky latency/downlink/offline
   if (
     signals.reducedMotion ||
     signals.saveData ||
     lowBattery ||
+    isOffline ||
     (normalizedEffectiveType !== null &&
       SLOW_EFFECTIVE_TYPES.has(normalizedEffectiveType)) ||
+    (rttMs !== null && rttMs > HIGH_RTT_THRESHOLD_MS) ||
+    (downlinkMbps !== null && downlinkMbps < LOW_DOWNLINK_THRESHOLD_MBPS) ||
     (memory !== null && memory <= 2) ||
     (memory === null && cores !== null && cores <= 2)
   ) {
@@ -322,6 +347,82 @@ export function readBrowserAdaptiveSignals(): AdaptiveSignals {
   };
 }
 
+/**
+ * Reads live network quality metrics (`online`, `rtt`, `downlink`) separately so
+ * existing callers expecting the strict 6-field `readBrowserAdaptiveSignals()`
+ * snapshot keep deterministic equality while runtime guards gain full latency awareness.
+ */
+export function readExtendedNetworkSignals(): {
+  offline: boolean;
+  rttMs: number | null;
+  downlinkMbps: number | null;
+} {
+  if (typeof window === "undefined") {
+    return { offline: false, rttMs: null, downlinkMbps: null };
+  }
+  let offline = false;
+  let rttMs: number | null = null;
+  let downlinkMbps: number | null = null;
+  try {
+    const nav =
+      typeof navigator !== "undefined"
+        ? (navigator as NavigatorWithCapabilities & { onLine?: boolean })
+        : null;
+    if (nav) {
+      if (nav.onLine === false) offline = true;
+      const conn = nav.connection;
+      if (conn && typeof conn === "object") {
+        if (typeof conn.rtt === "number" && Number.isFinite(conn.rtt) && conn.rtt > 0) {
+          rttMs = conn.rtt;
+        }
+        if (
+          typeof conn.downlink === "number" &&
+          Number.isFinite(conn.downlink) &&
+          conn.downlink > 0
+        ) {
+          downlinkMbps = conn.downlink;
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback
+  }
+  return { offline, rttMs, downlinkMbps };
+}
+
+export function toUiExperienceMode(override: AdaptiveTierOverride): UiExperienceMode {
+  if (override === "auto") return "auto";
+  if (override === "light") return "2d";
+  return "3d";
+}
+
+export function fromUiExperienceMode(mode: UiExperienceMode): AdaptiveTierOverride {
+  if (mode === "2d") return "light";
+  if (mode === "3d") return "flagship";
+  return "auto";
+}
+
+export function isCriticalSafetyFloorActive(signals: {
+  reducedMotion?: boolean;
+  saveData?: boolean;
+  lowBattery?: boolean;
+  offline?: boolean;
+  effectiveType?: string | null;
+}): boolean {
+  const eff =
+    typeof signals.effectiveType === "string"
+      ? signals.effectiveType.trim().toLowerCase()
+      : null;
+  return Boolean(
+    signals.reducedMotion ||
+      signals.saveData ||
+      signals.lowBattery ||
+      signals.offline ||
+      eff === "slow-2g" ||
+      eff === "2g"
+  );
+}
+
 export function readAdaptiveTierOverride(): AdaptiveTierOverride {
   if (typeof window === "undefined") return "auto";
   try {
@@ -362,23 +463,31 @@ export interface AdaptiveTierControlState {
   override: AdaptiveTierOverride;
   reducedMotion: boolean;
   setOverride: (next: AdaptiveTierOverride) => void;
+  /** Simplified user-facing mode (`"auto"` | `"2d"` | `"3d"`). */
+  uiMode: UiExperienceMode;
+  effectiveUiMode: "2d" | "3d";
+  safetyClamped: boolean;
+  setUiMode: (mode: UiExperienceMode) => void;
 }
 
 /**
  * Full SSR-safe adaptive UI controller exposing active tier, auto-detected tier,
- * developer override control, and independently live-tracked `reducedMotion`.
- * Post-mount detected tier changes are stabilized through hysteresis to prevent
- * flicker during mobile network flaps.
+ * simplified Auto / 2D / 3D mode control, and independently live-tracked `reducedMotion`.
+ * Post-mount detected tier changes are stabilized through hysteresis + active-gesture hold
+ * so brief mobile network flaps never mid-tap destabilize the viewport.
  */
 export function useAdaptiveTierControl(): AdaptiveTierControlState {
   const [detectedTier, setDetectedTier] = useState<AdaptiveTier>("light");
   const [override, setOverrideState] = useState<AdaptiveTierOverride>("auto");
   const [reducedMotion, setReducedMotion] = useState<boolean>(false);
+  const [safetyClampedState, setSafetyClampedState] = useState<boolean>(false);
 
   useEffect(() => {
     let cancelled = false;
     let lowBatteryState = false;
     let initialMountDone = false;
+    let interactionUntilMs = 0;
+    let interactionTimer: ReturnType<typeof setTimeout> | null = null;
 
     const scheduler = createTierHysteresisScheduler({
       initialTier: "light",
@@ -392,20 +501,45 @@ export function useAdaptiveTierControl(): AdaptiveTierControlState {
     const recompute = (forceImmediate = false) => {
       if (cancelled) return;
       const signals = readBrowserAdaptiveSignals();
+      const netExt = readExtendedNetworkSignals();
       setReducedMotion(signals.reducedMotion);
       setOverrideState(readAdaptiveTierOverride());
 
-      const nextDetected = resolveAdaptiveTier({
+      const mergedSignals: AdaptiveSignals = {
         ...signals,
+        ...netExt,
         lowBattery: lowBatteryState,
-      });
+      };
+      const criticalFloor = isCriticalSafetyFloorActive(mergedSignals);
+      setSafetyClampedState(criticalFloor);
 
-      const hardSafetyImmediate =
-        signals.reducedMotion || signals.saveData || lowBatteryState;
-      const immediate = forceImmediate || !initialMountDone || hardSafetyImmediate;
+      const nextDetected = resolveAdaptiveTier(mergedSignals);
+
+      // Hold non-critical downgrades cleanly while user is actively scrolling/tapping
+      if (!forceImmediate && initialMountDone && !criticalFloor) {
+        const now = Date.now();
+        if (
+          now < interactionUntilMs &&
+          getAdaptiveTierRank(nextDetected) < getAdaptiveTierRank(scheduler.getCurrent())
+        ) {
+          if (interactionTimer === null) {
+            interactionTimer = setTimeout(() => {
+              interactionTimer = null;
+              recompute(false);
+            }, INTERACTION_HOLD_MS);
+          }
+          return;
+        }
+      }
+
+      const immediate = forceImmediate || !initialMountDone || criticalFloor;
       initialMountDone = true;
 
       scheduler.propose(nextDetected, { immediate });
+    };
+
+    const handleInteraction = () => {
+      interactionUntilMs = Date.now() + INTERACTION_HOLD_MS;
     };
 
     const handleAdaptiveSignalChange = () => recompute(false);
@@ -490,6 +624,10 @@ export function useAdaptiveTierControl(): AdaptiveTierControlState {
     try {
       window.addEventListener(UI_TIER_OVERRIDE_EVENT, handleOverrideSync);
       window.addEventListener("storage", handleStorage);
+      window.addEventListener("online", handleAdaptiveSignalChange);
+      window.addEventListener("offline", handleAdaptiveSignalChange);
+      window.addEventListener("pointerdown", handleInteraction, { passive: true });
+      window.addEventListener("scroll", handleInteraction, { passive: true });
     } catch {
       // Ignore restricted window
     }
@@ -497,6 +635,10 @@ export function useAdaptiveTierControl(): AdaptiveTierControlState {
     return () => {
       cancelled = true;
       scheduler.cancel();
+      if (interactionTimer !== null) {
+        clearTimeout(interactionTimer);
+        interactionTimer = null;
+      }
       try {
         motionMql?.removeEventListener?.("change", handleAdaptiveSignalChange);
       } catch {
@@ -521,6 +663,10 @@ export function useAdaptiveTierControl(): AdaptiveTierControlState {
       try {
         window.removeEventListener(UI_TIER_OVERRIDE_EVENT, handleOverrideSync);
         window.removeEventListener("storage", handleStorage);
+        window.removeEventListener("online", handleAdaptiveSignalChange);
+        window.removeEventListener("offline", handleAdaptiveSignalChange);
+        window.removeEventListener("pointerdown", handleInteraction);
+        window.removeEventListener("scroll", handleInteraction);
       } catch {
         // Ignore cleanup errors
       }
@@ -532,7 +678,18 @@ export function useAdaptiveTierControl(): AdaptiveTierControlState {
     setOverrideState(readAdaptiveTierOverride());
   }, []);
 
-  const tier: AdaptiveTier = override === "auto" ? detectedTier : override;
+  const setUiMode = useCallback((mode: UiExperienceMode) => {
+    const mapped = fromUiExperienceMode(mode);
+    setAdaptiveTierOverride(mapped);
+    setOverrideState(readAdaptiveTierOverride());
+  }, []);
+
+  // Clamp manual 3D choice cleanly when OS reduced-motion, offline, Save-Data, 2G, or critical battery triggers
+  const rawTier: AdaptiveTier = override === "auto" ? detectedTier : override;
+  const clamped = override !== "auto" && override !== "light" && safetyClampedState;
+  const tier: AdaptiveTier = clamped ? "light" : rawTier;
+  const uiMode: UiExperienceMode = toUiExperienceMode(override);
+  const effectiveUiMode: "2d" | "3d" = tier === "light" ? "2d" : "3d";
 
   return {
     tier,
@@ -540,6 +697,10 @@ export function useAdaptiveTierControl(): AdaptiveTierControlState {
     override,
     reducedMotion,
     setOverride,
+    uiMode,
+    effectiveUiMode,
+    safetyClamped: clamped,
+    setUiMode,
   };
 }
 

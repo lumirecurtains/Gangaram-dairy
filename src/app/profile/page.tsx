@@ -47,7 +47,7 @@ import {
 } from "@/lib/profile/profileAvatars";
 import {
   useAdaptiveTierControl,
-  type AdaptiveTierOverride,
+  type UiExperienceMode,
 } from "@/lib/hooks/useAdaptiveTier";
 import {
   LogOut,
@@ -61,22 +61,23 @@ import {
   ChevronDown,
   LayoutDashboard,
   RefreshCw,
-  Gauge,
   Pencil,
   MapPin,
   SlidersHorizontal,
   X,
+  Phone,
+  Sparkles,
 } from "lucide-react";
 import Link from "next/link";
 
-const GEAR_SWITCHER_UNLOCK_KEY = "gangaram_gear_switcher_unlocked";
-
-const GEAR_OPTIONS: readonly { value: AdaptiveTierOverride; label: string }[] = [
-  { value: "auto", label: "Auto" },
-  { value: "light", label: "Lite" },
-  { value: "signature", label: "Signature" },
-  { value: "cinema", label: "Cinema" },
-  { value: "flagship", label: "Flagship" },
+const UI_MODE_OPTIONS: readonly {
+  value: UiExperienceMode;
+  label: string;
+  hint: string;
+}[] = [
+  { value: "auto", label: "Auto", hint: "Adapts cleanly to network & battery" },
+  { value: "2d", label: "2D Fast", hint: "Instant flat cards, zero motion lag" },
+  { value: "3d", label: "3D Studio", hint: "Full spring physics & depth" },
 ];
 
 export default function ProfilePage() {
@@ -84,11 +85,11 @@ export default function ProfilePage() {
   const { theme, toggleTheme } = useTheme();
   const { unreadCount } = useNotification();
   const {
-    tier: activeTier,
-    detectedTier,
-    override: tierOverride,
+    uiMode,
+    effectiveUiMode,
     reducedMotion,
-    setOverride: setTierOverride,
+    safetyClamped,
+    setUiMode,
   } = useAdaptiveTierControl();
   const router = useRouter();
   const [name, setName] = useState("");
@@ -96,40 +97,23 @@ export default function ProfilePage() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [authSyncPending, setAuthSyncPending] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
+  const [contactPhone, setContactPhone] = useState("");
+  const [savedContactPhone, setSavedContactPhone] = useState("");
+  const [savingPhone, setSavingPhone] = useState(false);
+  const [editingContactPhone, setEditingContactPhone] = useState(false);
   const [avatarId, setAvatarId] = useState<ProfileAvatarId>("initial");
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [showAddresses, setShowAddresses] = useState(false);
+  const [showUiModePicker, setShowUiModePicker] = useState(false);
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [legacyAddressDraft, setLegacyAddressDraft] = useState<SavedAddressInput | null>(null);
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [gearUnlocked, setGearUnlocked] = useState(false);
-  const [gearTapCount, setGearTapCount] = useState(0);
 
   useEffect(() => {
     setAvatarId(readProfileAvatarId(user?.uid));
   }, [user?.uid]);
-
-  // Unlock hidden Gear Switcher strictly inside client useEffect (avoiding static-build query hook bailout)
-  useEffect(() => {
-    const syncUnlock = () => {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        if (params.get("gear") === "1") {
-          window.sessionStorage.setItem(GEAR_SWITCHER_UNLOCK_KEY, "1");
-          setGearUnlocked(true);
-          return;
-        }
-        if (window.sessionStorage.getItem(GEAR_SWITCHER_UNLOCK_KEY) === "1") {
-          setGearUnlocked(true);
-        }
-      } catch {
-        // Ignore restricted storage/URL environments
-      }
-    };
-    syncUnlock();
-  }, []);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -149,9 +133,11 @@ export default function ProfilePage() {
         if (!active) return;
 
         let firestoreName = "";
+        let firestorePhone = "";
         if (snap.exists()) {
           const data = snap.data() as Record<string, unknown>;
           firestoreName = typeof data.name === "string" ? data.name.trim() : "";
+          firestorePhone = typeof data.phone === "string" ? data.phone.trim() : "";
 
           const normalized = normalizeSavedAddresses(data.addresses);
           setSavedAddresses(normalized);
@@ -162,6 +148,9 @@ export default function ProfilePage() {
           setSelectedAddressId(null);
           setLegacyAddressDraft(null);
         }
+
+        setContactPhone(firestorePhone.replace(/^\+91/, "").replace(/\D/g, "").slice(0, 10));
+        setSavedContactPhone(firestorePhone);
 
         const initialName = firestoreName || user.displayName?.trim() || "";
         setName(initialName);
@@ -369,31 +358,38 @@ export default function ProfilePage() {
     setShowAvatarPicker(false);
     showToast("Profile avatar updated", "success");
   };
-  const activeStaffRoles = getActiveStaffRoles(claims);
-  const accessibleDashboards = getAccessibleDashboards(claims);
-  const canViewGearSwitcher = Boolean(
-    claims?.super_admin ||
-      claims?.hotel_admin ||
-      gearUnlocked ||
-      tierOverride !== "auto"
-  );
-
-  const handleEngineDisclosureTap = () => {
-    if (canViewGearSwitcher) return;
-    const nextCount = gearTapCount + 1;
-    if (nextCount >= 5) {
-      setGearTapCount(0);
-      setGearUnlocked(true);
-      try {
-        window.sessionStorage.setItem(GEAR_SWITCHER_UNLOCK_KEY, "1");
-      } catch {
-        // Ignore restricted sessionStorage
-      }
-      showToast("Display Engine controls unlocked", "success");
-    } else {
-      setGearTapCount(nextCount);
+  const handleSaveContactPhone = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!user) return;
+    const digits = contactPhone.replace(/\D/g, "");
+    if (!/^[6-9]\d{9}$/.test(digits)) {
+      showToast("Enter a valid 10-digit Indian mobile number.", "error");
+      return;
+    }
+    const formatted = `+91${digits}`;
+    setSavingPhone(true);
+    try {
+      const db = getFirebaseFirestore();
+      await setDoc(doc(db, "users", user.uid), { phone: formatted }, { merge: true });
+      setSavedContactPhone(formatted);
+      setEditingContactPhone(false);
+      showToast("Delivery phone saved!", "success");
+    } catch {
+      showToast("Failed to save phone number. Please try again.", "error");
+    } finally {
+      setSavingPhone(false);
     }
   };
+  const activeStaffRoles = getActiveStaffRoles(claims);
+  const accessibleDashboards = getAccessibleDashboards(claims);
+  const uiModeBadge =
+    uiMode === "auto"
+      ? `Auto · ${effectiveUiMode.toUpperCase()}`
+      : uiMode === "2d"
+        ? "2D Fast"
+        : safetyClamped
+          ? "3D (Safe 2D)"
+          : "3D Studio";
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -507,10 +503,67 @@ export default function ProfilePage() {
               </button>
             )}
           </div>
-          {user.phoneNumber && (
-            <p className="text-sm truncate" style={{ color: "var(--text-secondary)" }}>
-              {user.phoneNumber}
-            </p>
+          {(user.phoneNumber || user.email) && (
+            <div className="mt-0.5 space-y-0.5">
+              <p className="text-sm truncate" style={{ color: "var(--text-secondary)" }}>
+                {user.phoneNumber || user.email}
+              </p>
+              <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                {user.phoneNumber
+                  ? "Verified Phone · Logout to switch account"
+                  : "Signed in with Google · Logout to switch account"}
+              </p>
+            </div>
+          )}
+
+          {/* Google sign-in users lacking verified phoneNumber can set a delivery contact number cleanly */}
+          {!user.phoneNumber && (savedContactPhone ? (
+            <div className="mt-3 flex items-center justify-center gap-1.5 text-xs">
+              <Phone className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+              <span className="font-medium">Delivery Phone: {savedContactPhone}</span>
+              <button
+                type="button"
+                onClick={() => setEditingContactPhone((v) => !v)}
+                className="min-h-[44px] px-2 font-semibold underline"
+                style={{ color: "var(--primary)" }}
+              >
+                {editingContactPhone ? "Close" : "Change"}
+              </button>
+            </div>
+          ) : null)}
+
+          {!user.phoneNumber && (!savedContactPhone || editingContactPhone) && (
+            <form
+              onSubmit={handleSaveContactPhone}
+              className="mt-3 pt-3 border-t text-left space-y-2"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <label htmlFor="profile-contact-phone" className="block text-xs font-bold heading-tight">
+                Delivery Contact Phone (for rider updates)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="profile-contact-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                  placeholder="10-digit mobile number"
+                  disabled={!loaded || savingPhone}
+                  className="flex-1 min-h-[44px] px-3 py-2 rounded-xl text-sm"
+                  style={{ background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)" }}
+                />
+                <button
+                  type="submit"
+                  disabled={!loaded || savingPhone}
+                  className="min-h-[44px] px-4 rounded-xl text-xs font-semibold text-white disabled:opacity-50"
+                  style={{ background: "var(--primary-fill)" }}
+                >
+                  {savingPhone ? "Saving..." : "Save"}
+                </button>
+              </div>
+            </form>
           )}
 
           {authSyncPending && (
@@ -755,6 +808,86 @@ export default function ProfilePage() {
               {theme === "dark" ? "Switch to Light" : "Switch to Dark"}
             </span>
           </button>
+
+          {/* Clean UI Experience Row (Auto | 2D | 3D) inside Account Menu */}
+          <div style={{ borderColor: "var(--border)" }}>
+            <button
+              type="button"
+              onClick={() => setShowUiModePicker((v) => !v)}
+              aria-expanded={showUiModePicker}
+              className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
+            >
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-9 h-9 rounded-xl flex items-center justify-center"
+                  style={{ background: "var(--primary-light)" }}
+                >
+                  <Sparkles className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
+                </div>
+                <span className="text-sm font-semibold">UI Experience</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className="px-2.5 py-1 rounded-full text-xs font-semibold"
+                  style={{ background: "var(--bg)", color: "var(--text-secondary)" }}
+                >
+                  {uiModeBadge}
+                </span>
+                {showUiModePicker ? (
+                  <ChevronDown className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                )}
+              </div>
+            </button>
+
+            {showUiModePicker && (
+              <div className="px-4 pb-4 pt-1 space-y-2.5">
+                <div
+                  className="grid grid-cols-3 gap-2"
+                  role="group"
+                  aria-label="Select UI experience mode"
+                >
+                  {UI_MODE_OPTIONS.map((opt) => {
+                    const selected = uiMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setUiMode(opt.value)}
+                        className="min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-semibold transition-all"
+                        style={
+                          selected
+                            ? { background: "var(--primary-fill)", color: "#FFFFFF" }
+                            : {
+                                background: "var(--bg)",
+                                color: "var(--text)",
+                                border: "1px solid var(--border)",
+                              }
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                  {UI_MODE_OPTIONS.find((o) => o.value === uiMode)?.hint}
+                </p>
+                {safetyClamped && (
+                  <p className="text-xs" style={{ color: "var(--warning)" }}>
+                    2D Fast mode is held automatically right now due to slow/offline network, battery saver, or Reduce Motion.
+                  </p>
+                )}
+                {reducedMotion && !safetyClamped && (
+                  <p className="text-xs" style={{ color: "var(--warning)" }}>
+                    OS Reduce Motion is enabled — extra animations stay paused cleanly.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </section>
 
         {/* 3. Compact Loyalty Wallet */}
@@ -814,56 +947,7 @@ export default function ProfilePage() {
           </section>
         )}
 
-        {/* 5. Hidden / Developer 4-Gear Adaptive Display Engine Switcher */}
-        {canViewGearSwitcher && (
-          <section
-            aria-label="Adaptive Display Engine"
-            className="rounded-2xl p-4 space-y-3"
-            style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Gauge className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
-                <h2 className="text-sm font-bold heading-tight">Display Engine Tier</h2>
-              </div>
-              <span className="text-xs font-medium capitalize" style={{ color: "var(--text-secondary)" }}>
-                Active: {activeTier} (Auto: {detectedTier})
-              </span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2" role="group" aria-label="Select display gear">
-              {GEAR_OPTIONS.map((opt) => {
-                const isSelected = tierOverride === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => setTierOverride(opt.value)}
-                    className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold transition-all"
-                    style={
-                      isSelected
-                        ? { background: "var(--primary-fill)", color: "#FFFFFF" }
-                        : {
-                            background: "var(--bg)",
-                            color: "var(--text)",
-                            border: "1px solid var(--border)",
-                          }
-                    }
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-            {reducedMotion && (
-              <p className="text-xs" style={{ color: "var(--warning)" }}>
-                OS Reduce Motion is enabled — JS motion and haptics remain paused even while previewing higher gears.
-              </p>
-            )}
-          </section>
-        )}
-
-        {/* 6. Clean Logout Card */}
+        {/* 5. Clean Logout Card */}
         <button
           type="button"
           onClick={logout}
@@ -880,20 +964,6 @@ export default function ProfilePage() {
           </span>
           <ChevronRight className="w-4 h-4 opacity-70" aria-hidden="true" />
         </button>
-
-        {/* Discreet 5-tap version disclosure for Display Engine demo switcher */}
-        {!canViewGearSwitcher && (
-          <div className="pt-1 text-center">
-            <button
-              type="button"
-              onClick={handleEngineDisclosureTap}
-              className="inline-flex items-center justify-center min-h-[44px] px-3 text-xs rounded-lg opacity-75 hover:opacity-100"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Gangaram Display Engine · {activeTier}
-            </button>
-          </div>
-        )}
       </main>
 
       <Footer />

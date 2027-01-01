@@ -314,6 +314,30 @@ describe("Batch 4 — AddressForm ₹0 Autofill, Pincode Auto-Assist & Multi-Add
       state: "Bihar",
       pincode: "851218",
     });
+
+    const { applyDetectedLocationToForm } = await import("@/lib/address/addressHelpers");
+    // Explicit GPS success with empty street clears stale "Test Street" rather than retaining mismatch
+    const cleared = applyDetectedLocationToForm(
+      {
+        label: "Home",
+        flat: "Ward 12",
+        street: "Test Street",
+        city: "Begusarai",
+        pincode: "851101",
+        landmark: "Near Shiv Mandir",
+      },
+      {
+        street: "",
+        city: "Begusarai",
+        pincode: "851218",
+        lat: 25.41,
+        lng: 86.12,
+      }
+    );
+    expect(cleared.flat).toBe("Ward 12");
+    expect(cleared.landmark).toBe("Near Shiv Mandir");
+    expect(cleared.street).toBe("");
+    expect(cleared.pincode).toBe("851218");
   });
 
   // =========================================================================

@@ -179,7 +179,17 @@ function TrackedOrder({ id, uid }: { id: string; uid: string }) {
           className="rounded-2xl p-8 mb-6 flex flex-col items-center justify-center text-center"
           style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
         >
-          <statusInfo.icon className="w-16 h-16 mb-4" style={{ color: "var(--primary)" }} />
+          <statusInfo.icon
+            className="w-16 h-16 mb-4"
+            style={{
+              color:
+                order.status === "cancelled"
+                  ? "var(--error)"
+                  : order.status === "delivered" || order.status === "refunded"
+                    ? "var(--accent)"
+                    : "var(--primary)",
+            }}
+          />
           <p className="text-xl font-bold mb-1">{statusInfo.title}</p>
           <p className="text-sm" style={{ color: "var(--text-secondary)" }}>{statusInfo.subtitle}</p>
         </div>

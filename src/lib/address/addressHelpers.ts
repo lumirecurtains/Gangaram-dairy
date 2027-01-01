@@ -400,8 +400,11 @@ export interface EditableAddressFields {
 
 /**
  * Merges a GPS reverse-geocode result into AddressForm state.
- * Updates ONLY city, street (when non-empty), pincode (when valid 6-digit), and hidden lat/lng.
- * NEVER overwrites flat or landmark (even if user already typed values).
+ * Updates ONLY city, street, pincode (when valid 6-digit), and hidden lat/lng.
+ * - NEVER overwrites user-typed flat or landmark.
+ * - If reverse-geocode resolved cleanly (`typeof detected.street === "string"`) with an
+ *   empty street `""`, clears stale mismatched street values instead of keeping e.g. "Test Street".
+ * - On provider failure (`detected.street === undefined`), preserves `current.street` intact.
  */
 export function applyDetectedLocationToForm(
   current: EditableAddressFields,
@@ -413,6 +416,7 @@ export function applyDetectedLocationToForm(
     lng?: number | null;
   }
 ): EditableAddressFields {
+  const hasExplicitStreetField = typeof detected.street === "string";
   const nextStreet = cleanText(detected.street, MAX_ADDRESS_STREET_LENGTH);
   const nextCity = cleanText(detected.city, MAX_ADDRESS_CITY_LENGTH);
   const nextPin = normalizeIndianPincode(detected.pincode);
@@ -423,7 +427,7 @@ export function applyDetectedLocationToForm(
     // Strictly preserve flat and landmark untouched
     flat: current.flat,
     landmark: current.landmark,
-    street: nextStreet || current.street,
+    street: hasExplicitStreetField ? nextStreet : current.street,
     city: nextCity || current.city,
     pincode: nextPin ?? current.pincode,
     lat: hasCoords ? roundCoord4(detected.lat as number) : current.lat ?? null,

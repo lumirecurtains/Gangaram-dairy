@@ -2,11 +2,12 @@ import React from "react";
 
 export type ProfileAvatarId =
   | "initial"
-  | "chef"
-  | "sweet"
-  | "chai"
-  | "royal"
-  | "lotus";
+  | "boy-joy"
+  | "boy-cool"
+  | "boy-heart"
+  | "girl-blush"
+  | "girl-wink"
+  | "girl-star";
 
 export interface ProfileAvatarPreset {
   id: ProfileAvatarId;
@@ -19,39 +20,46 @@ export interface ProfileAvatarPreset {
 export const PROFILE_AVATAR_PRESETS: readonly ProfileAvatarPreset[] = [
   { id: "initial", label: "Classic Initial", bgLight: "#F6EFE6", accent: "#BC340E" },
   {
-    id: "chef",
-    label: "Halwai Chef",
+    id: "boy-joy",
+    label: "Happy Foodie (Boy)",
     bgLight: "#FFF1E6",
     accent: "#BC340E",
-    imageSrc: "/studio/avatars/chef.png",
+    imageSrc: "/studio/avatars/boy-joy.png",
   },
   {
-    id: "sweet",
-    label: "Laddoo Mascot",
-    bgLight: "#FEF3C7",
-    accent: "#9A4407",
-    imageSrc: "/studio/avatars/sweet.png",
-  },
-  {
-    id: "chai",
-    label: "Kulhad Chai",
-    bgLight: "#ECFDF5",
-    accent: "#146C32",
-    imageSrc: "/studio/avatars/chai.png",
-  },
-  {
-    id: "royal",
-    label: "Royal Foodie",
+    id: "boy-cool",
+    label: "Cool Vibes (Boy)",
     bgLight: "#EEF2FF",
     accent: "#3730A3",
-    imageSrc: "/studio/avatars/royal.png",
+    imageSrc: "/studio/avatars/boy-cool.png",
   },
   {
-    id: "lotus",
-    label: "Graceful Chef",
+    id: "boy-heart",
+    label: "Craving Mode (Boy)",
+    bgLight: "#FEF3C7",
+    accent: "#9A4407",
+    imageSrc: "/studio/avatars/boy-heart.png",
+  },
+  {
+    id: "girl-blush",
+    label: "Warm Smile (Girl)",
     bgLight: "#FDF2F8",
     accent: "#9D174D",
-    imageSrc: "/studio/avatars/lotus.png",
+    imageSrc: "/studio/avatars/girl-blush.png",
+  },
+  {
+    id: "girl-wink",
+    label: "Playful Wink (Girl)",
+    bgLight: "#ECFDF5",
+    accent: "#146C32",
+    imageSrc: "/studio/avatars/girl-wink.png",
+  },
+  {
+    id: "girl-star",
+    label: "Starry Yum (Girl)",
+    bgLight: "#F5F3FF",
+    accent: "#5B21B6",
+    imageSrc: "/studio/avatars/girl-star.png",
   },
 ] as const;
 

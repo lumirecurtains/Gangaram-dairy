@@ -607,6 +607,9 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
       expect(activeCheckoutHtml).toContain('aria-label="Back to cart"');
       expect(activeCheckoutHtml).toContain("min-w-[44px] min-h-[44px]");
       expect(activeCheckoutHtml).toContain("Kitchen instructions, packaging");
+      expect(activeCheckoutHtml).toContain("Checkout progress");
+      expect(activeCheckoutHtml).toContain("Confirm Address &amp; Continue");
+      expect(activeCheckoutHtml).toContain("Place Order");
       // Per-item notes stay neatly collapsed behind "+ Note" button instead of cluttering checkout
       expect(activeCheckoutHtml).not.toContain('placeholder="Note for Rasmalai');
       expect(activeCheckoutHtml).not.toContain('id="order-cooking-notes"');

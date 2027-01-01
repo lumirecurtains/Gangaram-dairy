@@ -751,10 +751,11 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
         readProfileAvatarId,
         writeProfileAvatarId,
       } = await import("@/lib/profile/profileAvatars");
-      expect(PROFILE_AVATAR_PRESETS).toHaveLength(6);
-      expect(isValidProfileAvatarId("chef")).toBe(true);
+      expect(PROFILE_AVATAR_PRESETS).toHaveLength(7);
+      expect(isValidProfileAvatarId("boy-joy")).toBe(true);
+      expect(isValidProfileAvatarId("girl-wink")).toBe(true);
       expect(isValidProfileAvatarId("unknown")).toBe(false);
-      expect(getProfileAvatarImageSrc("chef")).toBe("/studio/avatars/chef.png");
+      expect(getProfileAvatarImageSrc("boy-joy")).toBe("/studio/avatars/boy-joy.png");
       expect(getProfileAvatarImageSrc("initial")).toBeNull();
       const avatarMap = new Map<string, string>();
       const avatarStore = {
@@ -764,12 +765,12 @@ describe("Batch 2 — Profile Name Sync, Address Save, Loyalty Wallet & Notifica
         },
       };
       expect(readProfileAvatarId("u-av", avatarStore)).toBe("initial");
-      writeProfileAvatarId("u-av", "chef", avatarStore);
-      expect(readProfileAvatarId("u-av", avatarStore)).toBe("chef");
-      const chefImg = renderToStaticMarkup(
-        React.createElement(ProfileAvatarArtwork, { avatarId: "chef", initial: "R" })
+      writeProfileAvatarId("u-av", "boy-joy", avatarStore);
+      expect(readProfileAvatarId("u-av", avatarStore)).toBe("boy-joy");
+      const avatarImg = renderToStaticMarkup(
+        React.createElement(ProfileAvatarArtwork, { avatarId: "boy-joy", initial: "R" })
       );
-      expect(chefImg).toContain('src="/studio/avatars/chef.png"');
+      expect(avatarImg).toContain('src="/studio/avatars/boy-joy.png"');
 
       const profileSrc = fs.readFileSync(
         path.resolve(process.cwd(), "src/app/profile/page.tsx"),

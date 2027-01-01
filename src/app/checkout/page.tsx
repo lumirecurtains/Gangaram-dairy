@@ -17,7 +17,12 @@ import {
   ChevronDown,
   ChevronUp,
   MessageSquarePlus,
+  MapPin,
+  ShoppingBag,
+  Receipt,
+  Phone,
 } from "lucide-react";
+import { isAddressComplete } from "@/lib/components/address/AddressSelector";
 import { SmartBackButton } from "@/lib/components/common/SmartBackButton";
 import { RollingNumber } from "@/lib/components/common/RollingNumber";
 import { AddressSelector } from "@/lib/components/address/AddressSelector";
@@ -73,6 +78,10 @@ export default function CheckoutPage() {
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [legacyDraft, setLegacyDraft] = useState<SavedAddressInput | null>(null);
   const [addressLoading, setAddressLoading] = useState(true);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [contactPhone, setContactPhone] = useState("");
+  const [savedContactPhone, setSavedContactPhone] = useState("");
+  const [savingPhone, setSavingPhone] = useState(false);
 
   const lastSyncedLocationKeyRef = useRef<string | null>(null);
   const activeLocationRef = useRef(activeLocation);
@@ -95,6 +104,9 @@ export default function CheckoutPage() {
 
         if (snap.exists()) {
           const data = snap.data() as Record<string, unknown>;
+          const storedPhone = typeof data.phone === "string" ? data.phone.trim() : "";
+          setSavedContactPhone(storedPhone);
+          setContactPhone(storedPhone.replace(/^\+91/, "").replace(/\D/g, "").slice(0, 10));
           const normalized = normalizeSavedAddresses(data.addresses);
           setSavedAddresses(normalized);
 
@@ -302,6 +314,42 @@ export default function CheckoutPage() {
     cartItemCount: items.length,
   });
 
+  // Clear stale coupon state whenever cart merchant or item total changes (e.g. branch switch)
+  useEffect(() => {
+    setDiscountPercent(0);
+    setCouponError("");
+  }, [merchantId, subTotal]);
+
+  const hasCustomerPhone = Boolean(user?.phoneNumber || savedContactPhone);
+  const canProceedStep1 = Boolean(
+    !addressLoading &&
+      selectedAddress &&
+      isAddressComplete(selectedAddress) &&
+      checkoutBranchEligibility.allowed &&
+      hasCustomerPhone
+  );
+
+  const handleSaveDeliveryPhone = async () => {
+    if (!user || savingPhone) return;
+    const digits = contactPhone.replace(/\D/g, "");
+    if (!/^[6-9]\d{9}$/.test(digits)) {
+      showToast("Enter a valid 10-digit Indian mobile number.", "error");
+      return;
+    }
+    const formatted = `+91${digits}`;
+    setSavingPhone(true);
+    try {
+      const db = getFirebaseFirestore();
+      await setDoc(doc(db, "users", user.uid), { phone: formatted }, { merge: true });
+      setSavedContactPhone(formatted);
+      showToast("Delivery phone saved!", "success");
+    } catch {
+      showToast("Could not save phone number. Please try again.", "error");
+    } finally {
+      setSavingPhone(false);
+    }
+  };
+
   const handleCheckoutBranchSwitch = async () => {
     if (!resolvedBranch || !merchantId || resolvedBranch.merchantId === merchantId || switchingBranch) {
       return;
@@ -489,86 +537,213 @@ export default function CheckoutPage() {
       <RazorpayScript strategy="lazyOnload" />
       <Navbar />
       <main id="main-content" tabIndex={-1} className="flex-1 px-4 py-6 max-w-2xl mx-auto w-full pb-28 focus:outline-none">
-        <div className="flex items-center gap-3 mb-5">
-          <SmartBackButton fallbackHref="/" aria-label="Back to cart" />
-          <h1 className="text-2xl font-bold heading-tight">Checkout</h1>
+        <div className="flex items-center justify-between gap-3 mb-5">
+          <div className="flex items-center gap-3">
+            <SmartBackButton fallbackHref="/" aria-label="Back to cart" />
+            <h1 className="text-2xl font-bold heading-tight">Checkout</h1>
+          </div>
+          <span className="text-xs font-semibold tabular-nums" style={{ color: "var(--text-secondary)" }}>
+            Step {step} of 3
+          </span>
         </div>
 
-        {/* Delivery Address */}
-        <div className="mb-4 space-y-2">
-          {addressLoading ? (
-             <div className="rounded-xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-               <Loader2 className="w-6 h-6 animate-spin" style={{ color: "var(--primary)" }} />
-             </div>
-          ) : (
-            <AddressSelector
-              addresses={savedAddresses}
-              selectedAddressId={selectedAddressId}
-              legacyDraft={legacyDraft}
-              onSelect={(addr) => setSelectedAddressId(addr.id)}
-              onSaveAddress={handleSaveAddress}
-              onDeleteAddress={handleDeleteAddress}
-              onSetDefault={handleSetDefaultAddress}
-            />
-          )}
-          {selectedAddress && locationStatus === "resolving" && (
-            <p role="status" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5" style={{ background: "var(--surface)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              Checking delivery availability for pincode {selectedAddress.pincode}...
-            </p>
-          )}
-          {selectedAddress && locationStatus === "unserviceable" && (
-            <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--error-light, var(--surface))", color: "var(--error)", border: "1px solid var(--error)" }}>
-              <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
-              We don&apos;t deliver to pincode {selectedAddress.pincode} yet. Please select or add another delivery address.
-            </p>
-          )}
-          {selectedAddress && locationStatus === "branch_offline" && (
-            <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--border)" }}>
-              <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
-              The branch serving pincode {selectedAddress.pincode} is currently offline.
-            </p>
-          )}
-          {selectedAddress &&
-            locationStatus === "serviceable" &&
-            resolvedBranch &&
-            merchantId &&
-            resolvedBranch.merchantId !== merchantId && (
+        {/* 3-Step Animated Green Progress Stepper */}
+        <nav aria-label="Checkout progress" className="mb-6">
+          <div className="relative">
+            <div
+              className="absolute top-4 left-6 right-6 h-1 rounded-full overflow-hidden"
+              style={{ background: "var(--border)" }}
+              aria-hidden="true"
+            >
               <div
-                role="alert"
-                className="text-xs p-3 rounded-xl space-y-2 font-medium"
-                style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--warning)" }}
-              >
-                <p className="flex items-start gap-1.5" style={{ color: "var(--text)" }}>
-                  <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "var(--warning)" }} aria-hidden="true" />
-                  <span>
-                    This address is served by <strong>{resolvedBranch.branchName}</strong>, which
-                    differs from your current cart branch ({merchantName || merchantId}).
-                  </span>
-                </p>
+                className="h-full rounded-full transition-all duration-300 ease-out"
+                style={{
+                  width: step === 1 ? "0%" : step === 2 ? "50%" : "100%",
+                  background: "var(--accent-fill)",
+                }}
+              />
+            </div>
+            <ol className="relative z-10 flex items-center justify-between">
+              {(
+                [
+                  { id: 1 as const, label: "Address", Icon: MapPin },
+                  { id: 2 as const, label: "Order", Icon: ShoppingBag },
+                  { id: 3 as const, label: "Bill & Pay", Icon: Receipt },
+                ] as const
+              ).map(({ id: sId, label, Icon }) => {
+                const isDone = step > sId;
+                const isCurrent = step === sId;
+                const canJump = sId < step;
+                return (
+                  <li key={sId} className="flex flex-col items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!canJump}
+                      onClick={() => canJump && setStep(sId)}
+                      aria-current={isCurrent ? "step" : undefined}
+                      className="w-9 h-9 min-w-[44px] min-h-[44px] -my-0.5 rounded-full flex items-center justify-center text-xs font-bold transition-all disabled:cursor-default"
+                      style={{
+                        background:
+                          isDone || isCurrent ? "var(--accent-fill)" : "var(--surface)",
+                        color:
+                          isDone || isCurrent ? "#FFFFFF" : "var(--text-secondary)",
+                        border:
+                          isDone || isCurrent ? "2px solid var(--accent-fill)" : "2px solid var(--border)",
+                      }}
+                    >
+                      {isDone ? (
+                        <CheckCircle className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Icon className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                    <span
+                      className="text-xs font-semibold"
+                      style={{
+                        color:
+                          isDone || isCurrent ? "var(--text)" : "var(--text-secondary)",
+                      }}
+                    >
+                      {label}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        </nav>
+
+        {/* STEP 1: Confirm Delivery Address & Phone */}
+        <section
+          aria-label="Step 1: Confirm Delivery Address"
+          aria-hidden={step !== 1}
+          className={step === 1 ? "block order-card-enter space-y-4" : "hidden"}
+        >
+          <div className="space-y-2">
+            {addressLoading ? (
+              <div className="rounded-xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+                <Loader2 className="w-6 h-6 animate-spin" style={{ color: "var(--primary)" }} />
+              </div>
+            ) : (
+              <AddressSelector
+                addresses={savedAddresses}
+                selectedAddressId={selectedAddressId}
+                legacyDraft={legacyDraft}
+                onSelect={(addr) => setSelectedAddressId(addr.id)}
+                onSaveAddress={handleSaveAddress}
+                onDeleteAddress={handleDeleteAddress}
+                onSetDefault={handleSetDefaultAddress}
+              />
+            )}
+            {selectedAddress && locationStatus === "resolving" && (
+              <p role="status" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5" style={{ background: "var(--surface)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                Checking delivery availability for pincode {selectedAddress.pincode}...
+              </p>
+            )}
+            {selectedAddress && locationStatus === "unserviceable" && (
+              <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--error-light, var(--surface))", color: "var(--error)", border: "1px solid var(--error)" }}>
+                <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                We don&apos;t deliver to pincode {selectedAddress.pincode} yet. Please select or add another delivery address.
+              </p>
+            )}
+            {selectedAddress && locationStatus === "branch_offline" && (
+              <p role="alert" className="text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 font-medium" style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--border)" }}>
+                <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                The branch serving pincode {selectedAddress.pincode} is currently offline.
+              </p>
+            )}
+            {selectedAddress &&
+              locationStatus === "serviceable" &&
+              resolvedBranch &&
+              merchantId &&
+              resolvedBranch.merchantId !== merchantId && (
+                <div
+                  role="alert"
+                  className="text-xs p-3 rounded-xl space-y-2 font-medium"
+                  style={{ background: "var(--warning-light, var(--surface))", color: "var(--warning)", border: "1px solid var(--warning)" }}
+                >
+                  <p className="flex items-start gap-1.5" style={{ color: "var(--text)" }}>
+                    <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "var(--warning)" }} aria-hidden="true" />
+                    <span>
+                      This address is served by <strong>{resolvedBranch.branchName}</strong>, which
+                      differs from your current cart branch ({merchantName || merchantId}).
+                    </span>
+                  </p>
+                  <button
+                    type="button"
+                    disabled={switchingBranch}
+                    onClick={() => void handleCheckoutBranchSwitch()}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl text-xs font-bold text-white disabled:opacity-50"
+                    style={{ background: "var(--primary-fill)" }}
+                  >
+                    {switchingBranch ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        Checking branch menu...
+                      </>
+                    ) : (
+                      `Switch Cart to ${resolvedBranch.branchName}`
+                    )}
+                  </button>
+                </div>
+              )}
+          </div>
+
+          {/* Delivery phone guard when Google user has not saved a mobile number */}
+          {!hasCustomerPhone && (
+            <div
+              className="rounded-2xl p-4 space-y-2"
+              style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+            >
+              <label htmlFor="checkout-contact-phone" className="flex items-center gap-1.5 text-xs font-bold heading-tight">
+                <Phone className="w-3.5 h-3.5" style={{ color: "var(--primary)" }} aria-hidden="true" />
+                Mobile number required for rider updates
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="checkout-contact-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                  placeholder="10-digit mobile number"
+                  className="flex-1 min-h-[44px] px-3 py-2 rounded-xl border text-sm"
+                  style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
+                />
                 <button
                   type="button"
-                  disabled={switchingBranch}
-                  onClick={() => void handleCheckoutBranchSwitch()}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl text-xs font-bold text-white disabled:opacity-50"
+                  onClick={() => void handleSaveDeliveryPhone()}
+                  disabled={savingPhone}
+                  className="min-h-[44px] px-4 rounded-xl text-xs font-bold text-white disabled:opacity-50"
                   style={{ background: "var(--primary-fill)" }}
                 >
-                  {switchingBranch ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                      Checking branch menu...
-                    </>
-                  ) : (
-                    `Switch Cart to ${resolvedBranch.branchName}`
-                  )}
+                  {savingPhone ? "Saving..." : "Save"}
                 </button>
               </div>
-            )}
-        </div>
+            </div>
+          )}
 
-        {/* Order Summary (Compact rows — per-dish notes open only when tapped) */}
+          <button
+            type="button"
+            disabled={!canProceedStep1}
+            onClick={() => setStep(2)}
+            className="w-full min-h-[48px] py-3.5 rounded-2xl text-white font-bold text-sm transition-all hover:opacity-95 active:scale-[0.985] disabled:opacity-50"
+            style={{ background: "var(--accent-fill)" }}
+          >
+            Confirm Address &amp; Continue
+          </button>
+        </section>
+
+        {/* STEP 2: Order Summary & Instructions */}
+        <section
+          aria-label="Step 2: Review Order"
+          aria-hidden={step !== 2}
+          className={step === 2 ? "block order-card-enter space-y-4" : "hidden"}
+        >
         <div
-          className="order-card-enter flagship-surface rounded-2xl p-4 sm:p-5 mb-4"
+          className="flagship-surface rounded-2xl p-4 sm:p-5"
           style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
         >
           <div className="flex items-center justify-between mb-3">
@@ -735,59 +910,129 @@ export default function CheckoutPage() {
           </div>
         </div>
 
-        {/* Payment Summary */}
-        <PaymentSummary subTotal={subTotal} deliveryFee={deliveryFee} discount={discountAmount} grandTotal={grandTotal} />
-
-        {/* Coupon */}
-        <div className="mt-4 mb-6 p-5 rounded-xl" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-          <h3 className="font-bold mb-3 text-sm">Have a Promo Code?</h3>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              inputMode="text"
-              value={couponCode}
-              onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-              placeholder="Enter code"
-              disabled={discountPercent > 0}
-              className="flex-1 p-3 rounded-lg border text-sm uppercase outline-none focus:border-[var(--primary)]"
-              style={{ background: "var(--bg)", borderColor: "var(--border)" }}
-            />
+          <div className="flex gap-3">
             <button
-              onClick={discountPercent > 0 ? () => { setDiscountPercent(0); setCouponCode(""); } : handleApplyCoupon}
-              disabled={validatingCoupon || (!couponCode && discountPercent === 0)}
-              className="min-h-[44px] px-4 rounded-lg font-bold text-sm transition-all text-white hover:opacity-90 disabled:opacity-50"
-              style={{ background: discountPercent > 0 ? "var(--error-fill)" : "var(--primary-fill)" }}
+              type="button"
+              onClick={() => setStep(1)}
+              className="min-h-[48px] px-5 rounded-2xl text-sm font-semibold border transition-opacity hover:opacity-85"
+              style={{
+                background: "var(--surface)",
+                color: "var(--text)",
+                borderColor: "var(--border)",
+              }}
             >
-              {validatingCoupon ? "..." : discountPercent > 0 ? "Remove" : "Apply"}
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={() => setStep(3)}
+              className="flex-1 min-h-[48px] py-3.5 rounded-2xl text-white font-bold text-sm transition-all hover:opacity-95 active:scale-[0.985]"
+              style={{ background: "var(--accent-fill)" }}
+            >
+              Continue to Bill · ₹{grandTotal}
             </button>
           </div>
-          {couponError && <p className="text-xs mt-2" style={{ color: "var(--error)" }}>{couponError}</p>}
-          {discountPercent > 0 && (
-            <p className="text-xs mt-2 font-bold" style={{ color: "var(--accent)" }}>
-              <CheckCircle className="w-3 h-3 inline mr-1" />{discountPercent}% discount applied!
-            </p>
-          )}
-        </div>
+        </section>
 
-        {/* Place Order */}
-        <button
-          onClick={handlePlaceOrder}
-          disabled={loading || !checkoutBranchEligibility.allowed}
-          className="w-full flex items-center justify-center gap-2 min-h-[52px] py-4 rounded-2xl text-white font-bold text-lg transition-all hover:scale-[1.015] active:scale-[0.985] hover:shadow-lg disabled:opacity-50 disabled:hover:scale-100 shadow-glow"
-          style={{ background: "var(--primary-fill)" }}
+        {/* STEP 3: Final Bill, Coupon & Payment */}
+        <section
+          aria-label="Step 3: Final Bill and Payment"
+          aria-hidden={step !== 3}
+          className={step === 3 ? "block order-card-enter space-y-4" : "hidden"}
         >
-          {loading ? (
-            <>
-              <Loader2 className="w-5 h-5 animate-spin" /> Placing Order...
-            </>
-          ) : (
-            <>
-              <CreditCard className="w-5 h-5" />
-              <span>Place Order ·</span>
-              <RollingNumber value={grandTotal} prefix="₹" />
-            </>
+          {selectedAddress && (
+            <div
+              className="rounded-2xl p-3.5 flex items-center justify-between gap-3"
+              style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                  Delivering to · {selectedAddress.label}
+                </p>
+                <p className="text-sm font-medium truncate">
+                  {selectedAddress.flat}, {selectedAddress.street}, {selectedAddress.city} - {selectedAddress.pincode}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="min-h-[44px] px-3 rounded-xl text-xs font-semibold flex-shrink-0"
+                style={{ color: "var(--primary)", background: "var(--primary-light)" }}
+              >
+                Edit
+              </button>
+            </div>
           )}
-        </button>
+
+          {/* Payment Summary */}
+          <PaymentSummary subTotal={subTotal} deliveryFee={deliveryFee} discount={discountAmount} grandTotal={grandTotal} />
+
+          {/* Coupon */}
+          <div className="p-4 sm:p-5 rounded-2xl" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+            <h3 className="font-bold mb-3 text-sm">Have a Promo Code?</h3>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                inputMode="text"
+                value={couponCode}
+                onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                placeholder="Enter code"
+                disabled={discountPercent > 0}
+                className="flex-1 min-h-[44px] p-3 rounded-xl border text-sm uppercase outline-none focus:border-[var(--primary)]"
+                style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+              />
+              <button
+                type="button"
+                onClick={discountPercent > 0 ? () => { setDiscountPercent(0); setCouponCode(""); } : handleApplyCoupon}
+                disabled={validatingCoupon || (!couponCode && discountPercent === 0)}
+                className="min-h-[44px] px-4 rounded-xl font-bold text-sm transition-all text-white hover:opacity-90 disabled:opacity-50"
+                style={{ background: discountPercent > 0 ? "var(--error-fill)" : "var(--primary-fill)" }}
+              >
+                {validatingCoupon ? "..." : discountPercent > 0 ? "Remove" : "Apply"}
+              </button>
+            </div>
+            {couponError && <p className="text-xs mt-2" style={{ color: "var(--error)" }}>{couponError}</p>}
+            {discountPercent > 0 && (
+              <p className="text-xs mt-2 font-bold" style={{ color: "var(--accent)" }}>
+                <CheckCircle className="w-3 h-3 inline mr-1" />{discountPercent}% discount applied!
+              </p>
+            )}
+          </div>
+
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="min-h-[52px] px-5 rounded-2xl text-sm font-semibold border transition-opacity hover:opacity-85"
+              style={{
+                background: "var(--surface)",
+                color: "var(--text)",
+                borderColor: "var(--border)",
+              }}
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={handlePlaceOrder}
+              disabled={loading || !checkoutBranchEligibility.allowed}
+              className="flex-1 flex items-center justify-center gap-2 min-h-[52px] py-4 rounded-2xl text-white font-bold text-base transition-all hover:scale-[1.015] active:scale-[0.985] hover:shadow-lg disabled:opacity-50 disabled:hover:scale-100 shadow-glow"
+              style={{ background: "var(--primary-fill)" }}
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" /> Placing Order...
+                </>
+              ) : (
+                <>
+                  <CreditCard className="w-5 h-5" />
+                  <span>Place Order ·</span>
+                  <RollingNumber value={grandTotal} prefix="₹" />
+                </>
+              )}
+            </button>
+          </div>
+        </section>
       </main>
 
       <Footer />

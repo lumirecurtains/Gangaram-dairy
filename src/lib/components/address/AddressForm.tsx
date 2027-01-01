@@ -219,6 +219,7 @@ export function AddressForm({
   const [localitySuggestions, setLocalitySuggestions] = useState<string[]>([]);
 
   const flatInputRef = useRef<HTMLInputElement | null>(null);
+  const streetInputRef = useRef<HTMLInputElement | null>(null);
   const latestAddressRef = useRef<AddressData>(address);
   latestAddressRef.current = address;
 
@@ -312,6 +313,9 @@ export function AddressForm({
       setAddress(outcome.nextAddress);
       setDetectStatus(outcome.statusMessage);
       setDetectError(outcome.errorMessage);
+      if (outcome.ok && !outcome.nextAddress.street.trim()) {
+        streetInputRef.current?.focus();
+      }
       if (outcome.ok && isValidAddressPincode(outcome.nextAddress.pincode)) {
         pincodeControllerRef.current?.schedule(outcome.nextAddress.pincode);
       }
@@ -485,6 +489,7 @@ export function AddressForm({
           {FIELD_LABELS.street} *
         </label>
         <input
+          ref={streetInputRef}
           id="address-street"
           maxLength={MAX_ADDRESS_STREET_LENGTH}
           placeholder={FIELD_PLACEHOLDERS.street}
