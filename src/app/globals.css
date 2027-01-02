@@ -72,6 +72,12 @@
   --shadow-lg: 0 10px 20px rgba(30, 25, 22, 0.10);
   --shadow-xl: 0 20px 28px rgba(30, 25, 22, 0.12);
   --shadow-glow: 0 0 32px rgba(232, 76, 30, 0.14);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --bottom-nav-offset: max(12px, var(--safe-area-bottom));
+  --bottom-nav-clearance: calc(64px + var(--bottom-nav-offset));
+  --floating-cart-bottom: calc(var(--bottom-nav-clearance) + 12px);
+  --footer-bottom-nav-clearance: calc(var(--bottom-nav-clearance) + 20px);
+  --footer-floating-cart-clearance: calc(var(--floating-cart-bottom) + 56px);
 }
 
 /* ========== DARK THEME (Warm Charcoal) ========== */

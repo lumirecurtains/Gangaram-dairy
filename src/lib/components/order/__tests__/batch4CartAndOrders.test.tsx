@@ -58,12 +58,20 @@ const mockAuthState = {
     phoneNumber: string;
   } | null,
   claims: null,
+  claimsReady: true,
   loading: false,
   logout: vi.fn(),
 };
 
 vi.mock("@/lib/contexts", () => ({
   useAuth: () => mockAuthState,
+  useActiveOrder: () => ({
+    status: "unavailable",
+    presence: "none",
+    latestActiveOrder: null,
+    targetHref: "/orders",
+    isCustomerSurface: false,
+  }),
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
   useCart: () => mockCartState,
   useLocation: () => ({

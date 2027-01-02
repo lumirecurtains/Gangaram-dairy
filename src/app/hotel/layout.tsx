@@ -31,6 +31,8 @@ import {
   X,
 } from "lucide-react";
 
+import { showToast } from "@/lib/components/common/Toast";
+
 const sidebarLinks = [
   { href: "/hotel", label: "Dashboard", icon: LayoutDashboard },
   { href: "/hotel/branch", label: "Branch Management", icon: Store },
@@ -60,6 +62,14 @@ function HotelAdminShell({ children }: { children: React.ReactNode }) {
   const [branchesReloadNonce, setBranchesReloadNonce] = useState(0);
 
   const showBranchSelector = isSuperAdmin;
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch {
+      showToast("Could not complete logout. Please try again.", "error");
+    }
+  };
 
   useEffect(() => {
     if (!showBranchSelector || !user) return;
@@ -156,7 +166,7 @@ function HotelAdminShell({ children }: { children: React.ReactNode }) {
         <div className="p-4 border-t border-[var(--border)]">
           <button
             type="button"
-            onClick={logout}
+            onClick={() => void handleLogout()}
             className="flex items-center gap-3 px-3 py-2.5 w-full rounded-lg text-sm font-medium text-red-500 hover:bg-red-50 transition-colors"
           >
             <LogOut className="w-5 h-5" />

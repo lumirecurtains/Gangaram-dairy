@@ -74,7 +74,7 @@ export default function RestaurantPageClient({
         )}
       </main>
 
-      <Footer />
+      <Footer hasFloatingCart />
       <BottomNav />
       <FloatingCartButton />
     </div>

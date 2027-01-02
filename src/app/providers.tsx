@@ -3,7 +3,14 @@
 import { useEffect, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Toaster } from "react-hot-toast";
-import { ThemeProvider, AuthProvider, LocationProvider, CartProvider, NotificationProvider } from "@/lib/contexts";
+import {
+  ThemeProvider,
+  AuthProvider,
+  LocationProvider,
+  CartProvider,
+  NotificationProvider,
+  ActiveOrderProvider,
+} from "@/lib/contexts";
 import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 import { GlobalCartDrawer } from "@/lib/components/cart/GlobalCartDrawer";
 import { MerchantSwitchModal } from "@/lib/components/cart/MerchantSwitchModal";
@@ -54,24 +61,26 @@ export function Providers({ children }: { children: ReactNode }) {
             <NetworkDeliveryProvider>
               <LocationProvider>
                 <CartProvider>
-                  <NotificationProvider>
-                    <AdaptiveUiSync />
-                    <NavigationTracker />
-                    <GlobalCartDrawer />
-                    <MerchantSwitchModal />
-                    {children}
-                    <Toaster
-                      position="top-right"
-                      toastOptions={{
-                        duration: 4000,
-                        style: {
-                          borderRadius: "12px",
-                          padding: "12px 16px",
-                          fontSize: "14px",
-                        },
-                      }}
-                    />
-                  </NotificationProvider>
+                  <ActiveOrderProvider>
+                    <NotificationProvider>
+                      <AdaptiveUiSync />
+                      <NavigationTracker />
+                      <GlobalCartDrawer />
+                      <MerchantSwitchModal />
+                      {children}
+                      <Toaster
+                        position="top-right"
+                        toastOptions={{
+                          duration: 4000,
+                          style: {
+                            borderRadius: "12px",
+                            padding: "12px 16px",
+                            fontSize: "14px",
+                          },
+                        }}
+                      />
+                    </NotificationProvider>
+                  </ActiveOrderProvider>
                 </CartProvider>
               </LocationProvider>
             </NetworkDeliveryProvider>

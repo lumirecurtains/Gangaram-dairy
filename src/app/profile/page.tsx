@@ -6,7 +6,7 @@ import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
 import { updateProfile } from "firebase/auth";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
-import { useAuth, useTheme } from "@/lib/contexts";
+import { useActiveOrder, useAuth, useTheme } from "@/lib/contexts";
 import {
   getAccessibleDashboards,
   getRoleBadgeColor,
@@ -88,7 +88,13 @@ const UI_MODE_OPTIONS: readonly {
 ];
 
 export default function ProfilePage() {
-  const { user, claims, loading: authLoading, logout } = useAuth();
+  const { user, claims, claimsReady, loading: authLoading, logout } = useAuth();
+  const {
+    status: activeOrderStatus,
+    presence: activeOrderPresence,
+    latestActiveOrder,
+    targetHref: activeOrderHref,
+  } = useActiveOrder();
   const { theme, toggleTheme } = useTheme();
   const { language, setLanguage, copy } = useLanguage();
   const { unreadCount } = useNotification();
@@ -389,8 +395,19 @@ export default function ProfilePage() {
       setSavingPhone(false);
     }
   };
-  const activeStaffRoles = getActiveStaffRoles(claims);
-  const accessibleDashboards = getAccessibleDashboards(claims);
+  const activeStaffRoles = claimsReady ? getActiveStaffRoles(claims) : [];
+  const accessibleDashboards = claimsReady ? getAccessibleDashboards(claims) : [];
+  const hasActiveOrder =
+    activeOrderStatus === "ready" && activeOrderPresence !== "none";
+  const myOrdersHref = hasActiveOrder ? activeOrderHref : "/orders";
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch {
+      showToast("Could not complete logout. Please try again.", "error");
+    }
+  };
   const uiModeBadge = getVisualExperienceStatusLabel({
     uiMode,
     tier,
@@ -679,17 +696,34 @@ export default function ProfilePage() {
               }}
             >
               <Link
-                href="/orders"
+                href={myOrdersHref}
                 className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 hover:opacity-85 transition-opacity"
                 style={{ borderColor: "var(--border)" }}
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "var(--primary-light)" }}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "var(--primary-light)" }}>
                     <Package className="w-4 h-4" style={{ color: "var(--primary)" }} aria-hidden="true" />
                   </div>
-                  <span className="text-sm font-semibold">{copy.myOrders}</span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold">{copy.myOrders}</span>
+                      {hasActiveOrder && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#146C32] text-white">
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" aria-hidden="true" />
+                          {activeOrderPresence === "single" ? "Live" : "Active"}
+                        </span>
+                      )}
+                    </div>
+                    {hasActiveOrder && (
+                      <p className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>
+                        {activeOrderPresence === "single" && latestActiveOrder
+                          ? "Track your active order live"
+                          : "View your active orders"}
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <ChevronRight className="w-4 h-4" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                <ChevronRight className="w-4 h-4 flex-shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
               </Link>
 
           {/* Collapsible Delivery Addresses Row */}
@@ -1090,7 +1124,7 @@ export default function ProfilePage() {
         {/* 5. Clean Logout Card */}
         <button
           type="button"
-          onClick={logout}
+          onClick={() => void handleLogout()}
           className="flex items-center justify-between w-full min-h-[52px] py-3 px-4 rounded-2xl font-semibold text-sm transition-all hover:opacity-90 active:scale-[0.99]"
           style={{
             background: "var(--surface)",

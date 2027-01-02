@@ -78,7 +78,7 @@ export function resolveScopedMerchantId(params: {
 const MerchantContext = createContext<MerchantContextType | undefined>(undefined);
 
 export function MerchantProvider({ children }: { children: ReactNode }) {
-  const { claims } = useAuth();
+  const { claims, claimsReady } = useAuth();
   const [selectedSuperAdminBranchId, setSelectedSuperAdminBranchId] = useState<string | null>(
     null
   );
@@ -92,8 +92,8 @@ export function MerchantProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const resolved = resolveScopedMerchantId({
-    claims: claims as Record<string, unknown> | null,
-    selectedSuperAdminBranchId,
+    claims: claimsReady ? (claims as Record<string, unknown> | null) : null,
+    selectedSuperAdminBranchId: claimsReady ? selectedSuperAdminBranchId : null,
   });
 
   return (

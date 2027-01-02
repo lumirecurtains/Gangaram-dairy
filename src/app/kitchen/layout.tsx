@@ -14,6 +14,7 @@ import {
   type KitchenBranchIdentity,
 } from "@/lib/api/kitchen";
 import { AlertCircle, Building2, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
+import { showToast } from "@/lib/components/common/Toast";
 
 function KitchenHeader({
   branches,
@@ -26,7 +27,7 @@ function KitchenHeader({
   branchesError: string | null;
   onRetryBranches: () => void;
 }) {
-  const { user, claims, logout } = useAuth();
+  const { user, claims, claimsReady, logout } = useAuth();
   const {
     merchantId,
     isSuperAdmin,
@@ -36,9 +37,17 @@ function KitchenHeader({
 
   const showBranchSelector = isSuperAdmin;
 
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch {
+      showToast("Could not complete sign out. Please try again.", "error");
+    }
+  };
+
   useEffect(() => {
     let active = true;
-    if (!user || !merchantId) {
+    if (!claimsReady || !user || !merchantId) {
       setBranch(null);
       return;
     }
@@ -63,7 +72,7 @@ function KitchenHeader({
     return () => {
       active = false;
     };
-  }, [user, claims?.super_admin, merchantId]);
+  }, [user, claimsReady, claims?.super_admin, merchantId]);
 
   const roleLabel =
     branch?.role === "super_admin"
@@ -188,7 +197,7 @@ function KitchenHeader({
         )}
         <button
           type="button"
-          onClick={() => void logout()}
+          onClick={() => void handleLogout()}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border hover:opacity-80 transition-opacity"
           style={{
             background: "var(--bg)",

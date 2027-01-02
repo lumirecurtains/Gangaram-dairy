@@ -48,6 +48,7 @@ const mockAuthState: {
     getIdToken: () => Promise<string>;
   } | null;
   claims: Record<string, unknown> | null;
+  claimsReady: boolean;
   loading: boolean;
   logout: ReturnType<typeof vi.fn>;
 } = {
@@ -59,12 +60,20 @@ const mockAuthState: {
     getIdToken: async () => "mock-token",
   },
   claims: {},
+  claimsReady: true,
   loading: false,
   logout: vi.fn(),
 };
 
 vi.mock("@/lib/contexts", () => ({
   useAuth: () => mockAuthState,
+  useActiveOrder: () => ({
+    status: "unavailable",
+    presence: "none",
+    latestActiveOrder: null,
+    targetHref: "/orders",
+    isCustomerSurface: false,
+  }),
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
   useCart: () => ({
     items: [],

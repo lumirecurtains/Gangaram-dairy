@@ -3,12 +3,25 @@
 import Link from "next/link";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 
-export function Footer() {
+export interface FooterProps {
+  hasFloatingCart?: boolean;
+  hasBottomNav?: boolean;
+}
+
+export function Footer({
+  hasFloatingCart = false,
+  hasBottomNav = true,
+}: FooterProps) {
   const { copy } = useLanguage();
+  const bottomPaddingClass = hasFloatingCart
+    ? "pb-[var(--footer-floating-cart-clearance)] md:pb-8"
+    : hasBottomNav
+      ? "pb-[var(--footer-bottom-nav-clearance)] md:pb-8"
+      : "pb-8";
 
   return (
     <footer
-      className="mt-auto px-4 pt-8 pb-28 md:pb-8 text-center text-sm"
+      className={`mt-auto px-4 pt-8 ${bottomPaddingClass} text-center text-sm`}
       style={{ color: "var(--text-secondary)", borderTop: "1px solid var(--border)" }}
     >
       <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-3">

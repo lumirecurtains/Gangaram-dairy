@@ -70,9 +70,17 @@ vi.mock("@/lib/contexts", () => ({
   useAuth: () => ({
     user: null,
     claims: null,
+    claimsReady: true,
     loading: false,
     logout: vi.fn(),
     refreshClaims: vi.fn(),
+  }),
+  useActiveOrder: () => ({
+    status: "unavailable",
+    presence: "none",
+    latestActiveOrder: null,
+    targetHref: "/orders",
+    isCustomerSurface: false,
   }),
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
   useCart: () => ({

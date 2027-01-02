@@ -24,7 +24,7 @@ export default function AdminHealthPage() {
         <SystemHealthStatus />
       </main>
 
-      <Footer />
+      <Footer hasBottomNav={false} />
     </>
   );
 }

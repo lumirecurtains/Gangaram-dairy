@@ -146,7 +146,7 @@ export default function AdminDashboardPage() {
         </div>
       </main>
 
-      <Footer />
+      <Footer hasBottomNav={false} />
     </>
   );
 }

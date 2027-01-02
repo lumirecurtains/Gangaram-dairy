@@ -24,7 +24,14 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/contexts", () => ({
-  useAuth: () => ({ user: null, claims: null, loading: false, logout: vi.fn() }),
+  useAuth: () => ({ user: null, claims: null, claimsReady: true, loading: false, logout: vi.fn() }),
+  useActiveOrder: () => ({
+    status: "unavailable",
+    presence: "none",
+    latestActiveOrder: null,
+    targetHref: "/orders",
+    isCustomerSurface: false,
+  }),
   useCart: () => ({
     items: [],
     merchantId: null,

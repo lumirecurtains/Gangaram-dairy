@@ -11,7 +11,14 @@ const mockVerifyAuth = vi.fn();
 const mockDbCollection = vi.fn();
 
 vi.mock("@/lib/contexts", () => ({
-  useAuth: () => ({ user: null, claims: null, loading: false, logout: vi.fn() }),
+  useAuth: () => ({ user: null, claims: null, claimsReady: true, loading: false, logout: vi.fn() }),
+  useActiveOrder: () => ({
+    status: "unavailable",
+    presence: "none",
+    latestActiveOrder: null,
+    targetHref: "/orders",
+    isCustomerSurface: false,
+  }),
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
   useCart: () => ({
     items: [],

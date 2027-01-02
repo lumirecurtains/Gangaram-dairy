@@ -37,10 +37,14 @@ import { DeliveryProofCapture } from "@/lib/components/driver/DeliveryProofCaptu
 import { RiderPresenceControl } from "@/lib/components/driver/RiderPresenceControl";
 
 export default function DriverDashboardPage() {
-  const { user, claims, loading: authLoading } = useAuth();
+  const { user, claims, claimsReady, loading: authLoading } = useAuth();
   const { riderId, isRider } = useRider();
 
-  if (authLoading || (user && claims?.sub && claims.sub !== user.uid)) {
+  if (
+    authLoading ||
+    !claimsReady ||
+    (user && claims?.sub && claims.sub !== user.uid)
+  ) {
     return (
       <div className="flex items-center justify-center h-full">
         <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} />

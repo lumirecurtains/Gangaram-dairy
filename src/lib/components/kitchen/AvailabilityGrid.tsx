@@ -28,8 +28,8 @@ interface MenuItemDoc {
 }
 
 export function AvailabilityGrid() {
-  const { user, claims } = useAuth();
-  const merchantId = (claims as any)?.merchantId;
+  const { user, claims, claimsReady } = useAuth();
+  const merchantId = claimsReady ? (claims as any)?.merchantId : undefined;
   const [items, setItems] = useState<MenuItemDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");

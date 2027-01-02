@@ -45,7 +45,7 @@ export default function AdminAnalyticsPage() {
         <PlatformHealthInsights />
       </main>
 
-      <Footer />
+      <Footer hasBottomNav={false} />
     </>
   );
 }

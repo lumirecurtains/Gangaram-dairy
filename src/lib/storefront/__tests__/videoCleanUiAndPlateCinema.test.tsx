@@ -38,7 +38,14 @@ let mockAdaptiveControl = {
 
 vi.mock("@/lib/contexts", () => ({
   useCart: () => mockCartState,
-  useAuth: () => ({ user: null, claims: null, loading: false, logout: vi.fn() }),
+  useAuth: () => ({ user: null, claims: null, claimsReady: true, loading: false, logout: vi.fn() }),
+  useActiveOrder: () => ({
+    status: "unavailable",
+    presence: "none",
+    latestActiveOrder: null,
+    targetHref: "/orders",
+    isCustomerSurface: false,
+  }),
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
   useNotification: () => ({ unreadCount: 0, loading: false }),
 }));

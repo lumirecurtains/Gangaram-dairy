@@ -24,7 +24,7 @@ export default function AdminIncidentsPage() {
         <IncidentEscalationManager />
       </main>
 
-      <Footer />
+      <Footer hasBottomNav={false} />
     </>
   );
 }

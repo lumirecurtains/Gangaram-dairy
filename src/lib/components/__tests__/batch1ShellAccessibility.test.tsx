@@ -10,10 +10,12 @@ import { Modal } from "../common/Modal";
 const mockAuthState: {
   user: { uid: string; displayName?: string | null; phoneNumber?: string | null } | null;
   claims: Record<string, unknown> | null;
+  claimsReady: boolean;
   logout: ReturnType<typeof vi.fn>;
 } = {
   user: { uid: "user-1", displayName: "rishi dev", phoneNumber: "+919876543210" },
   claims: {},
+  claimsReady: true,
   logout: vi.fn(),
 };
 
@@ -34,6 +36,13 @@ const mockNotificationState = {
 
 vi.mock("@/lib/contexts", () => ({
   useAuth: () => mockAuthState,
+  useActiveOrder: () => ({
+    status: "unavailable",
+    presence: "none",
+    latestActiveOrder: null,
+    targetHref: "/orders",
+    isCustomerSurface: false,
+  }),
   useTheme: () => mockThemeState,
   useCart: () => mockCartState,
   useNotification: () => mockNotificationState,
@@ -61,6 +70,7 @@ describe("Batch 1 Global Shell Accessibility", () => {
     mockNotificationState.unreadCount = 3;
     mockNotificationState.loading = false;
     mockAuthState.claims = {};
+    mockAuthState.claimsReady = true;
     mockThemeState.theme = "light";
     mockCartState.itemCount = 2;
     mockNotificationState.unreadCount = 3;
@@ -121,8 +131,8 @@ describe("Batch 1 Global Shell Accessibility", () => {
     });
   });
 
-  describe("BottomNav & StorefrontTopBar — 3-icon obsidian dock (/together hidden), landmarks & 44px touch targets", () => {
-    it("renders clean 3-item floating obsidian BottomNav with active white Home pill, zero /together links, and >=44px touch targets", () => {
+  describe("BottomNav & StorefrontTopBar — 2-item obsidian dock (Home + Profile), landmarks & 44px touch targets", () => {
+    it("renders clean 2-item floating obsidian BottomNav with active white Home pill, zero /together or /orders links, and >=44px touch targets", () => {
       const html = renderToStaticMarkup(React.createElement(BottomNav));
 
       expect(html).toContain('aria-label="Bottom navigation"');
@@ -130,7 +140,7 @@ describe("Batch 1 Global Shell Accessibility", () => {
       expect(html).toContain("bg-white text-[#181512]");
       expect(html).toContain('href="/"');
       expect(html).not.toContain('href="/together"');
-      expect(html).toContain('href="/orders"');
+      expect(html).not.toContain('href="/orders"');
       expect(html).toContain('href="/profile"');
       expect(html).toContain("min-w-[44px] min-h-[44px]");
       expect(html).not.toContain("text-[10px]");

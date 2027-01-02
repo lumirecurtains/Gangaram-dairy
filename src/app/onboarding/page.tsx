@@ -10,7 +10,7 @@ import { Loader2, Store, FileText, CheckCircle, AlertCircle, Upload } from "luci
 import { validateCertificateFile } from "@/lib/storage/certificateUpload";
 
 export default function OnboardingPage() {
-  const { user, claims } = useAuth();
+  const { user, claims, claimsReady } = useAuth();
   const router = useRouter();
 
   const [step, setStep] = useState(1);
@@ -34,7 +34,7 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     async function checkExistingApplication() {
-      if (!user) return;
+      if (!user || !claimsReady) return;
 
       // If user is already an approved merchant staff, redirect to kitchen
       if ((claims as any)?.merchant_staff && (claims as any)?.merchantId) {
@@ -68,7 +68,7 @@ export default function OnboardingPage() {
     }
 
     checkExistingApplication();
-  }, [user, claims, router]);
+  }, [user, claims, claimsReady, router]);
 
   const handleDraftSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

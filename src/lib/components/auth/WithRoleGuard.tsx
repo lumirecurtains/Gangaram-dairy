@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/contexts";
 import { isSafeSameOriginRedirect } from "@/lib/auth/recaptchaLifecycle";
@@ -34,24 +34,30 @@ interface WithRoleGuardProps {
 }
 
 export function WithRoleGuard({ children, routeType }: WithRoleGuardProps) {
-  const { user, claims, loading, refreshClaims } = useAuth();
+  const { user, claims, claimsReady, loading, refreshClaims } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const [isVerifying, setIsVerifying] = useState(true);
+  const attemptedRefreshUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
 
     async function verifyAccess() {
-      if (loading) return;
+      if (loading || !claimsReady) {
+        if (mounted) setIsVerifying(true);
+        return;
+      }
 
       if (!user) {
+        attemptedRefreshUidRef.current = null;
+        if (mounted) setIsVerifying(true);
         const search = typeof window !== "undefined" ? window.location.search : "";
         router.replace(buildRoleGuardLoginRedirect(pathname, search, routeType));
         return;
       }
 
-      let currentClaims = parseClaims({ claims } as any);
+      const currentClaims = parseClaims({ claims } as any);
 
       const checkAccess = (c: any) => {
         if (routeType === "kitchen") return canAccessKitchen(c);
@@ -62,21 +68,31 @@ export function WithRoleGuard({ children, routeType }: WithRoleGuardProps) {
       };
 
       if (!checkAccess(currentClaims)) {
-        // Attempt a force refresh in case the token is stale
-        try {
-          await refreshClaims();
-          const freshTokenResult = await user.getIdTokenResult();
-          currentClaims = parseClaims(freshTokenResult);
-        } catch (e) {
-          console.error("Failed to refresh claims", e);
+        if (attemptedRefreshUidRef.current !== user.uid) {
+          attemptedRefreshUidRef.current = user.uid;
+          if (mounted) setIsVerifying(true);
+          try {
+            const refreshed = await refreshClaims();
+            if (!mounted) return;
+            if (refreshed !== undefined) {
+              const updatedClaims = parseClaims({ claims: refreshed } as any);
+              if (checkAccess(updatedClaims)) {
+                attemptedRefreshUidRef.current = null;
+                setIsVerifying(false);
+                return;
+              }
+              router.replace("/");
+              return;
+            }
+          } catch (e) {
+            console.error("Failed to refresh claims", e);
+          }
         }
-      }
-
-      if (!checkAccess(currentClaims)) {
         if (mounted) router.replace("/");
         return;
       }
 
+      attemptedRefreshUidRef.current = null;
       if (mounted) setIsVerifying(false);
     }
 
@@ -85,9 +101,9 @@ export function WithRoleGuard({ children, routeType }: WithRoleGuardProps) {
     return () => {
       mounted = false;
     };
-  }, [user, claims, loading, routeType, pathname, router, refreshClaims]);
+  }, [user, claims, claimsReady, loading, routeType, pathname, router, refreshClaims]);
 
-  if (loading || isVerifying) {
+  if (loading || !claimsReady || isVerifying) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg)]">
         <Loader2 className="w-8 h-8 animate-spin" style={{ color: "var(--primary)" }} />

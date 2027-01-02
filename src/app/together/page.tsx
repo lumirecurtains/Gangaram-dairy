@@ -1534,7 +1534,7 @@ export default function TogetherPage() {
         </section>
       </main>
 
-      <Footer />
+      <Footer hasFloatingCart />
       <BottomNav />
       <FloatingCartButton />
       {locationPickerOpen && (

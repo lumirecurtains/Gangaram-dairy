@@ -61,8 +61,8 @@ interface OrderQueueProps {
 
 export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
   const { merchantId } = useMerchant();
-  const { user, claims } = useAuth();
-  const isManager = Boolean(claims?.hotel_admin || claims?.super_admin);
+  const { user, claims, claimsReady } = useAuth();
+  const isManager = Boolean(claimsReady && (claims?.hotel_admin || claims?.super_admin));
 
   const [orders, setOrders] = useState<(Order & { id: string })[]>([]);
   const [loading, setLoading] = useState(true);
@@ -129,7 +129,7 @@ export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
   // Load sanitized branch name (for KOT slips) and rider labels once per session/branch
   useEffect(() => {
     let active = true;
-    if (!user || !merchantId) return;
+    if (!claimsReady || !user || !merchantId) return;
 
     const isSuperAdmin = Boolean(claims?.super_admin);
     user
@@ -153,7 +153,7 @@ export function OrderQueue({ isHighContrast = false }: OrderQueueProps) {
     return () => {
       active = false;
     };
-  }, [user, claims?.super_admin, merchantId]);
+  }, [user, claimsReady, claims?.super_admin, merchantId]);
 
   useEffect(() => {
     alertTrackerRef.current.reset();

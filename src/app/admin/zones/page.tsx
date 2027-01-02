@@ -86,8 +86,8 @@ function createEmptyForm(defaultBranch?: ZoneBranchSummaryDTO | null): ZoneFormS
 }
 
 export default function AdminDeliveryZonesPage() {
-  const { user, claims, loading: authLoading } = useAuth();
-  const isSuperAdmin = claims?.super_admin === true;
+  const { user, claims, claimsReady, loading: authLoading } = useAuth();
+  const isSuperAdmin = claimsReady && claims?.super_admin === true;
 
   const [zones, setZones] = useState<DeliveryZoneRecord[]>([]);
   const [branches, setBranches] = useState<ZoneBranchSummaryDTO[]>([]);
@@ -143,10 +143,10 @@ export default function AdminDeliveryZonesPage() {
   }, [user, isSuperAdmin]);
 
   useEffect(() => {
-    if (!authLoading) {
+    if (!authLoading && claimsReady) {
       void loadData();
     }
-  }, [authLoading, loadData]);
+  }, [authLoading, claimsReady, loadData]);
 
   const branchNameMap = useMemo(() => {
     const map = new Map<string, ZoneBranchSummaryDTO>();
@@ -457,7 +457,7 @@ export default function AdminDeliveryZonesPage() {
     }
   };
 
-  if (authLoading) {
+  if (authLoading || !claimsReady) {
     return (
       <>
         <Navbar />

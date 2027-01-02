@@ -11,12 +11,12 @@ interface RiderContextType {
 const RiderContext = createContext<RiderContextType | undefined>(undefined);
 
 export function RiderProvider({ children }: { children: ReactNode }) {
-  const { user, claims } = useAuth();
+  const { user, claims, claimsReady } = useAuth();
   
   // Future-proofing for Module 8 (RBAC): 
   // Read 'rider' from the Firebase Auth Custom Claims. 
-  // We ONLY allow access if the authenticated UID and 'rider' claim are present.
-  const isRider = claims?.rider === true;
+  // We ONLY allow access if claims are resolved and the authenticated UID + 'rider' claim are present.
+  const isRider = Boolean(claimsReady && claims?.rider === true);
   const riderId = isRider && user?.uid ? user.uid : null;
 
   return (

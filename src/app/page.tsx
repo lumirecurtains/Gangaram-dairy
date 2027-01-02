@@ -308,7 +308,7 @@ export default function HomePage() {
         <LocationPickerModal isOpen={pickerOpen} onClose={() => setPickerOpen(false)} />
       )}
 
-      <Footer />
+      <Footer hasFloatingCart />
       <BottomNav />
       <FloatingCartButton />
     </div>

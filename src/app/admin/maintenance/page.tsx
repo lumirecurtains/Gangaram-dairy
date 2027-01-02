@@ -238,7 +238,7 @@ export default function AdminMaintenancePage() {
           </div>
         )}
       </main>
-      <Footer />
+      <Footer hasBottomNav={false} />
     </>
   );
 }

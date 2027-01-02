@@ -117,8 +117,18 @@ export default function LoginPage() {
     } catch (err: any) {
       console.error("Role resolution failed:", err);
       // Clean up session if verification failed (e.g., banned)
-      await logout();
-      setRoleError(err.message || "Failed to resolve account permissions. Please try again.");
+      let logoutFailed = false;
+      try {
+        await logout();
+      } catch (logoutErr) {
+        logoutFailed = true;
+        console.error("Failed to sign out during login cleanup:", logoutErr);
+      }
+      setRoleError(
+        logoutFailed
+          ? "Unable to complete sign out cleanly. Please try again."
+          : err.message || "Failed to resolve account permissions. Please try again."
+      );
       setGoogleLoading(false);
       setResolvingRole(false);
     }

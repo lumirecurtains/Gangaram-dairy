@@ -37,9 +37,17 @@ vi.mock("@/lib/contexts", () => ({
   useAuth: () => ({
     user: { uid: "u-1", displayName: "Rishu", phoneNumber: "+919999999999" },
     claims: {},
+    claimsReady: true,
     loading: false,
     logout: vi.fn(),
     refreshClaims: vi.fn(),
+  }),
+  useActiveOrder: () => ({
+    status: "unavailable",
+    presence: "none",
+    latestActiveOrder: null,
+    targetHref: "/orders",
+    isCustomerSurface: false,
   }),
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
   useCart: () => ({
@@ -248,6 +256,12 @@ describe("Stage 5 Polish — GPS Fix, Hotel Paper Bill, Thermal Tear-Off, Langua
     expect(footerHtml).toContain('href="/terms"');
     expect(footerHtml).toContain('href="/refund-policy"');
     expect(footerHtml).toContain("min-h-[44px]");
+    expect(footerHtml).toContain("--footer-bottom-nav-clearance");
+
+    const cartFooterHtml = renderToStaticMarkup(
+      React.createElement(Footer, { hasFloatingCart: true })
+    );
+    expect(cartFooterHtml).toContain("--footer-floating-cart-clearance");
 
     for (const [PageComp, expectedHeading] of [
       [PrivacyPolicyPage, "Privacy Policy"],

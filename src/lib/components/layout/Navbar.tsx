@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { NavLink } from "./NavLink";
-import { useAuth, useTheme, useCart, useNotification } from "@/lib/contexts";
+import { useActiveOrder, useAuth, useTheme, useCart, useNotification } from "@/lib/contexts";
 import { getAccessibleDashboards } from "@/lib/auth/tokenClaimsHelper";
+import { shouldShowCustomerOrdersNav } from "@/lib/navigation/surfacePolicy";
+import { showToast } from "@/lib/components/common/Toast";
 import { usePathname } from "next/navigation";
 import {
   ShoppingCart,
@@ -16,6 +18,7 @@ import {
   X,
   AlertTriangle,
   LayoutDashboard,
+  Package,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 
@@ -76,12 +79,26 @@ export async function loadMaintenanceNotice(): Promise<CachedMaintenanceNotice |
 }
 
 export function Navbar() {
-  const { user, claims, logout } = useAuth();
+  const { user, claims, claimsReady, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { itemCount, openCartDrawer } = useCart();
   const { unreadCount, loading: notifLoading } = useNotification();
+  const {
+    status: activeOrderStatus,
+    presence: activeOrderPresence,
+    targetHref: activeOrderHref,
+  } = useActiveOrder();
   const pathname = usePathname() || "/";
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+      setMobileOpen(false);
+    } catch {
+      showToast("Could not complete logout. Please try again.", "error");
+    }
+  };
 
   // Module D2 Refinement: Maintenance Mode Notice Banner State (deduplicated with 60s TTL)
   const [maintenanceMode, setMaintenanceMode] = useState(
@@ -104,9 +121,21 @@ export function Navbar() {
   }, []);
 
   const showBadge = !notifLoading && unreadCount > 0;
-  const accessibleDashboards = user ? getAccessibleDashboards(claims) : [];
+  const accessibleDashboards =
+    user && claimsReady ? getAccessibleDashboards(claims) : [];
   const primaryDashboard = accessibleDashboards[0] ?? null;
 
+  const showCustomerOrders = shouldShowCustomerOrdersNav(pathname);
+  const hasActiveOrder =
+    activeOrderStatus === "ready" && activeOrderPresence !== "none";
+  const ordersHref = hasActiveOrder ? activeOrderHref : "/orders";
+  const ordersBadgeLabel =
+    activeOrderPresence === "single" ? "Live" : "Active";
+
+  const isOrdersActive =
+    pathname === "/orders" ||
+    pathname.startsWith("/order/") ||
+    pathname.startsWith("/track/");
   const isNotificationsActive =
     pathname === "/notifications" || pathname.startsWith("/notifications/");
   const isProfileActive =
@@ -156,6 +185,33 @@ export function Navbar() {
             >
               Menu
             </NavLink>
+
+            {showCustomerOrders && (
+              <Link
+                href={ordersHref}
+                aria-current={isOrdersActive ? "page" : undefined}
+                aria-label={
+                  hasActiveOrder
+                    ? `Orders, ${activeOrderPresence === "single" ? "live order in progress" : "multiple active orders"}`
+                    : "Orders"
+                }
+                className={`inline-flex items-center gap-1.5 min-h-[44px] px-2 text-sm font-medium transition-opacity rounded-lg ${
+                  isOrdersActive
+                    ? "text-[var(--primary)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+                }`}
+              >
+                <span>Orders</span>
+                {hasActiveOrder && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#146C32] text-white"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-white" aria-hidden="true" />
+                    {ordersBadgeLabel}
+                  </span>
+                )}
+              </Link>
+            )}
 
             {/* Notifications */}
             <Link
@@ -247,7 +303,7 @@ export function Navbar() {
                 </Link>
                 <button
                   type="button"
-                  onClick={logout}
+                  onClick={() => void handleLogout()}
                   aria-label="Log out"
                   className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-lg hover:opacity-80 transition-opacity"
                   style={{ color: "var(--text-secondary)" }}
@@ -311,6 +367,24 @@ export function Navbar() {
                 </span>
               )}
             </Link>
+            {showCustomerOrders && (
+              <Link
+                href={ordersHref}
+                aria-current={isOrdersActive ? "page" : undefined}
+                className="flex items-center justify-between gap-2 min-h-[44px] px-2 rounded-lg text-sm font-medium"
+                onClick={() => setMobileOpen(false)}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Package className="w-4 h-4" aria-hidden="true" /> Orders
+                </span>
+                {hasActiveOrder && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#146C32] text-white">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white" aria-hidden="true" />
+                    {ordersBadgeLabel}
+                  </span>
+                )}
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -355,10 +429,7 @@ export function Navbar() {
             {user ? (
               <button
                 type="button"
-                onClick={() => {
-                  logout();
-                  setMobileOpen(false);
-                }}
+                onClick={() => void handleLogout()}
                 className="w-full flex items-center gap-2 min-h-[44px] px-2 rounded-lg text-sm font-medium text-left"
                 style={{ color: "var(--error)" }}
               >

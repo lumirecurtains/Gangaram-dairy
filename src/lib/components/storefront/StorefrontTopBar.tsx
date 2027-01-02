@@ -15,9 +15,10 @@ import {
   Sun,
   User,
 } from "lucide-react";
-import { useAuth, useCart, useNotification, useTheme } from "@/lib/contexts";
+import { useActiveOrder, useAuth, useCart, useNotification, useTheme } from "@/lib/contexts";
 import { useNetworkDelivery } from "@/lib/hooks/useNetworkDelivery";
 import { getAccessibleDashboards } from "@/lib/auth/tokenClaimsHelper";
+import { shouldShowCustomerOrdersNav } from "@/lib/navigation/surfacePolicy";
 import { loadMaintenanceNotice } from "@/lib/components/layout/Navbar";
 import { formatGreetingName } from "@/lib/profile/profileHelpers";
 import {
@@ -49,10 +50,15 @@ export function StorefrontTopBar({
   backHref,
   branchSubtitle,
 }: StorefrontTopBarProps) {
-  const { user, claims } = useAuth();
+  const { user, claims, claimsReady } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { itemCount, openCartDrawer } = useCart();
   const { unreadCount, loading: notifLoading } = useNotification();
+  const {
+    status: activeOrderStatus,
+    presence: activeOrderPresence,
+    targetHref: activeOrderHref,
+  } = useActiveOrder();
   const { allowNonCriticalPrefetch, imageQuality } = useNetworkDelivery();
   const linkPrefetch = allowNonCriticalPrefetch ? undefined : false;
   const pathname = usePathname() || "/";
@@ -94,9 +100,14 @@ export function StorefrontTopBar({
   const avatarInitial = firstName ? firstName.charAt(0).toUpperCase() : "G";
   const avatarImageSrc = user ? getProfileAvatarImageSrc(avatarId) : null;
 
-  const accessibleDashboards = user ? getAccessibleDashboards(claims) : [];
+  const accessibleDashboards =
+    user && claimsReady ? getAccessibleDashboards(claims) : [];
   const primaryDashboard = accessibleDashboards[0] ?? null;
   const showUnreadDot = !notifLoading && unreadCount > 0;
+  const showCustomerOrders = shouldShowCustomerOrdersNav(pathname);
+  const hasActiveOrder =
+    activeOrderStatus === "ready" && activeOrderPresence !== "none";
+  const ordersHref = hasActiveOrder ? activeOrderHref : "/orders";
 
   let locationText = branchSubtitle || "Select delivery location";
   let locationAriaPrefix = "Select delivery location";
@@ -121,8 +132,10 @@ export function StorefrontTopBar({
   }
 
   const desktopLinks = [
-    { href: "/", label: "Home" },
-    { href: "/orders", label: "Orders" },
+    { href: "/", label: "Home", isOrders: false },
+    ...(showCustomerOrders
+      ? [{ href: ordersHref, label: "Orders", isOrders: true }]
+      : []),
   ];
 
   return (
@@ -235,21 +248,38 @@ export function StorefrontTopBar({
               const isActive =
                 item.href === "/"
                   ? pathname === "/"
-                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  : item.isOrders
+                    ? pathname === "/orders" ||
+                      pathname.startsWith("/order/") ||
+                      pathname.startsWith("/track/")
+                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
               return (
                 <Link
-                  key={item.href}
+                  key={item.label}
                   href={item.href}
                   prefetch={linkPrefetch}
                   aria-current={isActive ? "page" : undefined}
-                  className={`inline-flex items-center justify-center min-h-[44px] px-4 rounded-full text-sm font-semibold transition-colors ${
+                  aria-label={
+                    item.isOrders && hasActiveOrder
+                      ? `Orders, ${activeOrderPresence === "single" ? "live order in progress" : "multiple active orders"}`
+                      : item.label
+                  }
+                  className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-full text-sm font-semibold transition-colors ${
                     isActive
                       ? "bg-[#181512] dark:bg-[var(--primary-fill)] text-white"
                       : "hover:opacity-80"
                   }`}
                   style={!isActive ? { color: "var(--text-secondary)" } : undefined}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.isOrders && hasActiveOrder && (
+                    <span
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-[#146C32] text-white"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-white" aria-hidden="true" />
+                      {activeOrderPresence === "single" ? "Live" : "Active"}
+                    </span>
+                  )}
                 </Link>
               );
             })}

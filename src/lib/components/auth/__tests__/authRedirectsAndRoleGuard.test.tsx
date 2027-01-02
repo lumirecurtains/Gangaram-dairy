@@ -7,12 +7,14 @@ import path from "node:path";
 const mockAuthState: {
   user: { uid: string; displayName: string | null; phoneNumber: string | null } | null;
   claims: Record<string, unknown> | null;
+  claimsReady: boolean;
   loading: boolean;
   logout: ReturnType<typeof vi.fn>;
   refreshClaims: ReturnType<typeof vi.fn>;
 } = {
   user: null,
   claims: null,
+  claimsReady: true,
   loading: false,
   logout: vi.fn(),
   refreshClaims: vi.fn(),
@@ -23,6 +25,13 @@ const mockPush = vi.fn();
 
 vi.mock("@/lib/contexts", () => ({
   useAuth: () => mockAuthState,
+  useActiveOrder: () => ({
+    status: "unavailable",
+    presence: "none",
+    latestActiveOrder: null,
+    targetHref: "/orders",
+    isCustomerSurface: false,
+  }),
   useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
   useCart: () => ({
     items: [],
@@ -123,6 +132,7 @@ describe("Part A — F-001, F-008 & F-009 Unauthenticated Redirects & Role Guard
     vi.clearAllMocks();
     mockAuthState.user = null;
     mockAuthState.claims = null;
+    mockAuthState.claimsReady = true;
     mockAuthState.loading = false;
   });
 
@@ -165,6 +175,8 @@ describe("Part A — F-001, F-008 & F-009 Unauthenticated Redirects & Role Guard
       expect(source).toContain("usePathname");
       expect(source).toContain('typeof window !== "undefined"');
       expect(source).toContain("isSafeSameOriginRedirect");
+      expect(source).toContain("claimsReady");
+      expect(source).not.toContain("user.getIdTokenResult");
       expect(source).toContain("router.replace(");
     });
   });

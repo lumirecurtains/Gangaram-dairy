@@ -7,11 +7,13 @@ import path from "node:path";
 const mockAuthState: {
   user: { uid: string; getIdToken: () => Promise<string> } | null;
   claims: Record<string, unknown> | null;
+  claimsReady: boolean;
   loading: boolean;
   logout: ReturnType<typeof vi.fn>;
 } = {
   user: { uid: "u-1", getIdToken: async () => "tok" },
   claims: null,
+  claimsReady: true,
   loading: false,
   logout: vi.fn(),
 };
@@ -26,6 +28,13 @@ vi.mock("@/lib/contexts", async () => {
   );
   return {
     useAuth: () => mockAuthState,
+    useActiveOrder: () => ({
+      status: "unavailable",
+      presence: "none",
+      latestActiveOrder: null,
+      targetHref: "/orders",
+      isCustomerSurface: false,
+    }),
     MerchantProvider: actual.MerchantProvider,
     useMerchant: actual.useMerchant,
   };
@@ -77,6 +86,7 @@ describe("Batch 6 — MerchantContext Fail-Closed Scope & Hotel/Kitchen Layout G
     vi.clearAllMocks();
     mockAuthState.user = { uid: "u-1", getIdToken: async () => "tok" };
     mockAuthState.claims = null;
+    mockAuthState.claimsReady = true;
     mockAuthState.loading = false;
   });
 
@@ -227,7 +237,21 @@ describe("Batch 6 — MerchantContext Fail-Closed Scope & Hotel/Kitchen Layout G
   });
 
   it("blocks HotelAdminLayout and KitchenLayout children when merchantId is missing and renders Super Admin branch selector", () => {
-    // 1. Hotel Admin missing merchantId -> blocked with exact non-operational message
+    // 1. Unready claims fail closed even if stale staff claims object exists
+    mockAuthState.claims = { hotel_admin: true, merchantId: "branch-patna" };
+    mockAuthState.claimsReady = false;
+    const hotelPending = renderToStaticMarkup(
+      React.createElement(
+        HotelAdminLayout,
+        null,
+        React.createElement("div", null, "SECRET_HOTEL_CHILDREN")
+      )
+    );
+    expect(hotelPending).toContain("No branch assigned to your account");
+    expect(hotelPending).not.toContain("SECRET_HOTEL_CHILDREN");
+    mockAuthState.claimsReady = true;
+
+    // 2. Hotel Admin missing merchantId -> blocked with exact non-operational message
     mockAuthState.claims = { hotel_admin: true };
     const hotelBlocked = renderToStaticMarkup(
       React.createElement(
