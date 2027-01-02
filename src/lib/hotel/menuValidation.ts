@@ -1,3 +1,9 @@
+import {
+  MEASURE_UNIT_MAX_LENGTH,
+  parseMeasureUnit,
+  resolveItemMeasure,
+} from "@/lib/storefront/culinaryMetadata";
+
 export const MAX_MENU_NAME_LENGTH = 120;
 export const MAX_MENU_CATEGORY_LENGTH = 80;
 export const MAX_MENU_IMAGE_URL_LENGTH = 1024;
@@ -18,9 +24,46 @@ export interface ValidatedCreateMenuItem {
   veg: boolean;
   sortOrder: number;
   imageUrl: string;
+  measureUnit: string | null;
 }
 
 export type ValidatedUpdateMenuItem = Partial<ValidatedCreateMenuItem>;
+
+/**
+ * Validates an optional menu item measureUnit:
+ * - undefined, null, or blank whitespace -> valid null
+ * - valid parseMeasureUnit string <= 24 chars -> canonical formatted unit
+ * - anything else -> failure error
+ */
+export function validateMenuMeasureUnit(
+  raw: unknown
+): ValidationResult<string | null> {
+  if (raw === undefined || raw === null) {
+    return { ok: true, data: null };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, error: "measureUnit must be a string" };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, data: null };
+  }
+  if (trimmed.length > MEASURE_UNIT_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `measureUnit cannot exceed ${MEASURE_UNIT_MAX_LENGTH} characters`,
+    };
+  }
+  if (!parseMeasureUnit(trimmed)) {
+    return {
+      ok: false,
+      error:
+        "measureUnit must use a valid unit (examples: 250g, 500ml, 1L, 2 pcs, 1 plate)",
+    };
+  }
+  const canonical = resolveItemMeasure({ measureUnit: trimmed }).formatForQty(1);
+  return { ok: true, data: canonical };
+}
 
 function isFiniteNonNegativeNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -170,6 +213,11 @@ export function validateCreateMenuItem(
     return imageCheck;
   }
 
+  const measureCheck = validateMenuMeasureUnit(item.measureUnit);
+  if (!measureCheck.ok) {
+    return measureCheck;
+  }
+
   return {
     ok: true,
     data: {
@@ -184,6 +232,7 @@ export function validateCreateMenuItem(
       veg,
       sortOrder,
       imageUrl: imageCheck.data,
+      measureUnit: measureCheck.data,
     },
   };
 }
@@ -290,6 +339,17 @@ export function validateUpdateMenuItem(
       return imageCheck;
     }
     update.imageUrl = imageCheck.data;
+  }
+
+  if (
+    Object.prototype.hasOwnProperty.call(item, "measureUnit") &&
+    item.measureUnit !== undefined
+  ) {
+    const measureCheck = validateMenuMeasureUnit(item.measureUnit);
+    if (!measureCheck.ok) {
+      return measureCheck;
+    }
+    update.measureUnit = measureCheck.data;
   }
 
   if (Object.keys(update).length === 0) {

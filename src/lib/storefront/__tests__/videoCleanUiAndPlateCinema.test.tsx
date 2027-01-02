@@ -207,9 +207,13 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     expect(html).toContain("porcelain-stage");
     expect(html).toContain("Panhas Heritage Kitchen");
     expect(html).toContain("250g");
-    expect(html).toContain("500g");
-    expect(html).toContain("750g");
-    expect(html).toContain("1kg");
+    expect(html).toContain("1 pack");
+    expect(html).toContain("2 packs");
+    expect(html).toContain("3 packs");
+    expect(html).toContain("4 packs");
+    expect(html).toContain("1 × 250g = 250g");
+    expect(html).toContain("Start Pairing");
+    expect(html).not.toContain("Add to cart");
     expect(html).toContain("bg-[#181512]");
     expect(html).toContain("Direct savings ₹60");
     expect(html).not.toContain("<audio");
@@ -295,7 +299,9 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     );
     expect(quickHtml).toContain('role="dialog"');
     expect(quickHtml).toContain("250g");
-    expect(quickHtml).toContain("500g");
+    expect(quickHtml).toContain("1 pack");
+    expect(quickHtml).toContain("2 packs");
+    expect(quickHtml).toContain("1 × 250g = 250g");
     expect(quickHtml).toContain("Add to cart");
     expect(quickHtml).not.toContain("backdrop-blur");
 

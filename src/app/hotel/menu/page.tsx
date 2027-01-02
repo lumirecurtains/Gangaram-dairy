@@ -7,7 +7,8 @@ import { useMerchant } from "@/lib/contexts/MerchantContext";
 import { showToast } from "@/lib/components/common/Toast";
 import { Modal } from "@/lib/components/common/Modal";
 import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
-import { validateMenuImageUrl } from "@/lib/hotel/menuValidation";
+import { validateMenuImageUrl, validateMenuMeasureUnit } from "@/lib/hotel/menuValidation";
+import { MEASURE_UNIT_MAX_LENGTH } from "@/lib/storefront/culinaryMetadata";
 import { Loader2, MenuSquare, Plus, Edit2, Trash2, Tag, ArrowRight, IndianRupee, Gift, Search, X } from "lucide-react";
 import { DATE_BOX_PRESETS } from "@/lib/together/togetherHelpers";
 
@@ -44,6 +45,7 @@ interface MenuItem {
   imageUrl: string;
   veg: boolean;
   sortOrder: number;
+  measureUnit?: string | null;
 }
 
 export default function MenuEditorPage() {
@@ -124,6 +126,11 @@ export default function MenuEditorPage() {
       return showToast(imageCheck.error, "error");
     }
 
+    const measureCheck = validateMenuMeasureUnit(editingItem.measureUnit ?? null);
+    if (!measureCheck.ok) {
+      return showToast(measureCheck.error, "error");
+    }
+
     const aggregatorPrice =
       editingItem.aggregatorPrice !== undefined &&
       editingItem.aggregatorPrice !== null &&
@@ -151,6 +158,7 @@ export default function MenuEditorPage() {
         veg: editingItem.veg ?? true,
         description: editingItem.description || "",
         imageUrl: imageCheck.data,
+        measureUnit: measureCheck.data,
       };
 
       const res = await fetch("/api/v1/hotel/menu", {
@@ -622,6 +630,24 @@ export default function MenuEditorPage() {
                 <label className="block text-xs font-semibold mb-1">Sort Order</label>
                 <input type="number" value={editingItem.sortOrder ?? 0} onChange={e => setEditingItem(p => ({...p, sortOrder: Number(e.target.value)}))} className="w-full p-2.5 rounded-lg border text-sm" style={{ background: "var(--bg)", borderColor: "var(--border)" }} />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="menu-measure-unit" className="block text-xs font-semibold mb-1">Selling Unit / Pack Size (Optional)</label>
+              <input
+                id="menu-measure-unit"
+                type="text"
+                maxLength={MEASURE_UNIT_MAX_LENGTH}
+                value={editingItem.measureUnit || ""}
+                onChange={e => setEditingItem(p => ({...p, measureUnit: e.target.value}))}
+                placeholder="e.g. 250g, 500ml, 1L, 2 pcs, 1 plate"
+                aria-describedby="menu-measure-unit-hint"
+                className="w-full p-2.5 rounded-lg border text-sm"
+                style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+              />
+              <p id="menu-measure-unit-hint" className="text-[11px] mt-1" style={{ color: "var(--text-secondary)" }}>
+                Leave blank for standard 1 item pricing, or specify one unit (g, kg, ml, L, pcs, plate, bowl, box).
+              </p>
             </div>
 
             <div>

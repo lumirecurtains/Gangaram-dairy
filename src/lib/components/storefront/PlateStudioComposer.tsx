@@ -14,6 +14,8 @@ import {
   Check,
   Minus,
   Package,
+  Plus,
+  RotateCcw,
   ShoppingBag,
 } from "lucide-react";
 import { useCart } from "@/lib/contexts";
@@ -41,10 +43,16 @@ import {
   type PackingZone,
 } from "@/lib/storefront/culinaryMetadata";
 import {
-  buildPackStepOptions,
   buildPairingTabs,
+  clearStudioDraft,
   computePlateSlotLayout,
+  formatPackMeasurementSummary,
   getBoxVesselVisual,
+  PLATE_MAX_CART_QTY,
+  readQuickAddDraft,
+  readStudioDraft,
+  validateCompositionCartBounds,
+  writeStudioDraft,
   type PlateCandidateItem,
   type PlatePairingTabKey,
 } from "@/lib/storefront/plateComposerHelpers";
@@ -116,13 +124,67 @@ export function PlateStudioComposer({
   const generationRef = useRef<number>(0);
   const sealedOnceRef = useRef<boolean>(false);
 
-  const [beat, setBeat] = useState<ComposerBeat>("pick_pack");
+  const initialDraftResolution = useMemo(() => {
+    const isHeroAvail = heroItem.isAvailable !== false;
+    const studioDraft = readStudioDraft({
+      merchantId,
+      itemId: heroItem.id,
+      isHeroAvailable: isHeroAvail,
+      allMenuItems,
+    });
+    const quickDraft = readQuickAddDraft({
+      merchantId,
+      itemId: heroItem.id,
+      isHeroAvailable: isHeroAvail,
+    });
+
+    if (studioDraft && quickDraft && quickDraft.updatedAtMs > studioDraft.updatedAtMs) {
+      return {
+        hasExistingStudioDraft: true,
+        beat: studioDraft.beat,
+        heroQty: quickDraft.selectedQty,
+        selectedPairings: studioDraft.selectedPairings,
+      };
+    }
+    if (studioDraft) {
+      return {
+        hasExistingStudioDraft: true,
+        beat: studioDraft.beat,
+        heroQty: studioDraft.heroQty,
+        selectedPairings: studioDraft.selectedPairings,
+      };
+    }
+    if (quickDraft) {
+      return {
+        hasExistingStudioDraft: false,
+        beat: "pick_pack" as const,
+        heroQty: quickDraft.selectedQty,
+        selectedPairings: {},
+      };
+    }
+    return {
+      hasExistingStudioDraft: false,
+      beat: "pick_pack" as const,
+      heroQty: 1,
+      selectedPairings: {},
+    };
+    // Hydrate once per composer mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const hasTouchedDraftRef = useRef<boolean>(
+    initialDraftResolution.hasExistingStudioDraft
+  );
+  const [beat, setBeat] = useState<ComposerBeat>(initialDraftResolution.beat);
   const isSealingRef = useRef<boolean>(false);
   isSealingRef.current = beat === "sealing";
-  const [heroQty, setHeroQty] = useState<number>(1);
+  const [heroQty, setHeroQty] = useState<number>(initialDraftResolution.heroQty);
   const [plateSlideDir, setPlateSlideDir] = useState<"left" | "right" | null>(null);
   const [plateSlideTick, setPlateSlideTick] = useState<number>(0);
-  const [selectedPairings, setSelectedPairings] = useState<Record<string, number>>({});
+  const [selectedPairings, setSelectedPairings] = useState<Record<string, number>>(
+    initialDraftResolution.selectedPairings
+  );
+  const [boundsAlertMessage, setBoundsAlertMessage] = useState<string | null>(null);
   const [lidClosed, setLidClosed] = useState<boolean>(false);
   const [boxLaunching, setBoxLaunching] = useState<boolean>(false);
   const [sheenX, setSheenX] = useState<number>(0);
@@ -181,7 +243,6 @@ export function PlateStudioComposer({
     };
   }, [clearTimers, handleSafeClose]);
 
-  const packSteps = useMemo(() => buildPackStepOptions(heroItem), [heroItem]);
   const pairingTabs = useMemo(
     () => buildPairingTabs(heroItem, allMenuItems),
     [heroItem, allMenuItems]
@@ -210,8 +271,16 @@ export function PlateStudioComposer({
     [heroItem.name, heroItem.measureUnit]
   );
 
-  const { cleanName: cleanHeroName, measureLabel: heroMeasureLabel } =
+  const { cleanName: cleanHeroName } =
     formatDisplayNameWithMeasure(heroItem.name, heroMeasure, heroQty);
+  const packSummary = useMemo(
+    () => formatPackMeasurementSummary(heroMeasure, heroQty),
+    [heroMeasure, heroQty]
+  );
+  const heroLineTotal = useMemo(
+    () => Math.round(heroItem.ourPrice * heroQty * 100) / 100,
+    [heroItem.ourPrice, heroQty]
+  );
 
   const itemById = useMemo(() => {
     const map = new Map<string, PlateComposerItem>();
@@ -306,24 +375,56 @@ export function PlateStudioComposer({
     [merchantName, packingMode]
   );
 
-  const activePackIdx = Math.max(
-    0,
-    packSteps.findIndex((step) => step.qty === heroQty)
-  );
-  const prevPeekStep = activePackIdx > 0 ? packSteps[activePackIdx - 1] : null;
-  const nextPeekStep =
-    activePackIdx < packSteps.length - 1 ? packSteps[activePackIdx + 1] : null;
+  const prevPeekQty = heroQty > 1 ? heroQty - 1 : null;
+  const nextPeekQty = heroQty < MAX_CART_ITEM_QTY ? heroQty + 1 : null;
 
+  const hasKnownCartMerchant =
+    typeof cartMerchantId === "string" && cartMerchantId.trim().length > 0;
+  const hasExistingCartItems = Array.isArray(cartItems) && cartItems.length > 0;
   const isCrossBranchCart =
-    Array.isArray(cartItems) &&
-    cartItems.length > 0 &&
-    cartMerchantId !== null &&
-    cartMerchantId !== undefined &&
-    cartMerchantId !== merchantId;
+    hasExistingCartItems && hasKnownCartMerchant && cartMerchantId !== merchantId;
+
+  const compositionBounds = useMemo(
+    () =>
+      validateCompositionCartBounds({
+        existingCartItems: Array.isArray(cartItems) ? cartItems : [],
+        existingCartMerchantId: cartMerchantId,
+        targetMerchantId: merchantId,
+        compositionItems: batchCartItems,
+        maxItemQty: MAX_CART_ITEM_QTY,
+        maxDistinctItems: MAX_CART_DISTINCT_ITEMS,
+      }),
+    [batchCartItems, cartItems, cartMerchantId, merchantId]
+  );
+
+  useEffect(() => {
+    if (compositionBounds.ok) {
+      setBoundsAlertMessage(null);
+    } else {
+      setBoundsAlertMessage(compositionBounds.message);
+    }
+  }, [compositionBounds]);
+
+  useEffect(() => {
+    if (
+      !hasTouchedDraftRef.current ||
+      beat === "sealing" ||
+      heroItem.isAvailable === false
+    ) {
+      return;
+    }
+    writeStudioDraft({
+      merchantId,
+      itemId: heroItem.id,
+      beat: beat === "pairings" ? "pairings" : "pick_pack",
+      heroQty,
+      selectedPairings,
+    });
+  }, [beat, heroItem.id, heroItem.isAvailable, heroQty, merchantId, selectedPairings]);
 
   const distinctItemIdSet = useMemo(() => {
     const set = new Set<string>();
-    if (Array.isArray(cartItems) && !isCrossBranchCart) {
+    if (hasExistingCartItems && !isCrossBranchCart) {
       for (const item of cartItems) {
         if (item.itemId) set.add(item.itemId);
       }
@@ -333,11 +434,19 @@ export function PlateStudioComposer({
       if (qty > 0) set.add(id);
     }
     return set;
-  }, [cartItems, heroItem.id, isCrossBranchCart, selectedPairings]);
+  }, [cartItems, hasExistingCartItems, heroItem.id, isCrossBranchCart, selectedPairings]);
 
   const handleSelectPackQty = useCallback(
-    (nextQty: number) => {
+    (nextRawQty: number) => {
+      const nextQty = Math.max(
+        1,
+        Math.min(
+          PLATE_MAX_CART_QTY,
+          Number.isFinite(nextRawQty) ? Math.floor(nextRawQty) : 1
+        )
+      );
       if (nextQty === heroQty) return;
+      hasTouchedDraftRef.current = true;
       if (allowMotion) {
         setPlateSlideDir(nextQty > heroQty ? "right" : "left");
         setPlateSlideTick((t) => t + 1);
@@ -348,11 +457,31 @@ export function PlateStudioComposer({
     [allowMotion, heroQty]
   );
 
+  const handleEnterPairings = useCallback(() => {
+    if (heroItem.isAvailable === false) return;
+    hasTouchedDraftRef.current = true;
+    safeVibrate(allowMotion);
+    setBeat("pairings");
+  }, [allowMotion, heroItem.isAvailable]);
+
+  const handleResetComposition = useCallback(() => {
+    hasTouchedDraftRef.current = false;
+    clearStudioDraft(merchantId, heroItem.id);
+    setHeroQty(1);
+    setSelectedPairings({});
+    setBeat("pick_pack");
+    setBoundsAlertMessage(null);
+  }, [heroItem.id, merchantId]);
+
   const handleIncrementPairing = useCallback(
     (itemId: string) => {
       setSelectedPairings((prev) => {
         const currentQty = prev[itemId] ?? 0;
         if (currentQty >= MAX_CART_ITEM_QTY) return prev;
+
+        if (hasExistingCartItems && !hasKnownCartMerchant) {
+          return prev;
+        }
 
         if (
           currentQty === 0 &&
@@ -362,11 +491,30 @@ export function PlateStudioComposer({
           return prev;
         }
 
+        if (!isCrossBranchCart) {
+          const cartQty = Array.isArray(cartItems)
+            ? cartItems
+                .filter((i) => i.itemId === itemId)
+                .reduce((s, i) => s + i.qty, 0)
+            : 0;
+          if (cartQty + currentQty + 1 > MAX_CART_ITEM_QTY) {
+            return prev;
+          }
+        }
+
+        hasTouchedDraftRef.current = true;
         safeVibrate(allowMotion);
         return { ...prev, [itemId]: Math.min(MAX_CART_ITEM_QTY, currentQty + 1) };
       });
     },
-    [allowMotion, distinctItemIdSet]
+    [
+      allowMotion,
+      cartItems,
+      distinctItemIdSet,
+      hasExistingCartItems,
+      hasKnownCartMerchant,
+      isCrossBranchCart,
+    ]
   );
 
   const handleDecrementPairing = useCallback(
@@ -374,6 +522,7 @@ export function PlateStudioComposer({
       setSelectedPairings((prev) => {
         const currentQty = prev[itemId] ?? 0;
         if (currentQty <= 0) return prev;
+        hasTouchedDraftRef.current = true;
         safeVibrate(allowMotion);
         if (currentQty === 1) {
           const next = { ...prev };
@@ -415,8 +564,24 @@ export function PlateStudioComposer({
       return;
     }
 
+    const preAddBounds = validateCompositionCartBounds({
+      existingCartItems: Array.isArray(cartItems) ? cartItems : [],
+      existingCartMerchantId: cartMerchantId,
+      targetMerchantId: merchantId,
+      compositionItems: batchCartItems,
+      maxItemQty: MAX_CART_ITEM_QTY,
+      maxDistinctItems: MAX_CART_DISTINCT_ITEMS,
+    });
+    if (!preAddBounds.ok) {
+      setBoundsAlertMessage(preAddBounds.message);
+      return;
+    }
+
     if (sealedOnceRef.current) return;
     sealedOnceRef.current = true;
+
+    hasTouchedDraftRef.current = false;
+    clearStudioDraft(merchantId, heroItem.id);
 
     // Cross-branch guard: delegate cleanly to global MerchantSwitchModal without fake island
     if (isCrossBranchCart) {
@@ -470,10 +635,13 @@ export function PlateStudioComposer({
     allowCinema,
     allowMotion,
     batchCartItems,
+    cartItems,
+    cartMerchantId,
     cleanHeroName,
     clearTimers,
     extraCount,
     handleSafeClose,
+    heroItem.id,
     heroItem.isAvailable,
     isCrossBranchCart,
     merchantId,
@@ -499,21 +667,13 @@ export function PlateStudioComposer({
 
   const headerTitle =
     beat === "pick_pack"
-      ? heroMeasure.kind === "weight_g"
-        ? "Pick your pack"
-        : "Pick your plate"
+      ? "Dish Selection"
       : beat === "pairings"
         ? cleanHeroName
         : `Sealing ${vessel.shortLabel}`;
 
-  const finalCtaLabel =
-    heroItem.isAvailable === false
-      ? "Currently Unavailable"
-      : orderingDisabled
-        ? "Select Location to Order"
-        : beat === "sealing"
-          ? "Packing your box..."
-          : "Add to cart";
+  const isModifiedComposition =
+    heroQty > 1 || beat === "pairings" || extraCount > 0;
 
   return (
     <div
@@ -615,11 +775,11 @@ export function PlateStudioComposer({
             <div className="flex flex-col items-center w-full max-w-[310px] sm:max-w-[360px]">
               <div className="relative w-full aspect-square flex items-center justify-center">
                 {/* Gear 2+ Left/Right Peeking Porcelain Plates (visible on mobile + desktop like video_1.mp4 00:05) */}
-                {allowMotion && beat === "pick_pack" && prevPeekStep && (
+                {allowMotion && beat === "pick_pack" && prevPeekQty !== null && (
                   <button
                     type="button"
-                    onClick={() => handleSelectPackQty(prevPeekStep.qty)}
-                    aria-label={`Select ${prevPeekStep.label}`}
+                    onClick={() => handleSelectPackQty(prevPeekQty)}
+                    aria-label={`Select ${prevPeekQty} ${prevPeekQty === 1 ? "pack" : "packs"}`}
                     className="flex absolute -left-12 sm:-left-20 w-20 h-20 sm:w-24 sm:h-24 rounded-full items-center justify-center opacity-55 hover:opacity-85 transition-opacity"
                   >
                     <Image
@@ -635,11 +795,11 @@ export function PlateStudioComposer({
                     />
                   </button>
                 )}
-                {allowMotion && beat === "pick_pack" && nextPeekStep && (
+                {allowMotion && beat === "pick_pack" && nextPeekQty !== null && (
                   <button
                     type="button"
-                    onClick={() => handleSelectPackQty(nextPeekStep.qty)}
-                    aria-label={`Select ${nextPeekStep.label}`}
+                    onClick={() => handleSelectPackQty(nextPeekQty)}
+                    aria-label={`Select ${nextPeekQty} ${nextPeekQty === 1 ? "pack" : "packs"}`}
                     className="flex absolute -right-12 sm:-right-20 w-20 h-20 sm:w-24 sm:h-24 rounded-full items-center justify-center opacity-55 hover:opacity-85 transition-opacity"
                   >
                     <Image
@@ -992,53 +1152,133 @@ export function PlateStudioComposer({
                 <RollingNumber value={batchTotal} prefix="₹" />
               </p>
 
-              {beat !== "pick_pack" && (
-                <p
-                  className="text-xs font-medium"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  {heroMeasureLabel}
-                  {heroItem.description ? ` · ${heroItem.description}` : ""}
-                </p>
+              <p
+                className="text-xs font-semibold tabular-nums"
+                style={{ color: "var(--text)" }}
+              >
+                {packSummary.equationLabel}
+              </p>
+
+              <p
+                className="text-xs font-medium tabular-nums"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                ₹{heroItem.ourPrice} per pack × {heroQty} = ₹{heroLineTotal}
+                {beat !== "pick_pack" && heroItem.description ? ` · ${heroItem.description}` : ""}
+              </p>
+
+              {beat !== "sealing" && isModifiedComposition && (
+                <div className="pt-1 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={handleResetComposition}
+                    aria-label="Reset plate selections"
+                    className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-full text-xs font-semibold border hover:opacity-85"
+                    style={{
+                      background: "var(--bg)",
+                      borderColor: "var(--border)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Reset
+                  </button>
+                </div>
               )}
             </div>
 
             {beat === "pick_pack" && (
-              <div className="grid grid-cols-4 gap-2.5 pt-1">
-                {packSteps.map((step) => {
-                  const isSelected = step.qty === heroQty;
-                  return (
+              <div className="space-y-3.5 pt-1">
+                {/* Honest Selling Unit Row (never fabricated variants) */}
+                <div
+                  className="rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2"
+                  style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                >
+                  <span
+                    className="text-xs font-medium"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {heroMeasure.kind === "count" ? "Standard serving" : "Selling unit"}
+                  </span>
+                  <span className="text-sm font-bold tabular-nums">
+                    {packSummary.unitDisplay}
+                  </span>
+                </div>
+
+                {/* Independent Pack Quantity Stepper (1..99) */}
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wide" style={{ color: "var(--text-secondary)" }}>
+                      Pack quantity
+                    </p>
+                    <p className="text-[11px] tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                      {packSummary.packLabel} selected
+                    </p>
+                  </div>
+                  <div
+                    className="inline-flex items-center gap-1 rounded-full border p-1"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  >
                     <button
-                      key={step.qty}
                       type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => handleSelectPackQty(step.qty)}
-                      className="flex flex-col items-center gap-1.5 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] rounded-2xl transition-transform active:scale-95"
+                      disabled={heroQty <= 1}
+                      onClick={() => handleSelectPackQty(heroQty - 1)}
+                      aria-label="Decrease pack quantity"
+                      className="inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface)] border border-[var(--border)] disabled:opacity-40"
                     >
-                      <span
-                        className={`w-full aspect-square max-w-[68px] rounded-2xl flex flex-col items-center justify-center px-1 transition-all ${
-                          isSelected
-                            ? "border-2 border-[#181512] dark:border-white shadow-xs"
-                            : "border border-transparent"
-                        }`}
+                      <Minus className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <span
+                      className="min-w-[40px] text-center text-sm font-bold tabular-nums"
+                      aria-live="polite"
+                    >
+                      {heroQty}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={heroQty >= MAX_CART_ITEM_QTY}
+                      onClick={() => handleSelectPackQty(heroQty + 1)}
+                      aria-label="Increase pack quantity"
+                      className="inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#181512] dark:bg-[var(--primary-fill)] text-white disabled:opacity-40"
+                    >
+                      <Plus className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Explicit Pack Quick-Picks [1, 2, 3, 4] */}
+                <div className="grid grid-cols-4 gap-2">
+                  {[1, 2, 3, 4].map((packCount) => {
+                    const isSelected = packCount === heroQty;
+                    const label = packCount === 1 ? "1 pack" : `${packCount} packs`;
+                    const stepPrice = Math.round(heroItem.ourPrice * packCount * 100) / 100;
+                    return (
+                      <button
+                        key={packCount}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => handleSelectPackQty(packCount)}
+                        className="flex flex-col items-center justify-center min-h-[54px] rounded-2xl px-1.5 py-2 border transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
                         style={{
                           background: isSelected ? "var(--surface)" : "var(--bg)",
+                          borderColor: isSelected ? "#181512" : "var(--border)",
+                          borderWidth: isSelected ? "2px" : "1px",
                           color: "var(--text)",
                         }}
                       >
-                        <span className="text-xs sm:text-sm font-bold tabular-nums leading-tight">
-                          {step.label}
+                        <span className="text-xs font-bold tabular-nums leading-tight">
+                          {label}
                         </span>
                         <span
                           className="text-[11px] font-medium tabular-nums mt-0.5"
                           style={{ color: "var(--text-secondary)" }}
                         >
-                          ₹{step.totalPrice}
+                          ₹{stepPrice}
                         </span>
-                      </span>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -1089,7 +1329,20 @@ export function PlateStudioComposer({
                 </div>
 
                 {/* Horizontal Circular Pairing Carousel (exact video_1.mp4 00:09.5-00:18.5) */}
-                {!activeTab || activeTab.items.length === 0 ? (
+                {!hasPairings ? (
+                  <p
+                    className="text-xs sm:text-sm py-5 px-4 text-center rounded-2xl border"
+                    style={{
+                      background: "var(--bg)",
+                      borderColor: "var(--border)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    No extra pairings are available for this branch right now — tap{" "}
+                    {orderingDisabled ? "Select Location to Order" : "Add to cart"}{" "}
+                    below to pack your selection.
+                  </p>
+                ) : !activeTab || activeTab.items.length === 0 ? (
                   <p
                     className="text-xs sm:text-sm py-5 text-center rounded-2xl border"
                     style={{
@@ -1098,7 +1351,7 @@ export function PlateStudioComposer({
                       color: "var(--text-secondary)",
                     }}
                   >
-                    No extra items in this tab — tap Add to cart to seal your box.
+                    No extra items in this tab — switch tabs or tap Add to cart.
                   </p>
                 ) : (
                   <div className="flex items-start gap-3 overflow-x-auto pb-2 pt-1.5 scrollbar-none">
@@ -1224,6 +1477,20 @@ export function PlateStudioComposer({
             className="px-5 pt-2.5 pb-[max(16px,env(safe-area-inset-bottom))] space-y-1.5 flex-shrink-0"
             style={{ background: "var(--surface)" }}
           >
+            {boundsAlertMessage && (
+              <div
+                role="alert"
+                className="rounded-2xl px-3.5 py-2.5 text-xs font-semibold border"
+                style={{
+                  background: "var(--error-light)",
+                  borderColor: "var(--error)",
+                  color: "var(--error)",
+                }}
+              >
+                {boundsAlertMessage}
+              </div>
+            )}
+
             {batchDirectSavings > 0 && (
               <p
                 className="text-center text-xs font-semibold tabular-nums"
@@ -1233,13 +1500,17 @@ export function PlateStudioComposer({
               </p>
             )}
 
-            {/* Single persistent CTA button across beats so useFocusTrap cached lastElement never breaks */}
+            {/* Single persistent CTA button across beats: Dish Selection -> "Start Pairing"; Pairing -> "Add to cart" */}
             <button
               type="button"
-              disabled={heroItem.isAvailable === false || beat === "sealing"}
+              disabled={
+                heroItem.isAvailable === false ||
+                beat === "sealing" ||
+                (beat === "pairings" && !orderingDisabled && !compositionBounds.ok)
+              }
               onClick={() => {
-                if (beat === "pick_pack" && hasPairings) {
-                  setBeat("pairings");
+                if (beat === "pick_pack") {
+                  handleEnterPairings();
                 } else {
                   handleSealAndAdd();
                 }
@@ -1249,17 +1520,20 @@ export function PlateStudioComposer({
               <span>
                 {heroItem.isAvailable === false
                   ? "Currently Unavailable"
-                  : beat === "pick_pack" && hasPairings
-                    ? orderingDisabled
-                      ? "Explore Pairings"
-                      : "Add to cart"
-                    : finalCtaLabel}
+                  : beat === "pick_pack"
+                    ? "Start Pairing"
+                    : orderingDisabled
+                      ? "Select Location to Order"
+                      : beat === "sealing"
+                        ? "Packing your box..."
+                        : "Add to cart"}
               </span>
-              {!orderingDisabled && heroItem.isAvailable !== false && (
-                <span className="text-white/90 tabular-nums font-medium">
-                  <RollingNumber value={batchTotal} prefix="₹" />
-                </span>
-              )}
+              {(!orderingDisabled || beat === "pick_pack") &&
+                heroItem.isAvailable !== false && (
+                  <span className="text-white/90 tabular-nums font-medium">
+                    <RollingNumber value={batchTotal} prefix="₹" />
+                  </span>
+                )}
             </button>
           </div>
         </div>

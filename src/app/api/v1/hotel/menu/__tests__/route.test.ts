@@ -89,6 +89,7 @@ import {
   generateSafeMenuItemSlug,
   validateCreateMenuItem,
   validateMenuImageUrl,
+  validateMenuMeasureUnit,
   validateUpdateMenuItem,
 } from "@/lib/hotel/menuValidation";
 import { GET, POST } from "../route";
@@ -172,6 +173,54 @@ describe("Hotel Menu Direct Validator Unit Tests", () => {
       ok: true,
       data: { ourPrice: 250, baseCost: 100, hotelProfit: 150 },
     });
+  });
+
+  it("enforces explicit measureUnit create vs update property-presence semantics", () => {
+    expect(validateMenuMeasureUnit(undefined)).toEqual({ ok: true, data: null });
+    expect(validateMenuMeasureUnit("   ")).toEqual({ ok: true, data: null });
+    expect(validateMenuMeasureUnit(" 250 gm ")).toEqual({ ok: true, data: "250g" });
+    expect(validateMenuMeasureUnit("1 ltr")).toEqual({ ok: true, data: "1L" });
+    expect(validateMenuMeasureUnit("2 pieces")).toEqual({ ok: true, data: "2 pcs" });
+    expect(validateMenuMeasureUnit("0g").ok).toBe(false);
+    expect(validateMenuMeasureUnit("handful").ok).toBe(false);
+    expect(validateMenuMeasureUnit("1.5 pcs").ok).toBe(false);
+    expect(validateMenuMeasureUnit("1234567890123456789012345").ok).toBe(false);
+
+    // Create without measureUnit -> null; with valid measureUnit -> canonical value
+    const createdLegacy = validateCreateMenuItem({
+      name: "Plain Curry",
+      category: "Mains",
+      ourPrice: 180,
+      baseCost: 80,
+    });
+    expect(createdLegacy.ok).toBe(true);
+    if (createdLegacy.ok) {
+      expect(createdLegacy.data.measureUnit).toBeNull();
+    }
+
+    // Update omitting measureUnit -> property NOT set on update payload
+    const omittedUpdate = validateUpdateMenuItem({ isAvailable: true });
+    expect(omittedUpdate.ok).toBe(true);
+    if (omittedUpdate.ok) {
+      expect("measureUnit" in omittedUpdate.data).toBe(false);
+    }
+
+    // Explicit null or blank clears to null
+    expect(validateUpdateMenuItem({ measureUnit: null })).toEqual({
+      ok: true,
+      data: { measureUnit: null },
+    });
+    expect(validateUpdateMenuItem({ measureUnit: "   " })).toEqual({
+      ok: true,
+      data: { measureUnit: null },
+    });
+
+    // Valid update sets canonical string; invalid rejects
+    expect(validateUpdateMenuItem({ measureUnit: "500 ml" })).toEqual({
+      ok: true,
+      data: { measureUnit: "500ml" },
+    });
+    expect(validateUpdateMenuItem({ measureUnit: "bad-unit" }).ok).toBe(false);
   });
 });
 

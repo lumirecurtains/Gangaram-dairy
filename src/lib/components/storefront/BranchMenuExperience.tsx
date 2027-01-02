@@ -43,6 +43,7 @@ import {
   type PlatformLayoutDefaults,
 } from "@/lib/storefront/storefrontHelpers";
 import { type PackingZone } from "@/lib/storefront/culinaryMetadata";
+import { clearBranchPlateDrafts } from "@/lib/storefront/plateComposerHelpers";
 import type { PlateSealConfirmPayload } from "@/lib/components/storefront/PlateStudioComposer";
 
 function CalmPorcelainLoadingOverlay() {
@@ -186,6 +187,7 @@ export function BranchMenuExperience({
   const lastReconnectEpochRef = useRef<number>(reconnectEpoch);
   const topIslandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastInspectItemIdRef = useRef<string | null>(null);
+  const prevBranchMerchantIdRef = useRef<string>(merchantId);
 
   useEffect(() => {
     return () => {
@@ -194,8 +196,14 @@ export function BranchMenuExperience({
     };
   }, []);
 
-  // Reset UI filters cleanly when switching branch
+  // Reset UI filters and clear ONLY outgoing branch plate drafts cleanly when switching branch
   useEffect(() => {
+    const prevMerchantId = prevBranchMerchantIdRef.current;
+    if (prevMerchantId && prevMerchantId !== merchantId) {
+      clearBranchPlateDrafts(prevMerchantId);
+    }
+    prevBranchMerchantIdRef.current = merchantId;
+
     setSelectedCategory(null);
     setSearchQuery("");
     setDietaryFilter("all");
