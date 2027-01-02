@@ -129,8 +129,6 @@ export function FeaturedSection({
                     veg={item.veg}
                     merchantId={merchantId}
                     merchantName={merchantName}
-                    baseCost={item.baseCost}
-                    hotelProfit={item.hotelProfit}
                     isAvailable={item.isAvailable}
                     badgeLabel={badgeLabel}
                     variant="vertical"

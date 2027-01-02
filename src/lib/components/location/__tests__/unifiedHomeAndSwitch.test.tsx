@@ -333,8 +333,6 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
         veg: true,
         merchantId: "branch-a",
         merchantName: "Gangaram Begusarai",
-        baseCost: 40,
-        hotelProfit: 50,
         orderingDisabled: true,
         onBlockedAdd: vi.fn(),
       })
@@ -408,8 +406,6 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
         category: "Dairy",
         ourPrice: 220, // Price increased from 200 -> 220!
         aggregatorPrice: 260,
-        baseCost: 130,
-        hotelProfit: 90,
         isAvailable: true,
         veg: true,
       },
@@ -419,8 +415,6 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
         category: "Sweets",
         ourPrice: 120,
         aggregatorPrice: 150,
-        baseCost: 70,
-        hotelProfit: 50,
         isAvailable: false, // Out of stock at Branch B!
         veg: true,
       },
@@ -717,5 +711,53 @@ describe("Batch 5 — Unified Homepage (D3), Location Picker, D4 Cart Branch Swi
       })
     );
     expect(slugErrorHtml).toContain("Restaurant not found");
+  });
+
+  it("SPG-2B: orchestrateLocationSelection defaults to fetchPublicBranchMenu and leaves cart/location unchanged on API failure", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: "Unable to load menu right now",
+            code: "INTERNAL_ERROR",
+          }),
+          { status: 500 }
+        )
+      );
+
+    const commitLocation = vi.fn();
+    const stageBranchSwitch = vi.fn();
+    const queueCartSwitch = vi.fn();
+
+    try {
+      await expect(
+        orchestrateLocationSelection({
+          candidateLocation: LOC_B,
+          cartItems: CART_ITEMS_BRANCH_A,
+          cartMerchantId: "branch-a",
+          resolveLocationFn: async () => ({
+            status: "serviceable",
+            serviceable: true,
+            branch: BRANCH_B,
+            reason: null,
+            resolvedAtMs: 5000,
+          }),
+          commitLocation,
+          stageBranchSwitch,
+          queueCartSwitch,
+        })
+      ).rejects.toThrow("Unable to load menu right now");
+
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/v1/storefronts/branch-b/menu",
+        expect.objectContaining({ method: "GET", cache: "no-store" })
+      );
+      expect(commitLocation).not.toHaveBeenCalled();
+      expect(stageBranchSwitch).not.toHaveBeenCalled();
+      expect(queueCartSwitch).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

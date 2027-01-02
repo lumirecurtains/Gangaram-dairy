@@ -20,8 +20,6 @@ export interface MenuItemCardProps {
   veg: boolean;
   merchantId: string;
   merchantName: string;
-  baseCost?: number;
-  hotelProfit?: number;
   isAvailable?: boolean;
   isHighlighted?: boolean;
   badgeLabel?: string | null;

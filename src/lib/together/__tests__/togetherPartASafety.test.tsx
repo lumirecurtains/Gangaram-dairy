@@ -140,17 +140,29 @@ describe("Part A — TWP-001, TWP-002 & TWP-008 Together & Room Checkout Safety"
     expect(source).toContain("revalidateOrderItemsForReorder");
     expect(source).toContain('storefrontData.onboardingStatus !== "LIVE" || storefrontData.isOnline !== true');
     expect(source).toContain('"reorder"');
+    expect(source).toContain("fetchPublicBranchMenu");
+    expect(source).toContain("menuError");
+    expect(source).toContain("menuReloadSeq");
+    expect(source).toContain("AbortController");
+    expect(source).not.toContain("/menus");
+    expect(source).not.toContain("baseCost");
+    expect(source).not.toContain("hotelProfit");
     expect(source).toContain('key={`${r.itemId || r.name}-${idx}`}');
     expect(source).not.toContain("replaceCart(");
   });
 
-  it("verifies /together/room/[roomId]/page.tsx surfaces menuError+Retry, blocks checkout on failed menu, and uses room_checkout without roomFallback", () => {
+  it("verifies /together/room/[roomId]/page.tsx surfaces menuError+Retry, blocks checkout on failed menu, uses fetchPublicBranchMenu without baseCost/hotelProfit, and uses room_checkout without roomFallback", () => {
     const source = fs.readFileSync(
       path.join(process.cwd(), "src/app/together/room/[roomId]/page.tsx"),
       "utf8"
     );
 
     expect(source).toContain("menuError");
+    expect(source).toContain("fetchPublicBranchMenu");
+    expect(source).toContain("AbortController");
+    expect(source).not.toContain('"menus"');
+    expect(source).not.toContain("baseCost");
+    expect(source).not.toContain("hotelProfit");
     expect(source).toContain("Retry Menu Load");
     expect(source).toContain("loadingMenu ||");
     expect(source).toContain("Boolean(menuError)");

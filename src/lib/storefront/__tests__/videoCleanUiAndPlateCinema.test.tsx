@@ -517,7 +517,7 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     expect(dockHtml).not.toContain("text-[10px]");
   });
 
-  it("BranchMenuExperience & globals.css enforce lazy loading with loading fallback, 2-col mobile grid, 3 onSnapshot calls, zero clutter & clean reduced-motion", () => {
+  it("BranchMenuExperience & globals.css enforce lazy loading with loading fallback, 2-col mobile grid, storefront-only onSnapshot calls, zero clutter & clean reduced-motion", () => {
     const branchSrc = fs.readFileSync(
       path.resolve(
         process.cwd(),
@@ -530,7 +530,8 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     expect(branchSrc).toContain("QuickAddSheet");
     expect(branchSrc).toContain("grid-cols-2");
     expect(branchSrc).toContain("top-island-enter");
-    expect((branchSrc.match(/\bonSnapshot\s*\(/g) ?? []).length).toBe(3);
+    expect((branchSrc.match(/\bonSnapshot\s*\(/g) ?? []).length).toBe(2);
+    expect(branchSrc).toContain("fetchPublicBranchMenu");
     expect(branchSrc).not.toContain("<HeroBanner");
     expect(branchSrc).not.toContain("<PriceComparison");
     expect(branchSrc).not.toContain("TasteCompass");
@@ -580,15 +581,41 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
     }
   });
 
-  it("SPG-2A: MenuItemCard, QuickAddSheet, and PlateStudioComposer never write baseCost or hotelProfit into cart payloads", () => {
+  it("SPG-2A & SPG-2B: customer components & DTOs contain zero baseCost/hotelProfit properties or cart payloads", () => {
     for (const rel of [
       "src/lib/components/menu/MenuItemCard.tsx",
       "src/lib/components/storefront/QuickAddSheet.tsx",
       "src/lib/components/storefront/PlateStudioComposer.tsx",
+      "src/lib/components/storefront/BranchMenuExperience.tsx",
+      "src/lib/components/storefront/FeaturedSection.tsx",
+      "src/lib/order/reorderHelpers.ts",
     ]) {
       const src = fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
-      expect(src, rel).not.toMatch(/\bbaseCost\s*:/);
-      expect(src, rel).not.toMatch(/\bhotelProfit\s*:/);
+      expect(src, rel).not.toContain("baseCost");
+      expect(src, rel).not.toContain("hotelProfit");
     }
+
+    const cartSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/lib/contexts/CartContext.tsx"),
+      "utf8"
+    );
+    const cartItemBlock = cartSrc.slice(
+      cartSrc.indexOf("export interface CartItem"),
+      cartSrc.indexOf("export type MerchantSwitchSource")
+    );
+    expect(cartItemBlock).not.toContain("baseCost");
+    expect(cartItemBlock).not.toContain("hotelProfit");
+    expect(cartSrc).not.toMatch(/\b(?:baseCost|hotelProfit)\s*:/);
+
+    const togetherHelpersSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/lib/together/togetherHelpers.ts"),
+      "utf8"
+    );
+    const ifaceBlock = togetherHelpersSrc.slice(
+      togetherHelpersSrc.indexOf("export interface TogetherMenuItem"),
+      togetherHelpersSrc.indexOf("export type CravingKey")
+    );
+    expect(ifaceBlock).not.toContain("baseCost");
+    expect(ifaceBlock).not.toContain("hotelProfit");
   });
 });

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { collection, doc, getDoc, getDocs } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import {
   IndianRupee,
@@ -22,7 +22,10 @@ import type { Order } from "@/lib/firestoreSchema";
 import { useCart } from "@/lib/contexts/CartContext";
 import { useLocation } from "@/lib/contexts";
 import { isOrderArchivable } from "@/lib/order/orderCleanupHelpers";
-import type { TogetherMenuItem } from "@/lib/together/togetherHelpers";
+import {
+  fetchPublicBranchMenu,
+  PublicMenuFetchError,
+} from "@/lib/storefront/publicMenuClient";
 import {
   checkReorderBranchCompatibility,
   formatReorderFeedback,
@@ -74,15 +77,10 @@ export function CustomerOrderCard({ order, onHide, index = 0 }: CustomerOrderCar
     setReordering(true);
     try {
       const db = getFirebaseFirestore();
-      const [menuSnap, storefrontSnap] = await Promise.all([
-        getDocs(collection(db, `merchants/${order.merchantId}/menus`)),
+      const [liveMenu, storefrontSnap] = await Promise.all([
+        fetchPublicBranchMenu(order.merchantId),
         getDoc(doc(db, "storefronts", order.merchantId)),
       ]);
-
-      const liveMenu: TogetherMenuItem[] = menuSnap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<TogetherMenuItem, "id">),
-      }));
 
       const rawMerchantName = storefrontSnap.exists()
         ? storefrontSnap.data()?.name
@@ -123,7 +121,11 @@ export function CustomerOrderCard({ order, onHide, index = 0 }: CustomerOrderCar
       }
     } catch (err) {
       console.error("Failed to revalidate reorder:", err);
-      showToast("This restaurant is currently unavailable for reorder.", "error");
+      if (err instanceof PublicMenuFetchError && err.status !== 404 && err.retryable) {
+        showToast("Unable to verify live menu right now. Please try again.", "error");
+      } else {
+        showToast("This restaurant is currently unavailable for reorder.", "error");
+      }
     } finally {
       setReordering(false);
     }

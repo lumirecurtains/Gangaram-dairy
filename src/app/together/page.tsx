@@ -40,6 +40,10 @@ const LocationPickerModal = dynamic(
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
 import type { Order } from "@/lib/firestoreSchema";
 import {
+  fetchPublicBranchMenu,
+  PublicMenuFetchError,
+} from "@/lib/storefront/publicMenuClient";
+import {
   CRAVING_OPTIONS,
   buildOppositeCravingPair,
   buildSplitWhatsAppShare,
@@ -98,6 +102,8 @@ export default function TogetherPage() {
   const [menuItems, setMenuItems] = useState<TogetherMenuItem[]>([]);
   const [loadingStorefronts, setLoadingStorefronts] = useState(true);
   const [loadingMenu, setLoadingMenu] = useState(false);
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const [menuReloadSeq, setMenuReloadSeq] = useState(0);
 
   // Opposite-Craving Builder state
   const [personACraving, setPersonACraving] = useState<CravingKey>("spicy");
@@ -275,36 +281,46 @@ export default function TogetherPage() {
     return false;
   }, [orderingEligibility]);
 
-  // Load selected merchant's live menu once when selection changes
+  // Load selected merchant's live public menu once when selection changes
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     if (!selectedMerchantId) {
       setMenuItems([]);
+      setMenuError(null);
       return;
     }
     const loadMenu = async () => {
       setLoadingMenu(true);
+      setMenuError(null);
       try {
-        const db = getFirebaseFirestore();
-        const snap = await getDocs(collection(db, `merchants/${selectedMerchantId}/menus`));
-        if (!active) return;
-        const items = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<TogetherMenuItem, "id">) }))
+        const rawItems = await fetchPublicBranchMenu(selectedMerchantId, {
+          signal: controller.signal,
+        });
+        if (!active || controller.signal.aborted) return;
+        const items = rawItems
           .filter((item) => item.isAvailable === true && Number.isFinite(item.ourPrice) && item.ourPrice > 0)
           .sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
         setMenuItems(items);
       } catch (err) {
+        if (!active || controller.signal.aborted || (err instanceof PublicMenuFetchError && err.code === "ABORTED")) {
+          return;
+        }
         console.error("Failed to load restaurant menu for /together:", err);
-        if (active) setMenuItems([]);
+        setMenuItems([]);
+        setMenuError("Could not load restaurant menu. Please try again.");
       } finally {
-        if (active) setLoadingMenu(false);
+        if (active && !controller.signal.aborted) {
+          setLoadingMenu(false);
+        }
       }
     };
     void loadMenu();
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [selectedMerchantId]);
+  }, [selectedMerchantId, menuReloadSeq]);
 
   // Load signed-in customer's recent orders once for Replay Our Date
   useEffect(() => {
@@ -348,14 +364,11 @@ export default function TogetherPage() {
   );
 
   const toTogetherCartItem = useCallback((item: TogetherMenuItem) => {
-    const baseCost = Number(item.baseCost ?? 0);
     return {
       itemId: item.id,
       name: item.name,
       ourPrice: item.ourPrice,
       aggregatorPrice: item.aggregatorPrice ?? null,
-      baseCost,
-      hotelProfit: Number(item.hotelProfit ?? item.ourPrice - baseCost),
       qty: 1,
       imageUrl: item.imageUrl,
       veg: item.veg,
@@ -519,9 +532,9 @@ export default function TogetherPage() {
     setLastReplayReport(null);
     try {
       const db = getFirebaseFirestore();
-      const [storefrontSnap, menuSnap] = await Promise.all([
+      const [storefrontSnap, liveMenu] = await Promise.all([
         getDoc(doc(db, "storefronts", order.merchantId)),
-        getDocs(collection(db, `merchants/${order.merchantId}/menus`)),
+        fetchPublicBranchMenu(order.merchantId),
       ]);
 
       if (!storefrontSnap.exists()) {
@@ -540,11 +553,6 @@ export default function TogetherPage() {
         showToast(`${liveMerchantName} is currently offline and cannot accept orders.`, "error");
         return;
       }
-
-      const liveMenu: TogetherMenuItem[] = menuSnap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<TogetherMenuItem, "id">),
-      }));
 
       const result = revalidateOrderItemsForReorder(order.items, liveMenu);
       setLastReplayReport(result);
@@ -789,6 +797,22 @@ export default function TogetherPage() {
           {loadingMenu ? (
             <div className="py-8 flex justify-center">
               <Loader2 className="w-6 h-6 animate-spin" style={{ color: "var(--primary)" }} />
+            </div>
+          ) : menuError ? (
+            <div
+              role="alert"
+              className="rounded-xl p-5 border text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+            >
+              <p className="font-semibold">{menuError}</p>
+              <button
+                type="button"
+                onClick={() => setMenuReloadSeq((n) => n + 1)}
+                className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-white whitespace-nowrap self-start sm:self-center"
+                style={{ background: "var(--primary-fill)" }}
+              >
+                Retry
+              </button>
             </div>
           ) : budgetDateBoxes.length === 0 ? (
             <div

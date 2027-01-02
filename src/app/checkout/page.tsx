@@ -39,7 +39,7 @@ import {
   type SavedAddressInput,
 } from "@/lib/address/addressHelpers";
 import { getFirebaseFirestore } from "@/lib/firebase";
-import { collection, doc, getDoc, getDocs, setDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc } from "firebase/firestore";
 import { PaymentSummary } from "@/lib/components/order/PaymentSummary";
 import Link from "next/link";
 import { PLATFORM_CONFIG } from "@/lib/config/constants";
@@ -47,8 +47,8 @@ import {
   evaluateCheckoutBranchEligibility,
 } from "@/lib/location/branchSwitchHelpers";
 import { revalidateOrderItemsForReorder } from "@/lib/order/reorderHelpers";
+import { fetchPublicBranchMenu } from "@/lib/storefront/publicMenuClient";
 import { RazorpayScript } from "@/lib/components/payment/RazorpayScript";
-import type { TogetherMenuItem } from "@/lib/together/togetherHelpers";
 import {
   MAX_ITEM_COOKING_NOTES_LENGTH,
   MAX_ORDER_NOTES_LENGTH,
@@ -361,15 +361,9 @@ export default function CheckoutPage() {
     const mySeq = ++branchSwitchSeqRef.current;
     setSwitchingBranch(true);
     try {
-      const db = getFirebaseFirestore();
-      const menuSnap = await getDocs(
-        collection(db, `merchants/${resolvedBranch.merchantId}/menus`)
-      );
+      const liveMenu = await fetchPublicBranchMenu(resolvedBranch.merchantId);
       if (mySeq !== branchSwitchSeqRef.current) return;
 
-      const liveMenu: TogetherMenuItem[] = menuSnap.docs.map(
-        (d) => ({ id: d.id, ...(d.data() as Omit<TogetherMenuItem, "id">) }) as TogetherMenuItem
-      );
       const revalidated = revalidateOrderItemsForReorder(items, liveMenu);
       queueLocationBranchSwitch({
         targetMerchantId: resolvedBranch.merchantId,

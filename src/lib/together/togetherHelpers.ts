@@ -127,10 +127,6 @@ export interface TogetherMenuItem {
   name: string;
   description?: string;
   ourPrice: number;
-  /** @deprecated Temporary SPG-2A compatibility for excluded SPG-2B callers; removed in SPG-2B. */
-  baseCost?: number;
-  /** @deprecated Temporary SPG-2A compatibility for excluded SPG-2B callers; removed in SPG-2B. */
-  hotelProfit?: number;
   aggregatorPrice?: number | null;
   isAvailable: boolean;
   category: string;

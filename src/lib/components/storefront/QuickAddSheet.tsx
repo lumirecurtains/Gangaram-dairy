@@ -35,8 +35,6 @@ export interface QuickAddSheetItem {
   imageUrl?: string;
   veg?: boolean;
   isAvailable?: boolean;
-  baseCost?: number;
-  hotelProfit?: number;
   measureUnit?: string | null;
   packingZone?: PackingZone | null;
 }

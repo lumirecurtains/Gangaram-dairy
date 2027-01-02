@@ -643,6 +643,16 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
       expect(orderCardSource).not.toContain("window.location.href");
       expect(orderCardSource).not.toContain('"Reorder"');
       expect(orderCardSource).toContain('router.push("/cart")');
+      expect(orderCardSource).toContain("fetchPublicBranchMenu");
+      expect(orderCardSource).not.toContain("/menus");
+
+      const checkoutSource = fs.readFileSync(
+        path.join(repoRoot, "src/app/checkout/page.tsx"),
+        "utf8"
+      );
+      expect(checkoutSource).toContain("fetchPublicBranchMenu");
+      expect(checkoutSource).toContain("branchSwitchSeqRef");
+      expect(checkoutSource).not.toContain("/menus");
     });
   });
 });

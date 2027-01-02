@@ -216,7 +216,7 @@ describe("Stage 5 Batch 1 — SSR Public Menu DTO, Read Reduction, Media/CLS & H
     expect(source).toContain("if (providedCoupons !== undefined)");
   });
 
-  it("BranchMenuExperience initializes without skeleton flash when initialMenuItems is provided (including empty []) and uses onSnapshot only for storefronts & menus", () => {
+  it("BranchMenuExperience initializes without skeleton flash when initialMenuItems is provided (including empty []) and uses onSnapshot only for storefronts (zero client menu listeners)", () => {
     const populatedHtml = renderToStaticMarkup(
       React.createElement(BranchMenuExperience, {
         merchantId: "branch-a",
@@ -263,14 +263,18 @@ describe("Stage 5 Batch 1 — SSR Public Menu DTO, Read Reduction, Media/CLS & H
     expect(emptyHtml).toContain("No items found");
     expect(emptyHtml).not.toContain("skeleton");
 
-    // Confirm banners & coupons no longer subscribe via onSnapshot
+    // Confirm menus use fetchPublicBranchMenu and onSnapshot is used ONLY for public storefronts (2 branches: slug vs doc)
     const src = fs.readFileSync(
       path.resolve(process.cwd(), "src/lib/components/storefront/BranchMenuExperience.tsx"),
       "utf8"
     );
     const onSnapshotCalls = src.match(/\bonSnapshot\s*\(/g) ?? [];
-    // 2 branches in storefront effect (slug vs doc) + 1 menus listener = 3 call sites (2 active at runtime)
-    expect(onSnapshotCalls.length).toBe(3);
+    expect(onSnapshotCalls.length).toBe(2);
+    expect(src).toContain("fetchPublicBranchMenu");
+    expect(src).not.toContain("/menus");
+    expect(src).toContain("AbortController");
+    expect(src).toContain("MENU_REFRESH_DEDUPE_MS");
+    expect(src).toContain("Retry");
   });
 
   it("MenuItemSkeleton variant='vertical' renders aspect-[16/10] matching vertical DishCardShell", () => {

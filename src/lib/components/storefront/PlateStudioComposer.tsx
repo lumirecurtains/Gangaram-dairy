@@ -44,10 +44,7 @@ import {
   type PlatePairingTabKey,
 } from "@/lib/storefront/plateComposerHelpers";
 
-export interface PlateComposerItem extends PlateCandidateItem {
-  baseCost?: number;
-  hotelProfit?: number;
-}
+export type PlateComposerItem = PlateCandidateItem;
 
 export interface PlateSealConfirmPayload {
   heroName: string;

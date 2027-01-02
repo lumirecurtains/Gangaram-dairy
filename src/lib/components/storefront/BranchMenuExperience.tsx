@@ -29,6 +29,10 @@ import { ReviewsSection } from "@/lib/components/review/ReviewsSection";
 import { MenuItemSkeleton } from "@/lib/components/common/Skeleton";
 import { RestaurantSearch, type DietaryFilter, type MenuSortOption } from "@/lib/components/storefront/RestaurantSearch";
 import { QuickAddSheet } from "@/lib/components/storefront/QuickAddSheet";
+import {
+  fetchPublicBranchMenu,
+  PublicMenuFetchError,
+} from "@/lib/storefront/publicMenuClient";
 import type { PublicMenuItemDTO } from "@/lib/storefront/serverStorefrontLoader";
 import {
   mergeLiveStorefrontSnapshot,
@@ -100,8 +104,6 @@ export interface BranchMenuItemData {
   name: string;
   description: string;
   ourPrice: number;
-  baseCost?: number;
-  hotelProfit?: number;
   isAvailable: boolean;
   aggregatorPrice: number | null;
   category: string;
@@ -111,6 +113,8 @@ export interface BranchMenuItemData {
   measureUnit?: string | null;
   packingZone?: PackingZone | null;
 }
+
+const MENU_REFRESH_DEDUPE_MS = 1500;
 
 export interface BranchMenuExperienceProps {
   merchantId: string;
@@ -146,6 +150,8 @@ export function BranchMenuExperience({
   const [menuLoading, setMenuLoading] = useState<boolean>(
     initialMenuItems === undefined
   );
+  const [menuError, setMenuError] = useState<string | null>(null);
+  const [menuReloadSeq, setMenuReloadSeq] = useState<number>(0);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [dietaryFilter, setDietaryFilter] = useState<DietaryFilter>("all");
@@ -161,12 +167,25 @@ export function BranchMenuExperience({
       ? initialStorefront?.merchantId || merchantId
       : null
   );
+  const hasLoadedMenuForMerchantRef = useRef<string | null>(
+    initialMenuItems !== undefined
+      ? initialStorefront?.merchantId || merchantId
+      : null
+  );
+  const activeMerchantRef = useRef<string>(
+    initialStorefront?.merchantId || merchantId
+  );
+  const menuRequestSeqRef = useRef<number>(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const inFlightMerchantRef = useRef<string | null>(null);
+  const lastRefreshAttemptAtRef = useRef<number>(0);
   const topIslandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastInspectItemIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
       if (topIslandTimerRef.current !== null) clearTimeout(topIslandTimerRef.current);
+      activeAbortRef.current?.abort();
     };
   }, []);
 
@@ -177,6 +196,7 @@ export function BranchMenuExperience({
     setDietaryFilter("all");
     setSortBy("recommended");
     setActivePlateItem(null);
+    setMenuError(null);
     if (initialStorefront && initialStorefront.merchantId === merchantId) {
       setStorefront(initialStorefront);
     } else if (!initialStorefront) {
@@ -187,10 +207,14 @@ export function BranchMenuExperience({
       (initialStorefront?.merchantId || merchantId) === merchantId
     ) {
       hydratedInitialMerchantRef.current = merchantId;
+      hasLoadedMenuForMerchantRef.current = merchantId;
       setMenuItems(sortMenuItemsByOrder(initialMenuItems));
       setMenuLoading(false);
     } else if (hydratedInitialMerchantRef.current !== merchantId) {
       hydratedInitialMerchantRef.current = null;
+      hasLoadedMenuForMerchantRef.current = null;
+      setMenuItems([]);
+      setMenuLoading(true);
     }
   }, [merchantId, initialStorefront, initialMenuItems]);
 
@@ -237,36 +261,130 @@ export function BranchMenuExperience({
   }, [merchantId, slug, initialPlatformConfig]);
 
   const effectiveMerchantId = storefront?.merchantId || merchantId;
+  activeMerchantRef.current = effectiveMerchantId;
   const effectiveBranchName =
     storefront?.name || fallbackBranchName || "Gangaram Dairy";
 
-  // Real-time menu listener (public subcollection when storefront is LIVE)
-  useEffect(() => {
-    if (!effectiveMerchantId) return;
-    if (hydratedInitialMerchantRef.current !== effectiveMerchantId) {
-      setMenuLoading(true);
-    }
-    const db = getFirebaseFirestore();
-    const menuRef = collection(db, `merchants/${effectiveMerchantId}/menus`);
-    const unsub = onSnapshot(
-      menuRef,
-      (snap) => {
-        const items = snap.docs.map(
-          (d) => ({ id: d.id, ...d.data() }) as BranchMenuItemData
-        );
+  const loadPublicMenu = useCallback(
+    async (
+      targetMerchantId: string,
+      options: { background: boolean }
+    ): Promise<void> => {
+      if (!targetMerchantId) return;
+
+      activeAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeAbortRef.current = controller;
+      inFlightMerchantRef.current = targetMerchantId;
+      const mySeq = ++menuRequestSeqRef.current;
+
+      if (!options.background) {
+        setMenuError(null);
+        if (hasLoadedMenuForMerchantRef.current !== targetMerchantId) {
+          setMenuLoading(true);
+        }
+      }
+
+      try {
+        const items = await fetchPublicBranchMenu(targetMerchantId, {
+          signal: controller.signal,
+        });
+        if (
+          controller.signal.aborted ||
+          mySeq !== menuRequestSeqRef.current ||
+          activeMerchantRef.current !== targetMerchantId
+        ) {
+          return;
+        }
+        hasLoadedMenuForMerchantRef.current = targetMerchantId;
         setMenuItems(sortMenuItemsByOrder(items));
+        setMenuError(null);
         setMenuLoading(false);
-      },
-      (err) => {
-        console.error("Failed to subscribe to branch menu:", err);
-        if (hydratedInitialMerchantRef.current !== effectiveMerchantId) {
-          setMenuItems([]);
+      } catch (err: unknown) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof PublicMenuFetchError && err.code === "ABORTED")
+        ) {
+          return;
+        }
+        if (
+          mySeq !== menuRequestSeqRef.current ||
+          activeMerchantRef.current !== targetMerchantId
+        ) {
+          return;
+        }
+        console.error("Failed to fetch public branch menu:", err);
+        if (
+          !options.background &&
+          hasLoadedMenuForMerchantRef.current !== targetMerchantId
+        ) {
+          setMenuError("Unable to load menu right now. Please try again.");
         }
         setMenuLoading(false);
+      } finally {
+        if (
+          activeAbortRef.current === controller &&
+          inFlightMerchantRef.current === targetMerchantId
+        ) {
+          inFlightMerchantRef.current = null;
+        }
       }
-    );
-    return unsub;
-  }, [effectiveMerchantId]);
+    },
+    []
+  );
+
+  // Public Menu API loader (preserves SSR initialMenuItems without Client SDK menu reads)
+  useEffect(() => {
+    if (!effectiveMerchantId) return;
+    if (
+      hydratedInitialMerchantRef.current === effectiveMerchantId &&
+      menuReloadSeq === 0
+    ) {
+      hasLoadedMenuForMerchantRef.current = effectiveMerchantId;
+      return;
+    }
+
+    void loadPublicMenu(effectiveMerchantId, { background: false });
+    return () => {
+      activeAbortRef.current?.abort();
+    };
+  }, [effectiveMerchantId, menuReloadSeq, loadPublicMenu]);
+
+  // Deduplicated stale-menu refresh on tab focus or visibility return
+  useEffect(() => {
+    if (!effectiveMerchantId || typeof window === "undefined") return;
+
+    const triggerRefresh = () => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastRefreshAttemptAtRef.current < MENU_REFRESH_DEDUPE_MS) {
+        return;
+      }
+      if (inFlightMerchantRef.current === effectiveMerchantId) {
+        return;
+      }
+      lastRefreshAttemptAtRef.current = now;
+      void loadPublicMenu(effectiveMerchantId, { background: true });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        triggerRefresh();
+      }
+    };
+
+    window.addEventListener("focus", triggerRefresh);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", triggerRefresh);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [effectiveMerchantId, loadPublicMenu]);
 
   const categories = useMemo(
     () => [...new Set(menuItems.map((item) => item.category).filter(Boolean))],
@@ -434,6 +552,21 @@ export function BranchMenuExperience({
                 <MenuItemSkeleton key={i} variant="vertical" />
               ))}
             </div>
+          ) : menuError && menuItems.length === 0 ? (
+            <div
+              role="alert"
+              className="text-center py-12 px-4 rounded-3xl border space-y-3"
+              style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+            >
+              <p className="font-semibold text-sm">{menuError}</p>
+              <button
+                type="button"
+                onClick={() => setMenuReloadSeq((n) => n + 1)}
+                className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-full text-xs sm:text-sm font-semibold bg-[#181512] dark:bg-[var(--primary-fill)] text-white"
+              >
+                Retry
+              </button>
+            </div>
           ) : filteredItems.length === 0 ? (
             <div
               className="text-center py-12 rounded-3xl border"
@@ -471,8 +604,6 @@ export function BranchMenuExperience({
                   veg={item.veg}
                   merchantId={effectiveMerchantId}
                   merchantName={effectiveBranchName}
-                  baseCost={item.baseCost}
-                  hotelProfit={item.hotelProfit}
                   isAvailable={item.isAvailable === true}
                   cardStyle="video_minimal"
                   priority={idx < 4}

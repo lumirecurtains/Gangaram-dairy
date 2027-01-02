@@ -4,12 +4,11 @@
 // /checkout never pulls LocationPickerModal UI into its bundle.
 // ============================================================
 
-import { collection, getDocs } from "firebase/firestore";
-import { getFirebaseFirestore } from "@/lib/firebase";
 import {
   resolveLocationViaApi,
   type PendingBranchSwitch,
 } from "@/lib/contexts/LocationContext";
+import { fetchPublicBranchMenu } from "@/lib/storefront/publicMenuClient";
 import type {
   CartItem,
   PendingSwitchPriceChange,
@@ -160,16 +159,10 @@ export async function orchestrateLocationSelection(params: {
     return { outcome: "committed_same_branch", resolution };
   }
 
-  // Different serviceable branch with non-empty cart -> D4 live menu revalidation
+  // Different serviceable branch with non-empty cart -> D4 live public menu revalidation
   const fetchMenu =
     params.fetchTargetMenuFn ??
-    (async (targetMerchantId: string) => {
-      const db = getFirebaseFirestore();
-      const snap = await getDocs(collection(db, `merchants/${targetMerchantId}/menus`));
-      return snap.docs.map(
-        (d) => ({ id: d.id, ...(d.data() as Omit<TogetherMenuItem, "id">) }) as TogetherMenuItem
-      );
-    });
+    ((targetMerchantId: string) => fetchPublicBranchMenu(targetMerchantId));
 
   const liveMenu = await fetchMenu(resolution.branch.merchantId);
 

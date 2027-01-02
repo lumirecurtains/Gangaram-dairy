@@ -221,8 +221,6 @@ describe("Batch 3 — SafeFoodImage, DishCardShell, MenuItemCard, Storefront & G
           veg: true,
           merchantId: "m-1",
           merchantName: "Gangaram",
-          baseCost: 80,
-          hotelProfit: 100,
           variant: "vertical",
           badgeLabel: "Chef's Pick",
         })
@@ -246,8 +244,6 @@ describe("Batch 3 — SafeFoodImage, DishCardShell, MenuItemCard, Storefront & G
           veg: true,
           merchantId: "m-1",
           merchantName: "Gangaram",
-          baseCost: 80,
-          hotelProfit: 100,
         })
       );
       expect(qtyHtml).toContain('aria-label="Decrease quantity of Dal Makhani"');
@@ -355,8 +351,6 @@ describe("Batch 3 — SafeFoodImage, DishCardShell, MenuItemCard, Storefront & G
               category: "Mains",
               imageUrl: "",
               veg: true,
-              baseCost: 100,
-              hotelProfit: 120,
               isAvailable: true,
             },
           ],

@@ -3,9 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { collection, doc, getDoc, getDocs, limit, query } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { getFirebaseFirestore } from "@/lib/firebase";
 import { useCart, useLocation } from "@/lib/contexts";
+import {
+  fetchPublicBranchMenu,
+  PublicMenuFetchError,
+} from "@/lib/storefront/publicMenuClient";
 import { Navbar } from "@/lib/components/layout/Navbar";
 import { Footer } from "@/lib/components/layout/Footer";
 import { BottomNav } from "@/lib/components/layout/BottomNav";
@@ -158,31 +162,6 @@ function makeActionId(): string {
     return crypto.randomUUID().replace(/-/g, "");
   }
   return `act_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
-}
-
-function parseLiveMenuDoc(id: string, data: Record<string, unknown>): TogetherMenuItem {
-  return {
-    id,
-    name: String(data.name || "Dish"),
-    description: typeof data.description === "string" ? data.description : undefined,
-    ourPrice: typeof data.ourPrice === "number" ? data.ourPrice : Number(data.ourPrice),
-    baseCost:
-      typeof data.baseCost === "number" && Number.isFinite(data.baseCost)
-        ? data.baseCost
-        : undefined,
-    hotelProfit:
-      typeof data.hotelProfit === "number" && Number.isFinite(data.hotelProfit)
-        ? data.hotelProfit
-        : undefined,
-    aggregatorPrice:
-      typeof data.aggregatorPrice === "number" && Number.isFinite(data.aggregatorPrice)
-        ? data.aggregatorPrice
-        : null,
-    isAvailable: data.isAvailable === true,
-    category: String(data.category || "Menu"),
-    imageUrl: typeof data.imageUrl === "string" ? data.imageUrl : undefined,
-    veg: typeof data.veg === "boolean" ? data.veg : undefined,
-  };
 }
 
 export default function TogetherRoomPage() {
@@ -485,34 +464,39 @@ export default function TogetherRoomPage() {
     writePendingSwipesToStorage(roomId, session.guestId, pendingSwipes);
   }, [roomId, session?.guestId, pendingSwipes]);
 
-  // One-shot menu load for the room's merchant (ZERO onSnapshot listeners)
+  // One-shot public menu load for the room's merchant (ZERO onSnapshot listeners)
   useEffect(() => {
     if (!room?.merchantId) return;
     let active = true;
+    const controller = new AbortController();
+    const targetMerchantId = room.merchantId;
     setLoadingMenu(true);
     setMenuError(null);
     const loadMenu = async () => {
       try {
-        const db = getFirebaseFirestore();
-        const snap = await getDocs(
-          query(collection(db, "merchants", room.merchantId, "menus"), limit(120))
-        );
-        if (!active) return;
-        const parsed: TogetherMenuItem[] = snap.docs.map((d) =>
-          parseLiveMenuDoc(d.id, d.data() as Record<string, unknown>)
-        );
+        const parsed = await fetchPublicBranchMenu(targetMerchantId, {
+          signal: controller.signal,
+        });
+        if (!active || controller.signal.aborted) return;
         setAllMenuItems(parsed);
-      } catch {
-        if (!active) return;
+      } catch (err) {
+        if (
+          !active ||
+          controller.signal.aborted ||
+          (err instanceof PublicMenuFetchError && err.code === "ABORTED")
+        ) {
+          return;
+        }
         setAllMenuItems([]);
         setMenuError("Could not load live restaurant menu. Retry before moving to checkout.");
       } finally {
-        if (active) setLoadingMenu(false);
+        if (active && !controller.signal.aborted) setLoadingMenu(false);
       }
     };
     void loadMenu();
     return () => {
       active = false;
+      controller.abort();
     };
   }, [room?.merchantId, menuReloadSeq]);
 
@@ -937,9 +921,9 @@ export default function TogetherRoomPage() {
     setMovingToCheckout(true);
     try {
       const db = getFirebaseFirestore();
-      const [storefrontSnap, menuSnap] = await Promise.all([
+      const [storefrontSnap, liveMenu] = await Promise.all([
         getDoc(doc(db, "storefronts", room.merchantId)),
-        getDocs(query(collection(db, "merchants", room.merchantId, "menus"), limit(120))),
+        fetchPublicBranchMenu(room.merchantId),
       ]);
 
       if (!storefrontSnap.exists()) {
@@ -958,9 +942,6 @@ export default function TogetherRoomPage() {
         return;
       }
 
-      const liveMenu: TogetherMenuItem[] = menuSnap.docs.map((d) =>
-        parseLiveMenuDoc(d.id, d.data() as Record<string, unknown>)
-      );
       setAllMenuItems(liveMenu);
 
       const aggregated = aggregateRoomItemsForRevalidation(room.items);
