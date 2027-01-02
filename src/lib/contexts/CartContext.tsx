@@ -31,8 +31,6 @@ export interface CartItem {
   name: string;
   ourPrice: number;
   aggregatorPrice: number | null;
-  baseCost: number;
-  hotelProfit: number;
   qty: number;
   imageUrl?: string;
   veg?: boolean;
@@ -180,6 +178,20 @@ function sanitizeCartCategory(val: unknown): string | undefined {
   return undefined;
 }
 
+function isValidRawCartItem(item: unknown): item is CartItem {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+  const candidate = item as Record<string, unknown>;
+  return (
+    typeof candidate.itemId === "string" &&
+    candidate.itemId.trim().length > 0 &&
+    typeof candidate.name === "string" &&
+    candidate.name.trim().length > 0 &&
+    typeof candidate.ourPrice === "number" &&
+    Number.isFinite(candidate.ourPrice) &&
+    candidate.ourPrice >= 0
+  );
+}
+
 function buildNormalizedCartItem(
   incoming: CartItem,
   qty: number,
@@ -203,13 +215,19 @@ function buildNormalizedCartItem(
   const category =
     incomingCategory !== undefined ? incomingCategory : prevCategory;
 
+  const aggregatorPrice =
+    typeof incoming.aggregatorPrice === "number" &&
+    Number.isFinite(incoming.aggregatorPrice) &&
+    incoming.aggregatorPrice >= 0
+      ? incoming.aggregatorPrice
+      : null;
+
+  // Explicit allowlisted copy — never spreads raw incoming objects or private financial fields.
   const base: CartItem = {
     itemId: incoming.itemId,
-    name: incoming.name,
+    name: incoming.name.trim(),
     ourPrice: incoming.ourPrice,
-    aggregatorPrice: incoming.aggregatorPrice,
-    baseCost: incoming.baseCost,
-    hotelProfit: incoming.hotelProfit,
+    aggregatorPrice,
     qty,
   };
 
@@ -239,8 +257,9 @@ export function normalizeCartItemsWithLimits(
   const droppedById = new Map<string, { itemId: string; name: string }>();
 
   for (const item of rawItems) {
-    if (!item || typeof item.itemId !== "string" || !item.itemId.trim()) continue;
+    if (!isValidRawCartItem(item)) continue;
     const rawQty = normalizePositiveQty(item.qty);
+    const cleanName = item.name.trim();
     const existingIdx = indexById.get(item.itemId);
 
     if (existingIdx !== undefined) {
@@ -254,7 +273,7 @@ export function normalizeCartItemsWithLimits(
           : combined;
         clampedById.set(item.itemId, {
           itemId: item.itemId,
-          name: item.name || prev.name,
+          name: cleanName || prev.name,
           requestedQty,
           appliedQty: MAX_CART_ITEM_QTY,
         });
@@ -262,14 +281,14 @@ export function normalizeCartItemsWithLimits(
       merged[existingIdx] = buildNormalizedCartItem(item, capped, prev);
     } else if (merged.length >= MAX_CART_DISTINCT_ITEMS) {
       if (!droppedById.has(item.itemId)) {
-        droppedById.set(item.itemId, { itemId: item.itemId, name: item.name });
+        droppedById.set(item.itemId, { itemId: item.itemId, name: cleanName });
       }
     } else {
       const capped = Math.min(MAX_CART_ITEM_QTY, rawQty);
       if (rawQty > MAX_CART_ITEM_QTY) {
         clampedById.set(item.itemId, {
           itemId: item.itemId,
-          name: item.name,
+          name: cleanName,
           requestedQty: rawQty,
           appliedQty: MAX_CART_ITEM_QTY,
         });
@@ -611,6 +630,61 @@ export function deserializeCartFromStorage(
   }
 }
 
+export interface CartStorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}
+
+/**
+ * Reads `gangaram_cart` from storage, strips legacy private financial fields
+ * (`baseCost`, `hotelProfit`) and malformed entries via `deserializeCartFromStorage`,
+ * and persists the sanitized cart back to storage immediately when migration occurred.
+ */
+export function readAndMigrateCartStorage(
+  storage: CartStorageLike,
+  nowMs: number
+): { items: CartItem[]; merchantId: string | null; merchantName: string | null } | null {
+  const saved = storage.getItem(CART_STORAGE_KEY);
+  const restored = deserializeCartFromStorage(saved, nowMs);
+  if (!restored) {
+    if (saved !== null) {
+      storage.removeItem(CART_STORAGE_KEY);
+    }
+    return null;
+  }
+
+  const sanitized = serializeCartForStorage(restored, nowMs);
+  if (sanitized && saved !== null) {
+    let originalExpiry = sanitized.expiry;
+    let rawItemCount = restored.items.length;
+    try {
+      const parsed = JSON.parse(saved) as Partial<PersistedCartPayload> | null;
+      if (parsed && typeof parsed.expiry === "number" && Number.isFinite(parsed.expiry)) {
+        originalExpiry = parsed.expiry;
+      }
+      if (parsed && Array.isArray(parsed.items)) {
+        rawItemCount = parsed.items.length;
+      }
+    } catch {
+      // Fall back to sanitized envelope
+    }
+
+    const needsMigration =
+      saved.includes("baseCost") ||
+      saved.includes("hotelProfit") ||
+      rawItemCount !== restored.items.length;
+
+    if (needsMigration) {
+      storage.setItem(
+        CART_STORAGE_KEY,
+        JSON.stringify({ ...sanitized, expiry: originalExpiry })
+      );
+    }
+  }
+  return restored;
+}
+
 function createSwitchRequestId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -675,8 +749,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      const saved = window.localStorage.getItem(CART_STORAGE_KEY);
-      const restored = deserializeCartFromStorage(saved, Date.now());
+      const restored = readAndMigrateCartStorage(window.localStorage, Date.now());
       if (restored) {
         dispatchSynced({
           type: "HYDRATE",
@@ -685,9 +758,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
           merchantName: restored.merchantName,
         });
       } else {
-        if (saved !== null) {
-          window.localStorage.removeItem(CART_STORAGE_KEY);
-        }
         dispatchSynced({
           type: "HYDRATE",
           items: [],

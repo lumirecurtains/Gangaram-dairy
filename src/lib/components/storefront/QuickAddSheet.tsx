@@ -142,14 +142,6 @@ export function QuickAddSheet({
       ourPrice: item.ourPrice,
       aggregatorPrice:
         typeof item.aggregatorPrice === "number" ? item.aggregatorPrice : null,
-      baseCost:
-        typeof item.baseCost === "number" && Number.isFinite(item.baseCost)
-          ? item.baseCost
-          : 0,
-      hotelProfit:
-        typeof item.hotelProfit === "number" && Number.isFinite(item.hotelProfit)
-          ? item.hotelProfit
-          : 0,
       qty: selectedQty,
       imageUrl: item.imageUrl || "",
       veg: item.veg !== false,

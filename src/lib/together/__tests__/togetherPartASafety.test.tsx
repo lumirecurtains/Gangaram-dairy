@@ -47,8 +47,6 @@ describe("Part A — TWP-001, TWP-002 & TWP-008 Together & Room Checkout Safety"
               name: "Paneer Roll",
               ourPrice: 120,
               aggregatorPrice: null,
-              baseCost: 60,
-              hotelProfit: 60,
               qty: 2,
               veg: true,
             },
@@ -70,15 +68,13 @@ describe("Part A — TWP-001, TWP-002 & TWP-008 Together & Room Checkout Safety"
     expect(html).toContain("Start Fresh");
   });
 
-  it("revalidates aggregated room items strictly against liveMenu without baseCost: 0 fallback", () => {
+  it("revalidates aggregated room items strictly against public liveMenu without requiring or returning baseCost/hotelProfit", () => {
     const liveMenu: TogetherMenuItem[] = [
       {
         id: "dish-live",
         name: "Dal Makhani",
         category: "Mains",
         ourPrice: 220,
-        baseCost: 100,
-        hotelProfit: 120,
         isAvailable: true,
         veg: true,
       },
@@ -87,17 +83,14 @@ describe("Part A — TWP-001, TWP-002 & TWP-008 Together & Room Checkout Safety"
         name: "Gulab Jamun",
         category: "Desserts",
         ourPrice: 90,
-        baseCost: 40,
-        hotelProfit: 50,
         isAvailable: false,
         veg: true,
       },
       {
-        id: "dish-missing-cost",
+        id: "dish-invalid-price",
         name: "Untrusted Dish",
         category: "Mains",
-        ourPrice: 150,
-        // baseCost omitted -> must be rejected, NEVER defaulted to 0
+        ourPrice: -10,
         isAvailable: true,
         veg: true,
       },
@@ -107,7 +100,7 @@ describe("Part A — TWP-001, TWP-002 & TWP-008 Together & Room Checkout Safety"
       { itemId: "dish-live", name: "Dal Makhani", ourPrice: 190, qty: 1 },
       { itemId: "dish-live", name: "Dal Makhani", ourPrice: 190, qty: 2 },
       { itemId: "dish-oos", name: "Gulab Jamun", ourPrice: 90, qty: 1 },
-      { itemId: "dish-missing-cost", name: "Untrusted Dish", ourPrice: 150, qty: 1 },
+      { itemId: "dish-invalid-price", name: "Untrusted Dish", ourPrice: 150, qty: 1 },
       { itemId: "dish-deleted", name: "Deleted Item", ourPrice: 80, qty: 1 },
     ]);
 
@@ -117,16 +110,16 @@ describe("Part A — TWP-001, TWP-002 & TWP-008 Together & Room Checkout Safety"
     expect(result.validItems[0]).toMatchObject({
       itemId: "dish-live",
       ourPrice: 220,
-      baseCost: 100,
-      hotelProfit: 120,
       qty: 3,
       veg: true,
     });
+    expect("baseCost" in (result.validItems[0] as unknown as Record<string, unknown>)).toBe(false);
+    expect("hotelProfit" in (result.validItems[0] as unknown as Record<string, unknown>)).toBe(false);
     expect(result.priceChanges).toEqual([
       { itemId: "dish-live", name: "Dal Makhani", oldPrice: 190, newPrice: 220 },
     ]);
     expect(result.removedItems.map((r) => r.itemId)).toEqual([
-      "dish-missing-cost",
+      "dish-invalid-price",
       "dish-oos",
       "dish-deleted",
     ]);

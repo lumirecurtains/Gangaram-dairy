@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { MAX_ORDER_NOTES_LENGTH } from "@/lib/kitchen/chefOwnership";
 import {
+  DATE_BOX_PRESETS,
   DISCREET_MODE_NOTE,
   MAX_SPLIT_TOTAL,
   MAX_WHEEL_LABEL_LENGTH,
@@ -154,20 +155,32 @@ describe("togetherHelpers", () => {
   });
 
   describe("Replay Our Date Revalidation", () => {
-    it("drops deleted/out-of-stock items with reasons and replaces stale historical prices", () => {
+    it("drops deleted/out-of-stock/invalid-price items, replaces stale prices, and outputs no private financial fields", () => {
       const result = revalidateReplayItems(
         [
           { itemId: "item-spicy-tikka", name: "Paneer Tikka Masala", qty: 2, ourPrice: 210 },
           { itemId: "item-unavailable-biryani", name: "Chicken Biryani", qty: 1, ourPrice: 280 },
           { itemId: "item-deleted", name: "Old Seasonal Shake", qty: 1, ourPrice: 120 },
+          { itemId: "item-bad-price", name: "Broken Dish", qty: 1, ourPrice: 100 },
         ],
-        SAMPLE_MENU
+        [
+          ...SAMPLE_MENU,
+          {
+            id: "item-bad-price",
+            name: "Broken Dish",
+            ourPrice: -10,
+            isAvailable: true,
+            category: "Main Course",
+          },
+        ]
       );
 
       expect(result.validItems).toHaveLength(1);
       expect(result.validItems[0].itemId).toBe("item-spicy-tikka");
       expect(result.validItems[0].ourPrice).toBe(240);
       expect(result.validItems[0].qty).toBe(2);
+      expect("baseCost" in (result.validItems[0] as unknown as Record<string, unknown>)).toBe(false);
+      expect("hotelProfit" in (result.validItems[0] as unknown as Record<string, unknown>)).toBe(false);
 
       expect(result.priceChanges).toEqual([
         {
@@ -189,7 +202,17 @@ describe("togetherHelpers", () => {
           name: "Old Seasonal Shake",
           reason: "No longer on the menu",
         },
+        {
+          itemId: "item-bad-price",
+          name: "Broken Dish",
+          reason: "Invalid live price",
+        },
       ]);
+    });
+
+    it("preserves DATE_BOX_PRESETS for admin menu template compatibility", () => {
+      expect(DATE_BOX_PRESETS).toHaveLength(2);
+      expect(DATE_BOX_PRESETS.map((p) => p.price)).toEqual([299, 499]);
     });
   });
 

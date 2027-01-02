@@ -58,7 +58,7 @@ export interface LegacyAwarePastOrderItem {
 /**
  * Validates past order items against live merchant menu records before adding to cart.
  * - Rejects legacy items missing a valid itemId (never fabricates IDs).
- * - Uses trusted live menu ourPrice, baseCost, and hotelProfit (never invents 0 for missing/untrusted pricing).
+ * - Uses live public menu ourPrice (never invents 0 for missing/untrusted pricing).
  * - Reuses revalidateReplayItems for eligible items and attaches live `veg` metadata.
  * Note: Server-side POST /api/v1/orders remains the final authoritative pricing/security check.
  */
@@ -90,15 +90,10 @@ export function revalidateOrderItemsForReorder(
 
     const live = liveById.get(rawId);
     if (live && live.isAvailable === true) {
-      const hasTrustedOurPrice =
+      const hasValidOurPrice =
         typeof live.ourPrice === "number" && Number.isFinite(live.ourPrice) && live.ourPrice >= 0;
-      const hasTrustedBaseCost =
-        typeof live.baseCost === "number" && Number.isFinite(live.baseCost) && live.baseCost >= 0;
-      const hasTrustedProfit =
-        live.hotelProfit === undefined ||
-        (typeof live.hotelProfit === "number" && Number.isFinite(live.hotelProfit));
 
-      if (!hasTrustedOurPrice || !hasTrustedBaseCost || !hasTrustedProfit) {
+      if (!hasValidOurPrice) {
         preRemoved.push({
           itemId: rawId,
           name: live.name || past.name,
@@ -125,16 +120,8 @@ export function revalidateOrderItemsForReorder(
 
   const validItems: CartItem[] = revalidated.validItems.map((item) => {
     const live = liveById.get(item.itemId);
-    const trustedBaseCost = live!.baseCost as number;
-    const trustedHotelProfit =
-      typeof live?.hotelProfit === "number" && Number.isFinite(live.hotelProfit)
-        ? live.hotelProfit
-        : item.ourPrice - trustedBaseCost;
-
     return {
       ...item,
-      baseCost: trustedBaseCost,
-      hotelProfit: trustedHotelProfit,
       veg: typeof live?.veg === "boolean" ? live.veg : undefined,
     };
   });

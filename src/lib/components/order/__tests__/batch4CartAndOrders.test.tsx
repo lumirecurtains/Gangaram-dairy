@@ -211,8 +211,6 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
         category: "Mains",
         ourPrice: 240,
         aggregatorPrice: 300,
-        baseCost: 110,
-        hotelProfit: 130,
         isAvailable: true,
         veg: true,
         imageUrl: "https://cdn.example.com/paneer.jpg",
@@ -222,8 +220,6 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
         name: "Samosa",
         category: "Snacks",
         ourPrice: 30,
-        baseCost: 12,
-        hotelProfit: 18,
         isAvailable: false,
         veg: true,
       },
@@ -231,14 +227,29 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
         id: "item-untrusted",
         name: "Broken Pricing Dish",
         category: "Mains",
-        ourPrice: 150,
-        // Missing baseCost — must NOT invent 0
+        ourPrice: -15,
         isAvailable: true,
         veg: false,
       },
+      {
+        id: "item-nan-price",
+        name: "NaN Pricing Dish",
+        category: "Mains",
+        ourPrice: Number.NaN,
+        isAvailable: true,
+        veg: true,
+      },
+      {
+        id: "item-inf-price",
+        name: "Infinite Pricing Dish",
+        category: "Mains",
+        ourPrice: Number.POSITIVE_INFINITY,
+        isAvailable: true,
+        veg: true,
+      },
     ];
 
-    it("handles deleted, out-of-stock, repriced, missing-itemId legacy, and untrusted-pricing items accurately", () => {
+    it("handles deleted, out-of-stock, repriced, missing-itemId legacy, and invalid-price items without requiring private cost fields", () => {
       const result = revalidateOrderItemsForReorder(
         [
           { itemId: "item-live-repriced", name: "Shahi Paneer", qty: 2, ourPrice: 210 },
@@ -247,6 +258,8 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
           { itemId: undefined, name: "Legacy Mithai", qty: 1, ourPrice: 80 },
           { itemId: "  ", name: "Blank ID Item", qty: 1, ourPrice: 50 },
           { itemId: "item-untrusted", name: "Broken Pricing Dish", qty: 1, ourPrice: 150 },
+          { itemId: "item-nan-price", name: "NaN Pricing Dish", qty: 1, ourPrice: 100 },
+          { itemId: "item-inf-price", name: "Infinite Pricing Dish", qty: 1, ourPrice: 100 },
         ],
         liveMenu
       );
@@ -256,11 +269,11 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
         itemId: "item-live-repriced",
         name: "Shahi Paneer",
         ourPrice: 240, // updated to live price
-        baseCost: 110, // trusted live baseCost
-        hotelProfit: 130, // trusted live profit
         qty: 2,
         veg: true,
       });
+      expect("baseCost" in (result.validItems[0] as unknown as Record<string, unknown>)).toBe(false);
+      expect("hotelProfit" in (result.validItems[0] as unknown as Record<string, unknown>)).toBe(false);
 
       expect(result.priceChanges).toEqual([
         { itemId: "item-live-repriced", name: "Shahi Paneer", oldPrice: 210, newPrice: 240 },
@@ -270,6 +283,8 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
         "Legacy Mithai",
         "Blank ID Item",
         "Broken Pricing Dish",
+        "NaN Pricing Dish",
+        "Infinite Pricing Dish",
         "Samosa",
         "Old Special",
       ]);
@@ -278,7 +293,7 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
 
       const feedback = formatReorderFeedback(result);
       expect(feedback.type).toBe("success");
-      expect(feedback.message).toContain("5 unavailable skipped");
+      expect(feedback.message).toContain("7 unavailable skipped");
       expect(feedback.message).toContain("1 updated to live price");
     });
 
@@ -309,8 +324,6 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
             name: "Current Dish",
             ourPrice: 100,
             aggregatorPrice: null,
-            baseCost: 50,
-            hotelProfit: 50,
             qty: 1,
             veg: true,
           },
@@ -383,8 +396,6 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
                 name: "Veg Biryani",
                 ourPrice: 180,
                 aggregatorPrice: null,
-                baseCost: 80,
-                hotelProfit: 100,
                 qty: 1,
                 veg: true,
               },
@@ -393,8 +404,6 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
                 name: "Raita",
                 ourPrice: 40,
                 aggregatorPrice: null,
-                baseCost: 15,
-                hotelProfit: 25,
                 qty: 1,
                 veg: true,
               },
@@ -446,8 +455,6 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
           name: "Rasmalai",
           ourPrice: 90,
           aggregatorPrice: 120,
-          baseCost: 40,
-          hotelProfit: 50,
           qty: 1,
           veg: true,
         },
@@ -591,8 +598,6 @@ describe("Batch 4 — Reorder validation, MerchantSwitchModal, Cart UI & Orders/
           name: "Rasmalai",
           ourPrice: 90,
           aggregatorPrice: null,
-          baseCost: 40,
-          hotelProfit: 50,
           qty: 1,
           veg: true,
         },

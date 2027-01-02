@@ -127,7 +127,9 @@ export interface TogetherMenuItem {
   name: string;
   description?: string;
   ourPrice: number;
+  /** @deprecated Temporary SPG-2A compatibility for excluded SPG-2B callers; removed in SPG-2B. */
   baseCost?: number;
+  /** @deprecated Temporary SPG-2A compatibility for excluded SPG-2B callers; removed in SPG-2B. */
   hotelProfit?: number;
   aggregatorPrice?: number | null;
   isAvailable: boolean;
@@ -500,8 +502,6 @@ export interface RevalidatedCartItem {
   name: string;
   ourPrice: number;
   aggregatorPrice: number | null;
-  baseCost: number;
-  hotelProfit: number;
   qty: number;
   imageUrl?: string;
 }
@@ -548,7 +548,7 @@ export function revalidateReplayItems(
       });
       continue;
     }
-    if (!Number.isFinite(live.ourPrice) || live.ourPrice < 0) {
+    if (typeof live.ourPrice !== "number" || !Number.isFinite(live.ourPrice) || live.ourPrice < 0) {
       removedItems.push({
         itemId: past.itemId,
         name: live.name || past.name,
@@ -566,16 +566,11 @@ export function revalidateReplayItems(
       });
     }
 
-    const baseCost = Number(live.baseCost ?? 0);
-    const hotelProfit = Number(live.hotelProfit ?? live.ourPrice - baseCost);
-
     validItems.push({
       itemId: live.id,
       name: live.name,
       ourPrice: live.ourPrice,
       aggregatorPrice: live.aggregatorPrice ?? null,
-      baseCost,
-      hotelProfit,
       qty: Math.max(1, Math.min(99, Math.floor(Number(past.qty) || 1))),
       imageUrl: live.imageUrl,
     });

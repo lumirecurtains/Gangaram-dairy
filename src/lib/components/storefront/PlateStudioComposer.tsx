@@ -239,21 +239,11 @@ export function PlateStudioComposer({
 
   const batchCartItems: CartItem[] = useMemo(() => {
     const toCartItem = (item: PlateComposerItem, qty: number): CartItem => {
-      const safeBaseCost =
-        typeof item.baseCost === "number" && Number.isFinite(item.baseCost)
-          ? item.baseCost
-          : 0;
-      const safeHotelProfit =
-        typeof item.hotelProfit === "number" && Number.isFinite(item.hotelProfit)
-          ? item.hotelProfit
-          : 0;
       return {
         itemId: item.id,
         name: item.name,
         ourPrice: item.ourPrice,
         aggregatorPrice: item.aggregatorPrice ?? null,
-        baseCost: safeBaseCost,
-        hotelProfit: safeHotelProfit,
         qty,
         imageUrl: item.imageUrl ?? "",
         veg: item.veg ?? true,

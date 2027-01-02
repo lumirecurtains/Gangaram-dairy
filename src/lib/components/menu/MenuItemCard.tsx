@@ -47,8 +47,6 @@ export const MenuItemCard = memo(function MenuItemCard({
   veg,
   merchantId,
   merchantName,
-  baseCost,
-  hotelProfit,
   isAvailable = true,
   isHighlighted = false,
   badgeLabel = null,
@@ -83,20 +81,12 @@ export const MenuItemCard = memo(function MenuItemCard({
       return;
     }
     setAnimating(true);
-    const safeBaseCost =
-      typeof baseCost === "number" && Number.isFinite(baseCost) ? baseCost : 0;
-    const safeHotelProfit =
-      typeof hotelProfit === "number" && Number.isFinite(hotelProfit)
-        ? hotelProfit
-        : 0;
     addItem(
       {
         itemId,
         name,
         ourPrice,
         aggregatorPrice,
-        baseCost: safeBaseCost,
-        hotelProfit: safeHotelProfit,
         qty: 1,
         imageUrl,
         veg,
@@ -123,8 +113,6 @@ export const MenuItemCard = memo(function MenuItemCard({
     ourPrice,
     aggregatorPrice,
     category,
-    baseCost,
-    hotelProfit,
     imageUrl,
     veg,
     measureUnit,

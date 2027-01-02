@@ -15,8 +15,6 @@ const mockCartState = {
     name: string;
     ourPrice: number;
     aggregatorPrice: number | null;
-    baseCost: number;
-    hotelProfit: number;
     qty: number;
   }>,
   merchantId: null as string | null,
@@ -325,8 +323,6 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
         name: "Kaju Katli (250g)",
         ourPrice: 250,
         aggregatorPrice: 310,
-        baseCost: 120,
-        hotelProfit: 130,
         qty: 2,
       },
     ];
@@ -436,8 +432,6 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
         name: "Kaju Katli (250g)",
         ourPrice: 250,
         aggregatorPrice: 310,
-        baseCost: 120,
-        hotelProfit: 130,
         qty: 2,
       },
     ];
@@ -502,8 +496,6 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
         name: "Kaju Katli (250g)",
         ourPrice: 250,
         aggregatorPrice: 310,
-        baseCost: 120,
-        hotelProfit: 130,
         qty: 2,
       },
     ];
@@ -585,6 +577,18 @@ describe("Stage 5 Reset Step 2 — Ultra-Clean video_1.mp4 UI & 6-Beat Plate-to-
       expect(src, rel).not.toContain("text-pink-600");
       expect(src, rel).not.toContain("#ec4899");
       expect(src, rel).not.toContain("text-[10px]");
+    }
+  });
+
+  it("SPG-2A: MenuItemCard, QuickAddSheet, and PlateStudioComposer never write baseCost or hotelProfit into cart payloads", () => {
+    for (const rel of [
+      "src/lib/components/menu/MenuItemCard.tsx",
+      "src/lib/components/storefront/QuickAddSheet.tsx",
+      "src/lib/components/storefront/PlateStudioComposer.tsx",
+    ]) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+      expect(src, rel).not.toMatch(/\bbaseCost\s*:/);
+      expect(src, rel).not.toMatch(/\bhotelProfit\s*:/);
     }
   });
 });

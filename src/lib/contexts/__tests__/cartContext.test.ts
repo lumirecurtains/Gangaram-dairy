@@ -10,17 +10,17 @@ import {
   formatCartLimitNotice,
   normalizeCartItems,
   normalizeCartItemsWithLimits,
+  readAndMigrateCartStorage,
   serializeCartForStorage,
   type CartItem,
   type CartState,
+  type CartStorageLike,
 } from "@/lib/contexts/CartContext";
 
 function makeItem(overrides: Partial<CartItem> & { itemId: string; name: string }): CartItem {
   return {
     ourPrice: 120,
     aggregatorPrice: 160,
-    baseCost: 60,
-    hotelProfit: 60,
     qty: 1,
     veg: true,
     ...overrides,
@@ -395,7 +395,7 @@ describe("Batch 4 — CartContext pure reducer, merchant-switch lifecycle & stor
       expect(serializeCartForStorage(INITIAL_CART_STATE, now)).toBeNull();
     });
 
-    it("hydrates legacy items lacking `veg`, rejects expired payloads, and never overwrites items added pre-hydration", () => {
+    it("hydrates legacy items lacking `veg`, strips private financial fields, skips malformed items while keeping valid siblings, and rejects expired/invalid JSON", () => {
       const now = 1_700_000_000_000;
       const legacyJson = JSON.stringify({
         items: [
@@ -408,6 +408,24 @@ describe("Batch 4 — CartContext pure reducer, merchant-switch lifecycle & stor
             hotelProfit: 40,
             qty: 2,
           },
+          {
+            itemId: "bad-price",
+            name: "Broken Negative Price",
+            ourPrice: -10,
+            qty: 1,
+          },
+          {
+            itemId: "bad-name",
+            name: "   ",
+            ourPrice: 50,
+            qty: 1,
+          },
+          {
+            itemId: "bad-nan",
+            name: "NaN Price",
+            ourPrice: null,
+            qty: 1,
+          },
         ],
         merchantId: "m-a",
         merchantName: "Gangaram Dairy",
@@ -416,15 +434,52 @@ describe("Batch 4 — CartContext pure reducer, merchant-switch lifecycle & stor
 
       const restored = deserializeCartFromStorage(legacyJson, now);
       expect(restored).not.toBeNull();
+      expect(restored?.items).toHaveLength(1);
       expect(restored?.items[0].itemId).toBe("legacy-1");
       expect(restored?.items[0].veg).toBeUndefined();
+      expect("baseCost" in (restored!.items[0] as unknown as Record<string, unknown>)).toBe(false);
+      expect("hotelProfit" in (restored!.items[0] as unknown as Record<string, unknown>)).toBe(false);
 
-      // Expired payload rejected
+      // readAndMigrateCartStorage persists sanitized cart back to storage without private fields
+      const backing = new Map<string, string>([[CART_STORAGE_KEY, legacyJson]]);
+      const storage: CartStorageLike = {
+        getItem: (k) => backing.get(k) ?? null,
+        setItem: (k, v) => {
+          backing.set(k, v);
+        },
+        removeItem: (k) => {
+          backing.delete(k);
+        },
+      };
+      const migrated = readAndMigrateCartStorage(storage, now);
+      expect(migrated?.items).toHaveLength(1);
+      const persistedRaw = backing.get(CART_STORAGE_KEY);
+      expect(persistedRaw).toBeDefined();
+      expect(persistedRaw).not.toContain("baseCost");
+      expect(persistedRaw).not.toContain("hotelProfit");
+
+      // Direct normalization strips unknown/private fields passed at runtime
+      const runtimeNormalized = normalizeCartItems([
+        {
+          ...ITEM_A1,
+          baseCost: 99,
+          hotelProfit: 101,
+        } as unknown as CartItem,
+      ]);
+      expect("baseCost" in (runtimeNormalized[0] as unknown as Record<string, unknown>)).toBe(false);
+      expect("hotelProfit" in (runtimeNormalized[0] as unknown as Record<string, unknown>)).toBe(false);
+
+      // Expired payload rejected and removed from storage
       const expired = deserializeCartFromStorage(legacyJson, now + 60_001);
       expect(expired).toBeNull();
+      expect(readAndMigrateCartStorage(storage, now + 60_001)).toBeNull();
+      expect(backing.has(CART_STORAGE_KEY)).toBe(false);
 
-      // Malformed JSON rejected
+      // Malformed JSON rejected safely
       expect(deserializeCartFromStorage("{bad-json", now)).toBeNull();
+      backing.set(CART_STORAGE_KEY, "{bad-json");
+      expect(readAndMigrateCartStorage(storage, now)).toBeNull();
+      expect(backing.has(CART_STORAGE_KEY)).toBe(false);
 
       // Hydrate into empty state
       const hydrated = cartReducer(INITIAL_CART_STATE, {
