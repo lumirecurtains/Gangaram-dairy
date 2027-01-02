@@ -1,8 +1,11 @@
 "use client";
 
+"use client";
+
 import Link from "next/link";
 import { Clock, IndianRupee, Star } from "lucide-react";
 import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
+import { useNetworkDelivery } from "@/lib/hooks/useNetworkDelivery";
 
 interface RestaurantCardProps {
   id: string;
@@ -24,11 +27,13 @@ export function RestaurantCard({
   id, name, slug, city, cuisine, openingHours, priceForTwo, promoBanner, brandColor, isOnline,
   matchingDishes, averageRating, reviewCount,
 }: RestaurantCardProps) {
+  const { allowNonCriticalPrefetch } = useNetworkDelivery();
   const hasRating = averageRating && averageRating > 0;
 
   return (
     <Link
       href={`/h/${slug}`}
+      prefetch={allowNonCriticalPrefetch ? undefined : false}
       className="group block rounded-xl overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-lg active:scale-[0.99]"
       style={{ background: "var(--surface)", border: "1px solid var(--border)" }}
     >

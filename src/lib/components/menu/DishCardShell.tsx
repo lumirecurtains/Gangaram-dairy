@@ -2,7 +2,10 @@
 
 import type { ReactNode } from "react";
 import { IndianRupee } from "lucide-react";
-import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
+import {
+  SafeFoodImage,
+  hasRenderableFoodImage,
+} from "@/lib/components/common/SafeFoodImage";
 
 export type DishCardVariant = "vertical" | "compact" | "minimal";
 
@@ -109,7 +112,7 @@ export function DishCardShell({
   );
 
   if (variant === "minimal") {
-    const hasPhoto = Boolean(imageUrl && imageUrl.trim().startsWith("https://"));
+    const hasPhoto = hasRenderableFoodImage(imageUrl);
     const cardInner = (
       <>
         {/* Clean White Photo Stage — floating studio dish directly on white card (video_1.mp4 00:00) */}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
+import Image from "next/image";
 import { useAuth } from "@/lib/contexts";
 import { useMerchant } from "@/lib/contexts/MerchantContext";
 import { showToast } from "@/lib/components/common/Toast";
@@ -664,10 +665,14 @@ export default function MenuEditorPage() {
                         }`}
                         style={!isPicked ? { background: "var(--bg)", borderColor: "var(--border)" } : undefined}
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <Image
                           src={`/studio/dishes/${preset.file}`}
                           alt={preset.label}
+                          width={40}
+                          height={40}
+                          sizes="40px"
+                          loading="lazy"
+                          decoding="async"
                           className="w-10 h-10 object-contain"
                         />
                         <span className="text-[11px] font-medium leading-tight line-clamp-1 w-full">

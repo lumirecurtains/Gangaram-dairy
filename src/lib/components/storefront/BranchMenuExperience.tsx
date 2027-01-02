@@ -23,6 +23,8 @@ import {
   onSnapshot,
 } from "firebase/firestore";
 import { useAdaptiveTierControl } from "@/lib/hooks/useAdaptiveTier";
+import { useNetworkDelivery } from "@/lib/hooks/useNetworkDelivery";
+import { hasRenderableFoodImage } from "@/lib/components/common/SafeFoodImage";
 import { MenuItemCard } from "@/lib/components/menu/MenuItemCard";
 import { CategoryTabs } from "@/lib/components/menu/CategoryTabs";
 import { ReviewsSection } from "@/lib/components/review/ReviewsSection";
@@ -140,6 +142,7 @@ export function BranchMenuExperience({
   fallbackCity,
 }: BranchMenuExperienceProps) {
   const { tier: activeAdaptiveTier } = useAdaptiveTierControl();
+  const { isOnline, reconnectEpoch } = useNetworkDelivery();
 
   const [storefront, setStorefront] = useState<StorefrontExperienceData | null>(
     initialStorefront
@@ -180,6 +183,7 @@ export function BranchMenuExperience({
   const activeAbortRef = useRef<AbortController | null>(null);
   const inFlightMerchantRef = useRef<string | null>(null);
   const lastRefreshAttemptAtRef = useRef<number>(0);
+  const lastReconnectEpochRef = useRef<number>(reconnectEpoch);
   const topIslandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastInspectItemIdRef = useRef<string | null>(null);
 
@@ -351,11 +355,14 @@ export function BranchMenuExperience({
     };
   }, [effectiveMerchantId, menuReloadSeq, loadPublicMenu]);
 
-  // Deduplicated stale-menu refresh on tab focus or visibility return
+  // Deduplicated stale-menu refresh on tab focus or visibility return (skipped while offline)
   useEffect(() => {
     if (!effectiveMerchantId || typeof window === "undefined") return;
 
     const triggerRefresh = () => {
+      if (!isOnline) {
+        return;
+      }
       if (
         typeof document !== "undefined" &&
         document.visibilityState === "hidden"
@@ -385,7 +392,29 @@ export function BranchMenuExperience({
       window.removeEventListener("focus", triggerRefresh);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [effectiveMerchantId, loadPublicMenu]);
+  }, [effectiveMerchantId, isOnline, loadPublicMenu]);
+
+  // Single deduplicated background refresh when browser connectivity transitions offline -> online
+  useEffect(() => {
+    if (reconnectEpoch === lastReconnectEpochRef.current) return;
+    lastReconnectEpochRef.current = reconnectEpoch;
+    if (!effectiveMerchantId || !isOnline) return;
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState === "hidden"
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastRefreshAttemptAtRef.current < MENU_REFRESH_DEDUPE_MS) {
+      return;
+    }
+    if (inFlightMerchantRef.current === effectiveMerchantId) {
+      return;
+    }
+    lastRefreshAttemptAtRef.current = now;
+    void loadPublicMenu(effectiveMerchantId, { background: true });
+  }, [effectiveMerchantId, isOnline, loadPublicMenu, reconnectEpoch]);
 
   const categories = useMemo(
     () => [...new Set(menuItems.map((item) => item.category).filter(Boolean))],
@@ -398,8 +427,7 @@ export function BranchMenuExperience({
       if (
         item.category &&
         !map[item.category] &&
-        typeof item.imageUrl === "string" &&
-        item.imageUrl.trim().startsWith("https://")
+        hasRenderableFoodImage(item.imageUrl)
       ) {
         map[item.category] = item.imageUrl.trim();
       }
@@ -555,7 +583,7 @@ export function BranchMenuExperience({
           {menuLoading ? (
             <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5 sm:gap-5">
               {Array.from({ length: 6 }).map((_, i) => (
-                <MenuItemSkeleton key={i} variant="vertical" />
+                <MenuItemSkeleton key={i} variant="minimal" />
               ))}
             </div>
           ) : menuError && menuItems.length === 0 ? (

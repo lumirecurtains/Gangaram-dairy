@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useState } from "react";
 import { Leaf, Store, User, UtensilsCrossed } from "lucide-react";
+import { useNetworkDelivery } from "@/lib/hooks/useNetworkDelivery";
 
 /**
  * Exact hostname allowlist matching next.config.ts images.remotePatterns.
@@ -14,6 +15,77 @@ export const ALLOWED_NEXT_IMAGE_HOSTS: ReadonlySet<string> = new Set([
   "images.unsplash.com",
   "plus.unsplash.com",
 ]);
+
+/**
+ * Exact 19 approved local Studio asset paths matching next.config.ts images.localPatterns.
+ */
+export const APPROVED_STUDIO_ASSET_PATHS: ReadonlySet<string> = new Set([
+  "/studio/dishes/butter-chicken.png",
+  "/studio/dishes/butter-naan.png",
+  "/studio/dishes/chicken-biryani.png",
+  "/studio/dishes/dal-makhani.png",
+  "/studio/dishes/mango-lassi.png",
+  "/studio/dishes/paneer-tikka.png",
+  "/studio/dishes/punjabi-samosa.png",
+  "/studio/dishes/rasmalai.png",
+  "/studio/dishes/shahi-paneer.png",
+  "/studio/dishes/veg-biryani.png",
+  "/studio/vessels/ceramic-plate.png",
+  "/studio/vessels/kraft-box-open.png",
+  "/studio/vessels/mithai-box-open.png",
+  "/studio/avatars/boy-cool.png",
+  "/studio/avatars/boy-heart.png",
+  "/studio/avatars/boy-joy.png",
+  "/studio/avatars/girl-blush.png",
+  "/studio/avatars/girl-star.png",
+  "/studio/avatars/girl-wink.png",
+]);
+
+const APPROVED_LEGACY_GITHUB_PREFIXES: readonly string[] = [
+  "/lumirecurtains/Gangaram-dairy/feat/video-clean-ui/public",
+  "/lumirecurtains/Gangaram-dairy/main/public",
+];
+
+function normalizeTrustedHttpsOrigin(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const candidate = trimmed.includes("://")
+    ? trimmed
+    : /^[^/\s?#@:]+$/.test(trimmed)
+      ? `https://${trimmed}`
+      : "";
+
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:") return null;
+    if (!parsed.hostname) return null;
+    if (parsed.username !== "" || parsed.password !== "") return null;
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads only client-visible NEXT_PUBLIC_* origins so SSR and initial client
+ * hydration always produce identical Studio path classification.
+ */
+export function getConfiguredTrustedOrigins(): ReadonlySet<string> {
+  const origins = new Set<string>();
+  const candidates = [
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.NEXT_PUBLIC_VERCEL_URL,
+    process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL,
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeTrustedHttpsOrigin(candidate);
+    if (normalized) origins.add(normalized);
+  }
+  return origins;
+}
 
 export type SafeImageFallbackVariant = "veg" | "non_veg" | "neutral" | "store" | "avatar";
 
@@ -38,12 +110,104 @@ export function getSafeHttpsImageUrl(raw: unknown): string | null {
   }
 }
 
+/**
+ * Normalizes approved local Studio paths, configured trusted-origin Studio URLs,
+ * and exact legacy GitHub raw dish URLs to canonical `/studio/...` paths.
+ * Rejects arbitrary relative paths, query strings, fragments, encoded traversal,
+ * credentials, and unapproved origins.
+ */
+export function resolveSafeStudioAssetPath(
+  raw: unknown,
+  trustedOriginsOverride?: ReadonlyArray<string>
+): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  if (
+    /[\r\n\0\s]/.test(trimmed) ||
+    trimmed.includes("%") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("..") ||
+    trimmed.includes("?") ||
+    trimmed.includes("#")
+  ) {
+    return null;
+  }
+
+  if (trimmed.startsWith("/")) {
+    return APPROVED_STUDIO_ASSET_PATHS.has(trimmed) ? trimmed : null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "https:") return null;
+  if (!parsed.hostname) return null;
+  if (parsed.username !== "" || parsed.password !== "") return null;
+  if (parsed.search !== "" || parsed.hash !== "") return null;
+  if (
+    parsed.pathname.includes("//") ||
+    parsed.pathname.includes("..") ||
+    parsed.pathname.includes("\\") ||
+    parsed.pathname.includes("%")
+  ) {
+    return null;
+  }
+
+  const trustedOrigins = trustedOriginsOverride
+    ? new Set(
+        trustedOriginsOverride
+          .map((o) => normalizeTrustedHttpsOrigin(o))
+          .filter((o): o is string => o !== null)
+      )
+    : getConfiguredTrustedOrigins();
+
+  if (
+    trustedOrigins.has(parsed.origin.toLowerCase()) &&
+    APPROVED_STUDIO_ASSET_PATHS.has(parsed.pathname)
+  ) {
+    return parsed.pathname;
+  }
+
+  if (
+    parsed.hostname.toLowerCase() === "raw.githubusercontent.com" &&
+    parsed.port === ""
+  ) {
+    for (const prefix of APPROVED_LEGACY_GITHUB_PREFIXES) {
+      if (parsed.pathname.startsWith(prefix)) {
+        const studioPath = parsed.pathname.slice(prefix.length);
+        if (
+          studioPath.startsWith("/studio/dishes/") &&
+          APPROVED_STUDIO_ASSET_PATHS.has(studioPath)
+        ) {
+          return studioPath;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
 export type ClassifiedSafeImage =
   | { kind: "next"; src: string }
   | { kind: "native"; src: string }
   | { kind: "fallback"; src: null };
 
-export function classifySafeImageUrl(raw: unknown): ClassifiedSafeImage {
+export function classifySafeImageUrl(
+  raw: unknown,
+  trustedOriginsOverride?: ReadonlyArray<string>
+): ClassifiedSafeImage {
+  const studioPath = resolveSafeStudioAssetPath(raw, trustedOriginsOverride);
+  if (studioPath) {
+    return { kind: "next", src: studioPath };
+  }
+
   const safeSrc = getSafeHttpsImageUrl(raw);
   if (!safeSrc) {
     return { kind: "fallback", src: null };
@@ -58,6 +222,13 @@ export function classifySafeImageUrl(raw: unknown): ClassifiedSafeImage {
   } catch {
     return { kind: "fallback", src: null };
   }
+}
+
+export function hasRenderableFoodImage(
+  raw: unknown,
+  trustedOriginsOverride?: ReadonlyArray<string>
+): boolean {
+  return classifySafeImageUrl(raw, trustedOriginsOverride).kind !== "fallback";
 }
 
 export interface SafeFoodImageProps {
@@ -81,9 +252,17 @@ export function SafeFoodImage({
   fallbackShape = "default",
   fallbackLabel,
 }: SafeFoodImageProps) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const { imageQuality, reconnectEpoch } = useNetworkDelivery();
+  const [failedState, setFailedState] = useState<{
+    src: string;
+    failedAtEpoch: number;
+  } | null>(null);
   const classified = classifySafeImageUrl(src);
-  const showFallback = classified.kind === "fallback" || failedSrc === classified.src;
+  const showFallback =
+    classified.kind === "fallback" ||
+    (failedState !== null &&
+      failedState.src === classified.src &&
+      failedState.failedAtEpoch === reconnectEpoch);
 
   if (showFallback) {
     return (
@@ -146,6 +325,22 @@ export function SafeFoodImage({
     );
   }
 
+  const handleImageError = () => {
+    setFailedState((prev) =>
+      prev &&
+      prev.src === classified.src &&
+      prev.failedAtEpoch === reconnectEpoch
+        ? prev
+        : { src: classified.src, failedAtEpoch: reconnectEpoch }
+    );
+  };
+
+  const handleImageLoad = () => {
+    setFailedState((prev) =>
+      prev && prev.src === classified.src ? null : prev
+    );
+  };
+
   if (classified.kind === "next") {
     return (
       <Image
@@ -153,10 +348,12 @@ export function SafeFoodImage({
         alt={alt}
         fill
         sizes={sizes}
+        quality={imageQuality}
         priority={priority}
         loading={priority ? "eager" : "lazy"}
         className={className}
-        onError={() => setFailedSrc(classified.src)}
+        onLoad={handleImageLoad}
+        onError={handleImageError}
       />
     );
   }
@@ -169,7 +366,8 @@ export function SafeFoodImage({
       loading={priority ? "eager" : "lazy"}
       decoding="async"
       className={`w-full h-full ${className}`}
-      onError={() => setFailedSrc(classified.src)}
+      onLoad={handleImageLoad}
+      onError={handleImageError}
     />
   );
 }

@@ -1,4 +1,6 @@
 import React from "react";
+import Image from "next/image";
+import { useNetworkDelivery } from "@/lib/hooks/useNetworkDelivery";
 
 export type ProfileAvatarId =
   | "initial"
@@ -119,17 +121,28 @@ export function writeProfileAvatarId(
 export function ProfileAvatarArtwork({
   avatarId,
   initial,
+  sizes = "80px",
+  priority = false,
 }: {
   avatarId: ProfileAvatarId;
   initial: string;
+  sizes?: string;
+  priority?: boolean;
 }) {
+  const { imageQuality } = useNetworkDelivery();
   const imageSrc = getProfileAvatarImageSrc(avatarId);
   if (imageSrc) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
+      <Image
         src={imageSrc}
         alt=""
+        width={256}
+        height={256}
+        sizes={sizes}
+        quality={imageQuality}
+        priority={priority}
+        loading={priority ? "eager" : "lazy"}
+        decoding="async"
         className="w-full h-full object-cover rounded-full"
       />
     );

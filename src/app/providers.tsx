@@ -11,6 +11,7 @@ import {
   VisualExperienceProvider,
   useAdaptiveTier,
 } from "@/lib/hooks/useAdaptiveTier";
+import { NetworkDeliveryProvider } from "@/lib/hooks/useNetworkDelivery";
 import { recordRouteVisit } from "@/lib/navigation/navStack";
 
 export function AdaptiveUiSync() {
@@ -50,28 +51,30 @@ export function Providers({ children }: { children: ReactNode }) {
       <AuthProvider>
         <LanguageProvider>
           <VisualExperienceProvider>
-            <LocationProvider>
-              <CartProvider>
-                <NotificationProvider>
-                  <AdaptiveUiSync />
-                  <NavigationTracker />
-                  <GlobalCartDrawer />
-                  <MerchantSwitchModal />
-                  {children}
-                  <Toaster
-                    position="top-right"
-                    toastOptions={{
-                      duration: 4000,
-                      style: {
-                        borderRadius: "12px",
-                        padding: "12px 16px",
-                        fontSize: "14px",
-                      },
-                    }}
-                  />
-                </NotificationProvider>
-              </CartProvider>
-            </LocationProvider>
+            <NetworkDeliveryProvider>
+              <LocationProvider>
+                <CartProvider>
+                  <NotificationProvider>
+                    <AdaptiveUiSync />
+                    <NavigationTracker />
+                    <GlobalCartDrawer />
+                    <MerchantSwitchModal />
+                    {children}
+                    <Toaster
+                      position="top-right"
+                      toastOptions={{
+                        duration: 4000,
+                        style: {
+                          borderRadius: "12px",
+                          padding: "12px 16px",
+                          fontSize: "14px",
+                        },
+                      }}
+                    />
+                  </NotificationProvider>
+                </CartProvider>
+              </LocationProvider>
+            </NetworkDeliveryProvider>
           </VisualExperienceProvider>
         </LanguageProvider>
       </AuthProvider>

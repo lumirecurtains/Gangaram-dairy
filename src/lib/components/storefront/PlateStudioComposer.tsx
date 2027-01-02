@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import {
   useCallback,
   useEffect,
@@ -26,7 +27,11 @@ import {
   type AdaptiveTier,
 } from "@/lib/hooks/useAdaptiveTier";
 import { useFocusTrap } from "@/lib/hooks/useFocusTrap";
-import { SafeFoodImage } from "@/lib/components/common/SafeFoodImage";
+import { useNetworkDelivery } from "@/lib/hooks/useNetworkDelivery";
+import {
+  SafeFoodImage,
+  hasRenderableFoodImage,
+} from "@/lib/components/common/SafeFoodImage";
 import { RollingNumber } from "@/lib/components/common/RollingNumber";
 import {
   computeCartDirectSavings,
@@ -96,6 +101,7 @@ export function PlateStudioComposer({
     openCartDrawer,
   } = useCart();
   const { tier: hookTier, reducedMotion } = useAdaptiveTierControl();
+  const { imageQuality } = useNetworkDelivery();
 
   // Session-Locked Tier Guard (Anti-Flap Trap #2):
   // Lock detected gear on mount so a mid-session 4G <-> 3G blip never snaps or
@@ -616,10 +622,15 @@ export function PlateStudioComposer({
                     aria-label={`Select ${prevPeekStep.label}`}
                     className="flex absolute -left-12 sm:-left-20 w-20 h-20 sm:w-24 sm:h-24 rounded-full items-center justify-center opacity-55 hover:opacity-85 transition-opacity"
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                    <Image
                       src="/studio/vessels/ceramic-plate.png"
                       alt=""
+                      width={640}
+                      height={639}
+                      sizes="(max-width: 640px) 80px, 96px"
+                      quality={imageQuality}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-contain drop-shadow-md"
                     />
                   </button>
@@ -631,10 +642,15 @@ export function PlateStudioComposer({
                     aria-label={`Select ${nextPeekStep.label}`}
                     className="flex absolute -right-12 sm:-right-20 w-20 h-20 sm:w-24 sm:h-24 rounded-full items-center justify-center opacity-55 hover:opacity-85 transition-opacity"
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                    <Image
                       src="/studio/vessels/ceramic-plate.png"
                       alt=""
+                      width={640}
+                      height={639}
+                      sizes="(max-width: 640px) 80px, 96px"
+                      quality={imageQuality}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-contain drop-shadow-md"
                     />
                   </button>
@@ -650,12 +666,15 @@ export function PlateStudioComposer({
                   } ${plateSlideClass}`}
                 >
                   {/* Real studio porcelain plate image with soft ceramic shadow */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <Image
                     src="/studio/vessels/ceramic-plate.png"
                     alt=""
                     aria-hidden="true"
-                    className="pointer-events-none select-none absolute inset-0 w-full h-full object-contain drop-shadow-[0_22px_36px_rgba(24,21,18,0.18)]"
+                    fill
+                    priority
+                    sizes="(max-width: 640px) 275px, 320px"
+                    quality={imageQuality}
+                    className="pointer-events-none select-none object-contain drop-shadow-[0_22px_36px_rgba(24,21,18,0.18)]"
                   />
 
                   {/* On-Plate Food Cutouts: non-clipped outer wrapper (Fix #1) + layered fan stack for qty >= 2 */}
@@ -668,9 +687,7 @@ export function PlateStudioComposer({
                         : selectedPairings[slot.itemId] ?? 1;
                     const isPairingMulti =
                       slot.itemId !== heroItem.id && slotQty >= 2;
-                    const hasSlotPhoto = Boolean(
-                      slotItem.imageUrl && slotItem.imageUrl.trim().startsWith("https://")
-                    );
+                    const hasSlotPhoto = hasRenderableFoodImage(slotItem.imageUrl);
                     const basePct =
                       slot.itemId === heroItem.id &&
                       plateLayout.onPlateSlots.length === 1
@@ -706,7 +723,7 @@ export function PlateStudioComposer({
                             <SafeFoodImage
                               src={slotItem.imageUrl}
                               alt=""
-                              sizes="120px"
+                              sizes="180px"
                               fallbackVariant={fallbackVariantFor(slotItem)}
                               fallbackShape="circle"
                               className={
@@ -732,7 +749,7 @@ export function PlateStudioComposer({
                             <SafeFoodImage
                               src={slotItem.imageUrl}
                               alt=""
-                              sizes="120px"
+                              sizes="180px"
                               fallbackVariant={fallbackVariantFor(slotItem)}
                               fallbackShape="circle"
                               className={
@@ -789,9 +806,7 @@ export function PlateStudioComposer({
                   const drinkItem = itemById.get(slot.itemId);
                   if (!drinkItem) return null;
                   const drinkQty = selectedPairings[slot.itemId] ?? 1;
-                  const hasDrinkPhoto = Boolean(
-                    drinkItem.imageUrl && drinkItem.imageUrl.trim().startsWith("https://")
-                  );
+                  const hasDrinkPhoto = hasRenderableFoodImage(drinkItem.imageUrl);
                   return (
                     <div
                       key={slot.itemId}
@@ -862,23 +877,25 @@ export function PlateStudioComposer({
                 }`}
               >
                 {/* Tight-cropped edge-to-edge Open Kraft (377×671) or Mithai Box (314×601) */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <Image
                   src={
                     vessel.mode === "mithai_velvet_box"
                       ? "/studio/vessels/mithai-box-open.png"
                       : "/studio/vessels/kraft-box-open.png"
                   }
                   alt={vessel.title}
+                  width={vessel.mode === "mithai_velvet_box" ? 314 : 377}
+                  height={vessel.mode === "mithai_velvet_box" ? 601 : 671}
+                  priority
+                  sizes="(max-width: 640px) 158px, 172px"
+                  quality={imageQuality}
                   className="w-full h-full object-fill drop-shadow-[0_18px_32px_rgba(24,21,18,0.22)]"
                 />
 
                 {/* Food cutouts settled neatly inside the open lower cavity — zero overhang */}
                 <div className="absolute inset-x-[12%] bottom-[8%] top-[53%] flex items-center justify-center gap-1 flex-wrap">
                   {batchCartItems.slice(0, 4).map((item) => {
-                    const hasItemPhoto = Boolean(
-                      item.imageUrl && item.imageUrl.trim().startsWith("https://")
-                    );
+                    const hasItemPhoto = hasRenderableFoodImage(item.imageUrl);
                     return (
                       <div
                         key={item.itemId}
@@ -1127,7 +1144,7 @@ export function PlateStudioComposer({
                                   fallbackVariant={fallbackVariantFor(item)}
                                   fallbackShape="circle"
                                   className={
-                                    item.imageUrl && item.imageUrl.trim().startsWith("https://")
+                                    hasRenderableFoodImage(item.imageUrl)
                                       ? "object-contain drop-shadow-sm"
                                       : "object-cover rounded-full"
                                   }

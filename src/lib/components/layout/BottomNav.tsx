@@ -4,9 +4,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, LogIn, User, UtensilsCrossed } from "lucide-react";
 import { useAuth } from "@/lib/contexts";
+import { useNetworkDelivery } from "@/lib/hooks/useNetworkDelivery";
 
 export function BottomNav() {
   const { user } = useAuth();
+  const { allowNonCriticalPrefetch } = useNetworkDelivery();
+  const linkPrefetch = allowNonCriticalPrefetch ? undefined : false;
   const pathname = usePathname() || "/";
 
   const isHome = pathname === "/" || pathname.startsWith("/h/");
@@ -53,6 +56,7 @@ export function BottomNav() {
             <Link
               key={item.href}
               href={item.href}
+              prefetch={linkPrefetch}
               aria-label={item.label}
               aria-current={item.active ? "page" : undefined}
               className={`inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${

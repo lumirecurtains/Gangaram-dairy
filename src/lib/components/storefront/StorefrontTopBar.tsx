@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -15,6 +16,7 @@ import {
   User,
 } from "lucide-react";
 import { useAuth, useCart, useNotification, useTheme } from "@/lib/contexts";
+import { useNetworkDelivery } from "@/lib/hooks/useNetworkDelivery";
 import { getAccessibleDashboards } from "@/lib/auth/tokenClaimsHelper";
 import { loadMaintenanceNotice } from "@/lib/components/layout/Navbar";
 import { formatGreetingName } from "@/lib/profile/profileHelpers";
@@ -51,6 +53,8 @@ export function StorefrontTopBar({
   const { theme, toggleTheme } = useTheme();
   const { itemCount, openCartDrawer } = useCart();
   const { unreadCount, loading: notifLoading } = useNotification();
+  const { allowNonCriticalPrefetch, imageQuality } = useNetworkDelivery();
+  const linkPrefetch = allowNonCriticalPrefetch ? undefined : false;
   const pathname = usePathname() || "/";
 
   const [maintenanceMode, setMaintenanceMode] = useState(false);
@@ -141,6 +145,7 @@ export function StorefrontTopBar({
             {backHref ? (
               <Link
                 href={backHref}
+                prefetch={linkPrefetch}
                 aria-label="Back to home"
                 className="inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full shadow-sm border flex-shrink-0 transition-transform active:scale-95"
                 style={{
@@ -154,6 +159,7 @@ export function StorefrontTopBar({
             ) : (
               <Link
                 href={user ? "/profile" : "/login"}
+                prefetch={linkPrefetch}
                 aria-label={user ? "Profile" : "Login"}
                 className="relative overflow-hidden inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full text-sm font-bold flex-shrink-0 border shadow-xs transition-transform active:scale-95"
                 style={{
@@ -163,10 +169,15 @@ export function StorefrontTopBar({
                 }}
               >
                 {avatarImageSrc ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
+                  <Image
                     src={avatarImageSrc}
                     alt=""
+                    width={256}
+                    height={256}
+                    sizes="44px"
+                    quality={imageQuality}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -229,6 +240,7 @@ export function StorefrontTopBar({
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={linkPrefetch}
                   aria-current={isActive ? "page" : undefined}
                   className={`inline-flex items-center justify-center min-h-[44px] px-4 rounded-full text-sm font-semibold transition-colors ${
                     isActive
@@ -248,6 +260,7 @@ export function StorefrontTopBar({
             {primaryDashboard && (
               <Link
                 href={primaryDashboard.href}
+                prefetch={linkPrefetch}
                 aria-label={primaryDashboard.label}
                 className="inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full border shadow-xs transition-transform active:scale-95"
                 style={{
@@ -280,6 +293,7 @@ export function StorefrontTopBar({
 
             <Link
               href="/notifications"
+              prefetch={linkPrefetch}
               aria-label={`Notifications, ${unreadCount} unread`}
               className="relative inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full border shadow-xs transition-transform active:scale-95"
               style={{
@@ -330,6 +344,7 @@ export function StorefrontTopBar({
 
             <Link
               href={user ? "/profile" : "/login"}
+              prefetch={linkPrefetch}
               aria-label={user ? "Profile" : "Login"}
               className="hidden md:inline-flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-full border shadow-xs transition-transform active:scale-95"
               style={{
