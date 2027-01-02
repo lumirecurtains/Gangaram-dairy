@@ -46,6 +46,7 @@ import {
   type ProfileAvatarId,
 } from "@/lib/profile/profileAvatars";
 import {
+  getVisualExperienceStatusLabel,
   useAdaptiveTierControl,
   type UiExperienceMode,
 } from "@/lib/hooks/useAdaptiveTier";
@@ -81,7 +82,7 @@ const UI_MODE_OPTIONS: readonly {
   label: string;
   hint: string;
 }[] = [
-  { value: "auto", label: "Auto", hint: "Adapts cleanly to network & battery" },
+  { value: "auto", label: "Auto", hint: "Adapts cleanly to device capability & battery" },
   { value: "2d", label: "2D Fast", hint: "Instant flat cards, zero motion lag" },
   { value: "3d", label: "3D Studio", hint: "Full spring physics & depth" },
 ];
@@ -92,10 +93,11 @@ export default function ProfilePage() {
   const { language, setLanguage, copy } = useLanguage();
   const { unreadCount } = useNotification();
   const {
+    tier,
     uiMode,
-    effectiveUiMode,
     reducedMotion,
     safetyClamped,
+    lowBattery,
     setUiMode,
   } = useAdaptiveTierControl();
   const router = useRouter();
@@ -389,14 +391,11 @@ export default function ProfilePage() {
   };
   const activeStaffRoles = getActiveStaffRoles(claims);
   const accessibleDashboards = getAccessibleDashboards(claims);
-  const uiModeBadge =
-    uiMode === "auto"
-      ? `Auto · ${effectiveUiMode.toUpperCase()}`
-      : uiMode === "2d"
-        ? "2D Fast"
-        : safetyClamped
-          ? "3D (Safe 2D)"
-          : "3D Studio";
+  const uiModeBadge = getVisualExperienceStatusLabel({
+    uiMode,
+    tier,
+    safetyClamped,
+  });
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -935,10 +934,17 @@ export default function ProfilePage() {
                 </p>
                 {safetyClamped && (
                   <p className="text-xs" style={{ color: "var(--warning)" }}>
-                    2D Fast mode is held automatically right now due to slow/offline network, battery saver, or Reduce Motion.
+                    2D Fast mode is held automatically right now due to low RAM or CPU hardware limits.
                   </p>
                 )}
-                {reducedMotion && !safetyClamped && (
+                {uiMode === "auto" && tier === "light" && (
+                  <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                    {lowBattery
+                      ? "Auto is using 2D Fast right now while battery is below 15% unplugged."
+                      : "Auto is using 2D Fast based on your device's hardware capability."}
+                  </p>
+                )}
+                {reducedMotion && (
                   <p className="text-xs" style={{ color: "var(--warning)" }}>
                     OS Reduce Motion is enabled — extra animations stay paused cleanly.
                   </p>

@@ -7,7 +7,10 @@ import { ThemeProvider, AuthProvider, LocationProvider, CartProvider, Notificati
 import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 import { GlobalCartDrawer } from "@/lib/components/cart/GlobalCartDrawer";
 import { MerchantSwitchModal } from "@/lib/components/cart/MerchantSwitchModal";
-import { useAdaptiveTier } from "@/lib/hooks/useAdaptiveTier";
+import {
+  VisualExperienceProvider,
+  useAdaptiveTier,
+} from "@/lib/hooks/useAdaptiveTier";
 import { recordRouteVisit } from "@/lib/navigation/navStack";
 
 function AdaptiveUiSync() {
@@ -46,28 +49,30 @@ export function Providers({ children }: { children: ReactNode }) {
     <ThemeProvider>
       <AuthProvider>
         <LanguageProvider>
-          <LocationProvider>
-            <CartProvider>
-              <NotificationProvider>
-                <AdaptiveUiSync />
-                <NavigationTracker />
-                <GlobalCartDrawer />
-                <MerchantSwitchModal />
-                {children}
-                <Toaster
-                  position="top-right"
-                  toastOptions={{
-                    duration: 4000,
-                    style: {
-                      borderRadius: "12px",
-                      padding: "12px 16px",
-                      fontSize: "14px",
-                    },
-                  }}
-                />
-              </NotificationProvider>
-            </CartProvider>
-          </LocationProvider>
+          <VisualExperienceProvider>
+            <LocationProvider>
+              <CartProvider>
+                <NotificationProvider>
+                  <AdaptiveUiSync />
+                  <NavigationTracker />
+                  <GlobalCartDrawer />
+                  <MerchantSwitchModal />
+                  {children}
+                  <Toaster
+                    position="top-right"
+                    toastOptions={{
+                      duration: 4000,
+                      style: {
+                        borderRadius: "12px",
+                        padding: "12px 16px",
+                        fontSize: "14px",
+                      },
+                    }}
+                  />
+                </NotificationProvider>
+              </CartProvider>
+            </LocationProvider>
+          </VisualExperienceProvider>
         </LanguageProvider>
       </AuthProvider>
     </ThemeProvider>

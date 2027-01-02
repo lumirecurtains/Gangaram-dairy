@@ -5,19 +5,26 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
-  TIER_DOWNGRADE_DELAY_MS,
-  TIER_UPGRADE_DELAY_MS,
-  createTierHysteresisScheduler,
-  getAdaptiveTierRank,
-  resolveAdaptiveTier,
-  readBrowserAdaptiveSignals,
-  readAdaptiveTierOverride,
-  setAdaptiveTierOverride,
+  LOW_BATTERY_THRESHOLD,
+  UI_TIER_OVERRIDE_EVENT,
   UI_TIER_OVERRIDE_STORAGE_KEY,
+  VisualExperienceProvider,
+  formatAutoExperienceLabel,
+  fromUiExperienceMode,
+  getAdaptiveTierRank,
+  getVisualExperienceStatusLabel,
+  isBatteryLowSnapshot,
+  isHardwareSafetyFloorActive,
+  readAdaptiveTierOverride,
+  readBrowserAdaptiveSignals,
+  resolveAdaptiveTier,
+  resolveVisualExperienceState,
+  setAdaptiveTierOverride,
+  subscribeVisualExperienceListeners,
+  toUiExperienceMode,
   useAdaptiveTier,
   useAdaptiveTierControl,
   type AdaptiveSignals,
-  type AdaptiveTier,
 } from "@/lib/hooks/useAdaptiveTier";
 import {
   resolveStorefrontMood,
@@ -28,157 +35,275 @@ function makeSignals(overrides: Partial<AdaptiveSignals> = {}): AdaptiveSignals 
   return {
     reducedMotion: false,
     saveData: false,
-    effectiveType: "4g",
+    effectiveType: null,
     deviceMemoryGb: 4,
     hardwareConcurrency: 4,
+    finePointer: false,
     ...overrides,
   };
 }
 
-describe("Stage 5 Clean Engine — 4-Gear Adaptive Engine, Hysteresis Network-Flap Guard, Mood & CSS Hygiene", () => {
+describe("Batch 1 Visual Experience Engine — Separation, Single Provider, Status Mapping, Mood & CSS Hygiene", () => {
   afterEach(() => {
-    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
-  describe("resolveAdaptiveTier exhaustive 4-gear matrix", () => {
-    it("returns 'light' (Gear 1) for reducedMotion, saveData, slow networks, low RAM, or low CPU fallback", () => {
-      expect(
-        resolveAdaptiveTier(
-          makeSignals({ reducedMotion: true, deviceMemoryGb: 8, hardwareConcurrency: 12 })
-        )
-      ).toBe("light");
+  describe("Exact 4-tier Auto resolution & Safari fallback", () => {
+    it("resolves light, signature, cinema, and flagship deterministically by hardware & battery", () => {
+      expect(getAdaptiveTierRank("light")).toBe(1);
+      expect(getAdaptiveTierRank("signature")).toBe(2);
+      expect(getAdaptiveTierRank("cinema")).toBe(3);
+      expect(getAdaptiveTierRank("flagship")).toBe(4);
 
-      expect(
-        resolveAdaptiveTier(
-          makeSignals({ saveData: true, deviceMemoryGb: 8, hardwareConcurrency: 12 })
-        )
-      ).toBe("light");
-
-      for (const net of ["slow-2g", "2g", "3g"]) {
-        expect(
-          resolveAdaptiveTier(makeSignals({ effectiveType: net, deviceMemoryGb: 8 }))
-        ).toBe("light");
-      }
-
+      // Hardware floor -> light
       expect(resolveAdaptiveTier(makeSignals({ deviceMemoryGb: 1 }))).toBe("light");
       expect(resolveAdaptiveTier(makeSignals({ deviceMemoryGb: 2 }))).toBe("light");
-
       expect(
-        resolveAdaptiveTier(
-          makeSignals({ effectiveType: null, deviceMemoryGb: null, hardwareConcurrency: 2 })
-        )
+        resolveAdaptiveTier(makeSignals({ deviceMemoryGb: null, hardwareConcurrency: 2 }))
       ).toBe("light");
-    });
 
-    it("returns 'signature' (Gear 2) for mid-range devices and Safari/Firefox missing-API defaults", () => {
+      // Mid-range / Safari fallback -> signature
       expect(
-        resolveAdaptiveTier(
-          makeSignals({ effectiveType: "4g", deviceMemoryGb: 4, hardwareConcurrency: 8 })
-        )
+        resolveAdaptiveTier(makeSignals({ deviceMemoryGb: 4, hardwareConcurrency: 8 }))
+      ).toBe("signature");
+      expect(
+        resolveAdaptiveTier(makeSignals({ deviceMemoryGb: null, hardwareConcurrency: 4 }))
+      ).toBe("signature");
+      expect(
+        resolveAdaptiveTier(makeSignals({ deviceMemoryGb: null, hardwareConcurrency: null }))
       ).toBe("signature");
 
+      // Capable hardware -> cinema
+      expect(resolveAdaptiveTier(makeSignals({ deviceMemoryGb: 6 }))).toBe("cinema");
+      expect(resolveAdaptiveTier(makeSignals({ deviceMemoryGb: 8, hardwareConcurrency: 4 }))).toBe(
+        "cinema"
+      );
       expect(
         resolveAdaptiveTier(
-          makeSignals({ effectiveType: null, deviceMemoryGb: null, hardwareConcurrency: 4 })
-        )
-      ).toBe("signature");
-
-      expect(
-        resolveAdaptiveTier(
-          makeSignals({ effectiveType: null, deviceMemoryGb: null, hardwareConcurrency: null })
-        )
-      ).toBe("signature");
-    });
-
-    it("returns 'cinema' (Gear 3) for high-RAM 4g or high-core Safari/desktop devices", () => {
-      expect(
-        resolveAdaptiveTier(makeSignals({ effectiveType: "4g", deviceMemoryGb: 6 }))
-      ).toBe("cinema");
-      expect(
-        resolveAdaptiveTier(makeSignals({ effectiveType: "4g", deviceMemoryGb: 8 }))
-      ).toBe("cinema");
-
-      expect(
-        resolveAdaptiveTier(
-          makeSignals({ effectiveType: null, deviceMemoryGb: null, hardwareConcurrency: 8 })
+          makeSignals({ deviceMemoryGb: null, hardwareConcurrency: 8, finePointer: false })
         )
       ).toBe("cinema");
-    });
 
-    it("returns 'flagship' (Gear 4) on fast networks with flagship RAM+CPU or fine-pointer high-core desktop, and downgrades on lowBattery", () => {
+      // High-end hardware -> flagship
+      expect(
+        resolveAdaptiveTier(makeSignals({ deviceMemoryGb: 8, hardwareConcurrency: 8 }))
+      ).toBe("flagship");
       expect(
         resolveAdaptiveTier(
-          makeSignals({
-            effectiveType: "4g",
-            deviceMemoryGb: 8,
-            hardwareConcurrency: 8,
-          })
+          makeSignals({ deviceMemoryGb: null, hardwareConcurrency: 8, finePointer: true })
         )
       ).toBe("flagship");
-
-      expect(
-        resolveAdaptiveTier(
-          makeSignals({
-            effectiveType: null,
-            deviceMemoryGb: null,
-            hardwareConcurrency: 8,
-            finePointer: true,
-          })
-        )
-      ).toBe("flagship");
-
-      expect(
-        resolveAdaptiveTier(
-          makeSignals({
-            effectiveType: "4g",
-            deviceMemoryGb: 8,
-            hardwareConcurrency: 12,
-            lowBattery: true,
-          })
-        )
-      ).toBe("light");
-
-      expect(
-        resolveAdaptiveTier(
-          makeSignals({
-            effectiveType: "3g",
-            deviceMemoryGb: 8,
-            hardwareConcurrency: 12,
-          })
-        )
-      ).toBe("light");
     });
 
-    it("readBrowserAdaptiveSignals degrades safely in Node/SSR environment without throwing", () => {
-      expect(readBrowserAdaptiveSignals()).toEqual({
-        reducedMotion: false,
-        saveData: false,
-        effectiveType: null,
-        deviceMemoryGb: null,
-        hardwareConcurrency: null,
-        finePointer: false,
+    it("downgrades Auto to light on low battery and recovers automatically when charging or >= 15%", () => {
+      expect(LOW_BATTERY_THRESHOLD).toBe(0.15);
+      expect(isBatteryLowSnapshot({ charging: false, level: 0.14 })).toBe(true);
+      expect(isBatteryLowSnapshot({ charging: false, level: 0.15 })).toBe(false);
+      expect(isBatteryLowSnapshot({ charging: true, level: 0.05 })).toBe(false);
+
+      const flagshipSignals = makeSignals({ deviceMemoryGb: 8, hardwareConcurrency: 8 });
+      const lowBatAuto = resolveVisualExperienceState({
+        signals: flagshipSignals,
+        override: "auto",
+        lowBattery: true,
       });
-    });
+      expect(lowBatAuto.tier).toBe("light");
+      expect(lowBatAuto.detectedTier).toBe("light");
+      expect(lowBatAuto.safetyClamped).toBe(false);
+      expect(lowBatAuto.lowBattery).toBe(true);
 
-    it("floors tier to light (2D) when offline, high RTT (>450ms), or low downlink (<1.2 Mbps)", () => {
-      const baseFlagship = {
-        reducedMotion: false,
-        saveData: false,
-        effectiveType: "4g",
-        deviceMemoryGb: 8,
-        hardwareConcurrency: 8,
+      const recoveredAuto = resolveVisualExperienceState({
+        signals: flagshipSignals,
+        override: "auto",
+        lowBattery: false,
+      });
+      expect(recoveredAuto.tier).toBe("flagship");
+      expect(recoveredAuto.detectedTier).toBe("flagship");
+      expect(recoveredAuto.lowBattery).toBe(false);
+    });
+  });
+
+  describe("Network independence & Reduced Motion separation", () => {
+    it("ignores 2G/3G, offline, Save-Data, high RTT, and low downlink in both Auto and Manual 3D modes", () => {
+      const hostileNetwork = {
+        saveData: true,
+        effectiveType: "slow-2g",
+        offline: true,
+        rttMs: 1200,
+        downlinkMbps: 0.2,
       };
-      expect(resolveAdaptiveTier(baseFlagship)).toBe("flagship");
-      expect(resolveAdaptiveTier({ ...baseFlagship, offline: true })).toBe("light");
-      expect(resolveAdaptiveTier({ ...baseFlagship, rttMs: 650 })).toBe("light");
-      expect(resolveAdaptiveTier({ ...baseFlagship, downlinkMbps: 0.7 })).toBe("light");
+
+      const flagshipAuto = resolveVisualExperienceState({
+        signals: makeSignals({
+          deviceMemoryGb: 8,
+          hardwareConcurrency: 8,
+          ...hostileNetwork,
+        }),
+        override: "auto",
+      });
+      expect(flagshipAuto.tier).toBe("flagship");
+      expect(flagshipAuto.safetyClamped).toBe(false);
+
+      const safariAuto = resolveVisualExperienceState({
+        signals: makeSignals({
+          deviceMemoryGb: null,
+          hardwareConcurrency: 4,
+          ...hostileNetwork,
+        }),
+        override: "auto",
+      });
+      expect(safariAuto.tier).toBe("signature");
+
+      const manual3d = resolveVisualExperienceState({
+        signals: makeSignals({
+          deviceMemoryGb: 4,
+          hardwareConcurrency: 4,
+          ...hostileNetwork,
+        }),
+        override: "flagship",
+      });
+      expect(manual3d.tier).toBe("flagship");
+      expect(manual3d.safetyClamped).toBe(false);
     });
 
-    it("readAdaptiveTierOverride and setAdaptiveTierOverride safely persist and clear overrides in client storage", () => {
+    it("keeps reducedMotion orthogonal so capable devices retain Plate Studio tier while motion is paused", () => {
+      const autoReduced = resolveVisualExperienceState({
+        signals: makeSignals({
+          reducedMotion: true,
+          deviceMemoryGb: 8,
+          hardwareConcurrency: 8,
+        }),
+        override: "auto",
+      });
+      expect(autoReduced.tier).toBe("flagship");
+      expect(autoReduced.reducedMotion).toBe(true);
+      expect(autoReduced.safetyClamped).toBe(false);
+
+      const manual3dReduced = resolveVisualExperienceState({
+        signals: makeSignals({
+          reducedMotion: true,
+          deviceMemoryGb: 4,
+          hardwareConcurrency: 4,
+        }),
+        override: "flagship",
+      });
+      expect(manual3dReduced.tier).toBe("flagship");
+      expect(manual3dReduced.reducedMotion).toBe(true);
+      expect(manual3dReduced.safetyClamped).toBe(false);
+    });
+  });
+
+  describe("Manual 2D invariants, Manual 3D hardware safety floor & low-battery independence", () => {
+    it("keeps Manual 2D always light and never safety-clamped", () => {
+      for (const signals of [
+        makeSignals({ deviceMemoryGb: 8, hardwareConcurrency: 12 }),
+        makeSignals({ deviceMemoryGb: 1, hardwareConcurrency: 2, lowBattery: true }),
+      ]) {
+        const res = resolveVisualExperienceState({ signals, override: "light" });
+        expect(res.tier).toBe("light");
+        expect(res.uiMode).toBe("2d");
+        expect(res.effectiveUiMode).toBe("2d");
+        expect(res.safetyClamped).toBe(false);
+      }
+    });
+
+    it("keeps Manual 3D at flagship even when lowBattery is true if hardware passes the genuine floor", () => {
+      for (const signals of [
+        makeSignals({ deviceMemoryGb: 8, hardwareConcurrency: 8, lowBattery: true }),
+        makeSignals({ deviceMemoryGb: 4, hardwareConcurrency: 4, lowBattery: true }),
+        makeSignals({ deviceMemoryGb: null, hardwareConcurrency: 4, lowBattery: true }),
+      ]) {
+        const res = resolveVisualExperienceState({
+          signals,
+          override: "flagship",
+          lowBattery: true,
+        });
+        expect(res.tier).toBe("flagship");
+        expect(res.uiMode).toBe("3d");
+        expect(res.effectiveUiMode).toBe("3d");
+        expect(res.safetyClamped).toBe(false);
+        expect(res.lowBattery).toBe(true);
+      }
+    });
+
+    it("clamps Manual 3D to Safe 2D ONLY on RAM <= 2 GB or unknown RAM with CPU <= 2 cores", () => {
+      expect(isHardwareSafetyFloorActive({ deviceMemoryGb: 2, hardwareConcurrency: 8 })).toBe(true);
+      expect(isHardwareSafetyFloorActive({ deviceMemoryGb: null, hardwareConcurrency: 2 })).toBe(true);
+      expect(isHardwareSafetyFloorActive({ deviceMemoryGb: 4, hardwareConcurrency: 4 })).toBe(false);
+      expect(isHardwareSafetyFloorActive({ deviceMemoryGb: null, hardwareConcurrency: 4 })).toBe(false);
+
+      const clampedRam = resolveVisualExperienceState({
+        signals: makeSignals({ deviceMemoryGb: 2, hardwareConcurrency: 8 }),
+        override: "flagship",
+      });
+      expect(clampedRam.tier).toBe("light");
+      expect(clampedRam.safetyClamped).toBe(true);
+
+      const clampedCpu = resolveVisualExperienceState({
+        signals: makeSignals({ deviceMemoryGb: null, hardwareConcurrency: 2 }),
+        override: "flagship",
+      });
+      expect(clampedCpu.tier).toBe("light");
+      expect(clampedCpu.safetyClamped).toBe(true);
+    });
+  });
+
+  describe("Exact Auto / Manual status mapping & storage synchronization", () => {
+    it("formats Auto · 2D Fast, Auto · Balanced, Auto · 3D Studio, 2D Fast, 3D Studio, and 3D (Safe 2D)", () => {
+      expect(formatAutoExperienceLabel("light")).toBe("Auto · 2D Fast");
+      expect(formatAutoExperienceLabel("signature")).toBe("Auto · Balanced");
+      expect(formatAutoExperienceLabel("cinema")).toBe("Auto · 3D Studio");
+      expect(formatAutoExperienceLabel("flagship")).toBe("Auto · 3D Studio");
+
+      expect(
+        getVisualExperienceStatusLabel({ uiMode: "auto", tier: "light", safetyClamped: false })
+      ).toBe("Auto · 2D Fast");
+      expect(
+        getVisualExperienceStatusLabel({ uiMode: "auto", tier: "signature", safetyClamped: false })
+      ).toBe("Auto · Balanced");
+      expect(
+        getVisualExperienceStatusLabel({ uiMode: "auto", tier: "cinema", safetyClamped: false })
+      ).toBe("Auto · 3D Studio");
+      expect(
+        getVisualExperienceStatusLabel({ uiMode: "auto", tier: "flagship", safetyClamped: false })
+      ).toBe("Auto · 3D Studio");
+      expect(
+        getVisualExperienceStatusLabel({ uiMode: "2d", tier: "light", safetyClamped: false })
+      ).toBe("2D Fast");
+      expect(
+        getVisualExperienceStatusLabel({ uiMode: "3d", tier: "flagship", safetyClamped: false })
+      ).toBe("3D Studio");
+      expect(
+        getVisualExperienceStatusLabel({ uiMode: "3d", tier: "light", safetyClamped: true })
+      ).toBe("3D (Safe 2D)");
+
+      expect(toUiExperienceMode("auto")).toBe("auto");
+      expect(toUiExperienceMode("light")).toBe("2d");
+      expect(toUiExperienceMode("signature")).toBe("3d");
+      expect(toUiExperienceMode("flagship")).toBe("3d");
+      expect(fromUiExperienceMode("auto")).toBe("auto");
+      expect(fromUiExperienceMode("2d")).toBe("light");
+      expect(fromUiExperienceMode("3d")).toBe("flagship");
+    });
+
+    it("persists overrides in gangaram_ui_tier_override and synchronizes same-tab and cross-tab events", () => {
       expect(readAdaptiveTierOverride()).toBe("auto");
 
       const store = new Map<string, string>();
-      const dispatched: string[] = [];
+      const listeners = new Map<string, Set<(e: unknown) => void>>();
+      const addEventListener = (type: string, cb: (e: unknown) => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(cb);
+      };
+      const removeEventListener = (type: string, cb: (e: unknown) => void) => {
+        listeners.get(type)?.delete(cb);
+      };
+      const dispatchEvent = (e: { type: string; key?: string | null }) => {
+        listeners.get(e.type)?.forEach((cb) => cb(e));
+        return true;
+      };
+
       const fakeWindow = {
         localStorage: {
           getItem: (k: string) => store.get(k) ?? null,
@@ -189,19 +314,43 @@ describe("Stage 5 Clean Engine — 4-Gear Adaptive Engine, Hysteresis Network-Fl
             store.delete(k);
           },
         },
-        dispatchEvent: (e: Event) => {
-          dispatched.push(e.type);
-          return true;
-        },
+        addEventListener,
+        removeEventListener,
+        dispatchEvent,
+        matchMedia: (query: string) => ({
+          matches: query.includes("fine"),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }),
       };
 
-      const prevWindow = (globalThis as { window?: unknown }).window;
-      (globalThis as { window?: unknown }).window = fakeWindow;
       try {
+        vi.stubGlobal("window", fakeWindow);
+        vi.stubGlobal("navigator", {
+          deviceMemory: 8,
+          hardwareConcurrency: 8,
+        });
+
+        const onSignalChange = vi.fn();
+        const onBatteryChange = vi.fn();
+        const onOverrideChange = vi.fn();
+        const unsub = subscribeVisualExperienceListeners({
+          onSignalChange,
+          onBatteryChange,
+          onOverrideChange,
+        });
+
+        // Same-tab override dispatches UI_TIER_OVERRIDE_EVENT -> triggers onOverrideChange
         setAdaptiveTierOverride("flagship");
         expect(store.get(UI_TIER_OVERRIDE_STORAGE_KEY)).toBe("flagship");
         expect(readAdaptiveTierOverride()).toBe("flagship");
-        expect(dispatched.length).toBeGreaterThanOrEqual(1);
+        expect(onOverrideChange).toHaveBeenCalledTimes(1);
+
+        // Cross-tab storage event for matching key triggers onOverrideChange; unrelated key ignored
+        dispatchEvent({ type: "storage", key: "unrelated_key" });
+        expect(onOverrideChange).toHaveBeenCalledTimes(1);
+        dispatchEvent({ type: "storage", key: UI_TIER_OVERRIDE_STORAGE_KEY });
+        expect(onOverrideChange).toHaveBeenCalledTimes(2);
 
         store.set(UI_TIER_OVERRIDE_STORAGE_KEY, "invalid-tier");
         expect(readAdaptiveTierOverride()).toBe("auto");
@@ -209,126 +358,127 @@ describe("Stage 5 Clean Engine — 4-Gear Adaptive Engine, Hysteresis Network-Fl
         setAdaptiveTierOverride("auto");
         expect(store.has(UI_TIER_OVERRIDE_STORAGE_KEY)).toBe(false);
         expect(readAdaptiveTierOverride()).toBe("auto");
+        expect(onOverrideChange).toHaveBeenCalledTimes(3);
+
+        unsub();
+        expect(listeners.get(UI_TIER_OVERRIDE_EVENT)?.size ?? 0).toBe(0);
+        expect(listeners.get("storage")?.size ?? 0).toBe(0);
       } finally {
-        (globalThis as { window?: unknown }).window = prevWindow;
+        vi.unstubAllGlobals();
       }
     });
   });
 
-  describe("createTierHysteresisScheduler (deterministic network-flap guard)", () => {
-    it("exports canonical rank ordering and delay constants", () => {
-      expect(TIER_DOWNGRADE_DELAY_MS).toBe(2500);
-      expect(TIER_UPGRADE_DELAY_MS).toBe(8000);
-      expect(getAdaptiveTierRank("light")).toBe(1);
-      expect(getAdaptiveTierRank("signature")).toBe(2);
-      expect(getAdaptiveTierRank("cinema")).toBe(3);
-      expect(getAdaptiveTierRank("flagship")).toBe(4);
+  describe("Single browser listener set, single shared provider & static outside-provider fallback", () => {
+    it("readBrowserAdaptiveSignals degrades safely in Node/SSR environment without reading connection", () => {
+      expect(readBrowserAdaptiveSignals()).toEqual({
+        reducedMotion: false,
+        saveData: false,
+        effectiveType: null,
+        deviceMemoryGb: null,
+        hardwareConcurrency: null,
+        finePointer: false,
+      });
     });
 
-    it("ignores a brief 500ms cinema -> light -> cinema network flap without committing downgrade", () => {
-      vi.useFakeTimers();
-      const committed: AdaptiveTier[] = [];
-      const scheduler = createTierHysteresisScheduler({
-        initialTier: "cinema",
-        onCommit: (t) => committed.push(t),
-      });
+    it("subscribeVisualExperienceListeners attaches one listener set and zero network/scroll/pointerdown listeners", async () => {
+      const mqlRegistry = new Map<
+        string,
+        { addEventListener: ReturnType<typeof vi.fn>; removeEventListener: ReturnType<typeof vi.fn> }
+      >();
+      const windowAdded: string[] = [];
+      const windowRemoved: string[] = [];
+      const batteryHandlers = new Map<string, () => void>();
+      const batteryObj = {
+        charging: false,
+        level: 0.1,
+        addEventListener: vi.fn((type: string, cb: () => void) => {
+          batteryHandlers.set(type, cb);
+        }),
+        removeEventListener: vi.fn(),
+      };
 
-      scheduler.propose("light");
-      vi.advanceTimersByTime(500);
-      // Network recovers before 2500ms
-      scheduler.propose("cinema");
-      vi.advanceTimersByTime(10_000);
+      try {
+        vi.stubGlobal("window", {
+          matchMedia: (q: string) => {
+            const entry = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+            mqlRegistry.set(q, entry);
+            return entry;
+          },
+          addEventListener: (t: string) => {
+            windowAdded.push(t);
+          },
+          removeEventListener: (t: string) => {
+            windowRemoved.push(t);
+          },
+        });
+        vi.stubGlobal("navigator", {
+          connection: { addEventListener: vi.fn(), effectiveType: "2g", saveData: true },
+          getBattery: () => Promise.resolve(batteryObj),
+        });
 
-      expect(committed).toEqual([]);
-      expect(scheduler.getCurrent()).toBe("cinema");
+        const onBatteryChange = vi.fn();
+        const unsub = subscribeVisualExperienceListeners({
+          onSignalChange: vi.fn(),
+          onBatteryChange,
+          onOverrideChange: vi.fn(),
+        });
+
+        await Promise.resolve();
+        expect(mqlRegistry.size).toBe(2);
+        expect(windowAdded).toEqual([UI_TIER_OVERRIDE_EVENT, "storage"]);
+        expect(windowAdded).not.toContain("online");
+        expect(windowAdded).not.toContain("offline");
+        expect(windowAdded).not.toContain("pointerdown");
+        expect(windowAdded).not.toContain("scroll");
+        expect(onBatteryChange).toHaveBeenCalledWith(true);
+
+        // Plugging in triggers automatic battery recovery callback
+        batteryObj.charging = true;
+        batteryHandlers.get("chargingchange")?.();
+        expect(onBatteryChange).toHaveBeenLastCalledWith(false);
+
+        unsub();
+        expect(windowRemoved).toEqual([UI_TIER_OVERRIDE_EVENT, "storage"]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
-    it("commits a sustained downgrade strictly at 2500ms (not at 2499ms)", () => {
-      vi.useFakeTimers();
-      const committed: AdaptiveTier[] = [];
-      const scheduler = createTierHysteresisScheduler({
-        initialTier: "cinema",
-        onCommit: (t) => committed.push(t),
-      });
+    it("enforces single shared VisualExperienceProvider in providers.tsx, zero consumer state machines, and accurate Profile copy", () => {
+      const hookSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/lib/hooks/useAdaptiveTier.ts"),
+        "utf8"
+      );
+      const providersSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/app/providers.tsx"),
+        "utf8"
+      );
+      const profileSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/app/profile/page.tsx"),
+        "utf8"
+      );
 
-      scheduler.propose("light");
-      vi.advanceTimersByTime(2499);
-      expect(committed).toEqual([]);
-      expect(scheduler.getCurrent()).toBe("cinema");
-
-      vi.advanceTimersByTime(1);
-      expect(committed).toEqual(["light"]);
-      expect(scheduler.getCurrent()).toBe("light");
-    });
-
-    it("waits strictly 8000ms (not 7999ms) before committing a recovery upgrade", () => {
-      vi.useFakeTimers();
-      const committed: AdaptiveTier[] = [];
-      const scheduler = createTierHysteresisScheduler({
-        initialTier: "light",
-        onCommit: (t) => committed.push(t),
-      });
-
-      scheduler.propose("cinema");
-      vi.advanceTimersByTime(7999);
-      expect(committed).toEqual([]);
-      expect(scheduler.getCurrent()).toBe("light");
-
-      vi.advanceTimersByTime(1);
-      expect(committed).toEqual(["cinema"]);
-      expect(scheduler.getCurrent()).toBe("cinema");
-    });
-
-    it("commits immediate: true at 0ms (for hard safety / first mount) and cancels any pending timer", () => {
-      vi.useFakeTimers();
-      const committed: AdaptiveTier[] = [];
-      const scheduler = createTierHysteresisScheduler({
-        initialTier: "cinema",
-        onCommit: (t) => committed.push(t),
-      });
-
-      // Schedule a slow upgrade first
-      scheduler.propose("flagship");
-      vi.advanceTimersByTime(1000);
-      expect(committed).toEqual([]);
-
-      // Hard safety trigger (e.g., saveData / reducedMotion / critical battery) commits at 0ms
-      scheduler.propose("light", { immediate: true });
-      expect(committed).toEqual(["light"]);
-      expect(scheduler.getCurrent()).toBe("light");
-
-      // Prior pending flagship timer must NEVER fire
-      vi.advanceTimersByTime(15_000);
-      expect(committed).toEqual(["light"]);
-    });
-
-    it("cancel() prevents pending timers from firing after unmount", () => {
-      vi.useFakeTimers();
-      const committed: AdaptiveTier[] = [];
-      const scheduler = createTierHysteresisScheduler({
-        initialTier: "cinema",
-        onCommit: (t) => committed.push(t),
-      });
-
-      scheduler.propose("light");
-      vi.advanceTimersByTime(1000);
-      scheduler.cancel();
-      vi.advanceTimersByTime(10_000);
-
-      expect(committed).toEqual([]);
-      expect(scheduler.getCurrent()).toBe("cinema");
+      expect(hookSrc).not.toContain("navigator.connection");
+      expect(hookSrc).not.toContain("createTierHysteresisScheduler");
+      expect(hookSrc).toContain("useContext(VisualExperienceContext) ?? STATIC_OUTSIDE_PROVIDER_STATE");
+      expect(providersSrc).toContain("<VisualExperienceProvider>");
+      expect(profileSrc).toContain("getVisualExperienceStatusLabel");
+      expect(profileSrc).toContain("low RAM or CPU hardware limits");
+      expect(profileSrc).not.toContain("slow/offline network");
     });
   });
 
-  describe("SSR hydration safety", () => {
-    it("useAdaptiveTier and useAdaptiveTierControl render 'light' / reducedMotion=false and useStorefrontMood renders null on SSR", () => {
-      function Probe() {
+  describe("SSR hydration & shared provider context compatibility", () => {
+    it("renders 'light' and reducedMotion=false both outside and inside VisualExperienceProvider on SSR", () => {
+      function Probe({ label }: { label: string }) {
         const tier = useAdaptiveTier();
         const ctrl = useAdaptiveTierControl();
         const mood = useStorefrontMood();
         return React.createElement(
           "div",
           {
+            "data-probe": label,
             "data-tier": tier,
             "data-ctrl-tier": ctrl.tier,
             "data-reduced-motion": String(ctrl.reducedMotion),
@@ -338,12 +488,25 @@ describe("Stage 5 Clean Engine — 4-Gear Adaptive Engine, Hysteresis Network-Fl
         );
       }
 
-      const html = renderToStaticMarkup(React.createElement(Probe));
-      expect(html).toContain('data-tier="light"');
-      expect(html).toContain('data-ctrl-tier="light"');
-      expect(html).toContain('data-reduced-motion="false"');
-      expect(html).toContain('data-mood="null"');
-      expect(html).toContain("light:null");
+      const outsideHtml = renderToStaticMarkup(React.createElement(Probe, { label: "out" }));
+      expect(outsideHtml).toContain('data-tier="light"');
+      expect(outsideHtml).toContain('data-ctrl-tier="light"');
+      expect(outsideHtml).toContain('data-reduced-motion="false"');
+      expect(outsideHtml).toContain('data-mood="null"');
+      expect(outsideHtml).toContain("light:null");
+
+      const insideHtml = renderToStaticMarkup(
+        React.createElement(
+          VisualExperienceProvider,
+          null,
+          React.createElement(Probe, { label: "a" }),
+          React.createElement(Probe, { label: "b" })
+        )
+      );
+      expect(insideHtml).toContain('data-probe="a"');
+      expect(insideHtml).toContain('data-probe="b"');
+      expect(insideHtml).toContain('data-tier="light"');
+      expect(insideHtml).toContain('data-ctrl-tier="light"');
     });
   });
 
