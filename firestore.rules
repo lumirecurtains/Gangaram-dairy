@@ -13,6 +13,40 @@ service cloud.firestore {
         && request.auth.token.merchantId == targetMerchantId;
     }
 
+    function hasMatchingActiveRoleAssignment(targetMerchantId, assignmentData) {
+      return assignmentData.get('merchantId', '') is string
+        && assignmentData.get('merchantId', '') == targetMerchantId
+        && (
+          (request.auth.token.merchant_staff == true && assignmentData.get('merchant_staff', false) == true)
+          || (request.auth.token.hotel_admin == true && assignmentData.get('hotel_admin', false) == true)
+        );
+    }
+
+    function hasActiveMerchantMenuRole(targetMerchantId) {
+      return request.auth != null
+        && (request.auth.token.merchant_staff == true || request.auth.token.hotel_admin == true)
+        && hasValidMerchantScope(targetMerchantId)
+        && exists(/databases/$(database)/documents/roleAssignments/$(request.auth.uid))
+        && hasMatchingActiveRoleAssignment(
+          targetMerchantId,
+          get(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)).data
+        );
+    }
+
+    function hasOperationalMerchantData(merchantData) {
+      return merchantData.get('onboardingStatus', '') in ['DRAFT', 'PENDING_VERIFICATION', 'LIVE']
+        && merchantData.get('isFrozen', false) is bool
+        && merchantData.get('isFrozen', false) == false
+        && merchantData.get('deletedAt', null) == null;
+    }
+
+    function isOperationalMerchant(targetMerchantId) {
+      return exists(/databases/$(database)/documents/merchants/$(targetMerchantId))
+        && hasOperationalMerchantData(
+          get(/databases/$(database)/documents/merchants/$(targetMerchantId)).data
+        );
+    }
+
     match /storefronts/{storefrontId} {
       allow read: if resource.data.onboardingStatus == "LIVE" || (request.auth != null && resource.data.ownerUid == request.auth.uid);
       allow write: if request.auth.token.super_admin == true;
@@ -26,10 +60,17 @@ service cloud.firestore {
     }
 
     match /merchants/{merchantId}/menus/{menuItemId} {
-      allow read: if get(/databases/$(database)/documents/storefronts/$(merchantId)).data.onboardingStatus == "LIVE";
+      allow read: if request.auth != null
+                  && (
+                    request.auth.token.super_admin == true
+                    || (
+                      hasActiveMerchantMenuRole(merchantId)
+                      && isOperationalMerchant(merchantId)
+                    )
+                  );
       allow update: if request.auth != null
-                    && (request.auth.token.merchant_staff == true || request.auth.token.hotel_admin == true)
-                    && hasValidMerchantScope(merchantId)
+                    && hasActiveMerchantMenuRole(merchantId)
+                    && isOperationalMerchant(merchantId)
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isAvailable'])
                     && request.resource.data.isAvailable is bool;
       allow write: if request.auth != null && request.auth.token.super_admin == true;

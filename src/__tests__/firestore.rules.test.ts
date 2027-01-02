@@ -7,7 +7,18 @@ import {
   assertFails,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, deleteDoc } from "firebase/firestore";
+import {
+  collection,
+  collectionGroup,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from "firebase/firestore";
 
 const EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST;
 
@@ -47,6 +58,24 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
   async function seedMenuItem(merchantId: string, itemId: string, data: Record<string, unknown>) {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), "merchants", merchantId, "menus", itemId), data);
+    });
+  }
+
+  async function seedMerchant(merchantId: string, data: Record<string, unknown>) {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "merchants", merchantId), data);
+    });
+  }
+
+  async function seedStorefront(merchantId: string, data: Record<string, unknown>) {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "storefronts", merchantId), data);
+    });
+  }
+
+  async function seedRoleAssignment(uid: string, data: Record<string, unknown>) {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "roleAssignments", uid), data);
     });
   }
 
@@ -396,6 +425,19 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       isAvailable: true,
       category: "Breads",
     };
+
+    beforeEach(async () => {
+      await seedMerchant("demo-merchant-1", {
+        ownerUid: "system",
+        onboardingStatus: "LIVE",
+        isFrozen: false,
+        deletedAt: null,
+      });
+      await seedRoleAssignment("staff-1", {
+        merchant_staff: true,
+        merchantId: "demo-merchant-1",
+      });
+    });
 
     it("allows same-merchant merchant_staff to toggle isAvailable boolean only", async () => {
       await seedMenuItem("demo-merchant-1", "naan-1", baseMenuItem);
@@ -951,6 +993,16 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
     });
 
     it("6. preserves hotel_admin & merchant_staff menus.isAvailable boolean-only toggle while rejecting whitespace-padded merchantId", async () => {
+      await seedMerchant("demo-merchant-1", {
+        ownerUid: "system",
+        onboardingStatus: "LIVE",
+        isFrozen: false,
+        deletedAt: null,
+      });
+      await seedRoleAssignment("hotel-1", {
+        hotel_admin: true,
+        merchantId: "demo-merchant-1",
+      });
       await seedMenuItem("demo-merchant-1", "paneer-1", {
         name: "Paneer Tikka",
         ourPrice: 220,
@@ -1250,6 +1302,392 @@ describe.runIf(Boolean(EMULATOR_HOST))("Firestore Security Rules — FND-014 Rid
       await assertSucceeds(getDoc(doc(author, "reviews", "rev-m1-pending")));
       await assertFails(getDoc(doc(anon, "reviews", "rev-m1-pending")));
       await assertFails(getDoc(doc(otherCustomer, "reviews", "rev-m1-pending")));
+    });
+  });
+
+  describe("SPG-3 — Menu Read Lockdown, Role Revocation & Merchant Status Isolation", () => {
+    const sampleMenuItem = {
+      name: "Shahi Paneer",
+      description: "Rich tomato cashew gravy",
+      ourPrice: 260,
+      baseCost: 140,
+      hotelProfit: 120,
+      isAvailable: true,
+      category: "Main Course",
+    };
+
+    beforeEach(async () => {
+      await seedMerchant("demo-merchant-1", {
+        ownerUid: "owner-m1",
+        onboardingStatus: "LIVE",
+      });
+      await seedStorefront("demo-merchant-1", {
+        merchantId: "demo-merchant-1",
+        ownerUid: "owner-m1",
+        onboardingStatus: "LIVE",
+        isOnline: true,
+      });
+      await seedMenuItem("demo-merchant-1", "paneer-1", sampleMenuItem);
+
+      await seedMerchant("other-merchant-2", {
+        ownerUid: "owner-m2",
+        onboardingStatus: "LIVE",
+        isFrozen: false,
+        deletedAt: null,
+      });
+      await seedStorefront("other-merchant-2", {
+        merchantId: "other-merchant-2",
+        ownerUid: "owner-m2",
+        onboardingStatus: "LIVE",
+        isOnline: true,
+      });
+      await seedMenuItem("other-merchant-2", "dal-2", {
+        ...sampleMenuItem,
+        name: "Dal Makhani",
+        ourPrice: 210,
+        baseCost: 100,
+        hotelProfit: 110,
+      });
+
+      await seedRoleAssignment("staff-1", {
+        merchant_staff: true,
+        merchantId: "demo-merchant-1",
+      });
+      await seedRoleAssignment("hotel-1", {
+        hotel_admin: true,
+        merchantId: "demo-merchant-1",
+      });
+    });
+
+    it("denies direct reads, collection queries, and collectionGroup('menus') for anon, customers, riders, and support agents on LIVE storefronts", async () => {
+      const anonDb = testEnv.unauthenticatedContext().firestore();
+      const customerDb = testEnv.authenticatedContext("cust-1", {}).firestore();
+      const riderDb = testEnv
+        .authenticatedContext("rider-1", { rider: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const supportDb = testEnv
+        .authenticatedContext("support-1", { support_agent: true })
+        .firestore();
+
+      await assertFails(getDoc(doc(anonDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertFails(getDocs(collection(anonDb, "merchants", "demo-merchant-1", "menus")));
+
+      await assertFails(getDoc(doc(customerDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertFails(getDocs(collection(customerDb, "merchants", "demo-merchant-1", "menus")));
+      await assertFails(getDocs(collectionGroup(customerDb, "menus")));
+
+      await assertFails(getDoc(doc(riderDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertFails(getDocs(collection(riderDb, "merchants", "demo-merchant-1", "menus")));
+
+      await assertFails(getDoc(doc(supportDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertFails(getDocs(collection(supportDb, "merchants", "demo-merchant-1", "menus")));
+    });
+
+    it("allows active same-merchant merchant_staff and hotel_admin to read items and run Kitchen's isAvailable query across LIVE, DRAFT, and PENDING_VERIFICATION", async () => {
+      const staffDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      for (const status of ["LIVE", "DRAFT", "PENDING_VERIFICATION"] as const) {
+        await seedMerchant("demo-merchant-1", {
+          ownerUid: "owner-m1",
+          onboardingStatus: status,
+          ...(status === "LIVE" ? {} : { isFrozen: false, deletedAt: null }),
+        });
+
+        await assertSucceeds(getDoc(doc(staffDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+        await assertSucceeds(getDoc(doc(hotelDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+
+        const kitchenQuery = query(
+          collection(staffDb, "merchants", "demo-merchant-1", "menus"),
+          where("isAvailable", "in", [true, false])
+        );
+        await assertSucceeds(getDocs(kitchenQuery));
+
+        const hotelKitchenQuery = query(
+          collection(hotelDb, "merchants", "demo-merchant-1", "menus"),
+          where("isAvailable", "in", [true, false])
+        );
+        await assertSucceeds(getDocs(hotelKitchenQuery));
+      }
+    });
+
+    it("immediately revokes read and isAvailable update access when roleAssignments is revoked even if the caller retains an old unexpired ID token", async () => {
+      const oldStaffDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const oldHotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      // Before revocation: old tokens succeed
+      await assertSucceeds(getDoc(doc(oldStaffDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertSucceeds(getDoc(doc(oldHotelDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+
+      // Server revokes staff-1 and sets hotel-1 merchantId to null without touching oldStaffDb/oldHotelDb contexts
+      await seedRoleAssignment("staff-1", {
+        merchant_staff: false,
+        merchantId: null,
+      });
+      await seedRoleAssignment("hotel-1", {
+        hotel_admin: false,
+        merchantId: null,
+      });
+
+      await assertFails(getDoc(doc(oldStaffDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertFails(
+        updateDoc(doc(oldStaffDb, "merchants", "demo-merchant-1", "menus", "paneer-1"), {
+          isAvailable: false,
+        })
+      );
+
+      await assertFails(getDoc(doc(oldHotelDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertFails(
+        updateDoc(doc(oldHotelDb, "merchants", "demo-merchant-1", "menus", "paneer-1"), {
+          isAvailable: false,
+        })
+      );
+
+      // Keeping role flag true in assignment while clearing merchantId to null also denies
+      await seedRoleAssignment("staff-1", {
+        merchant_staff: true,
+        merchantId: null,
+      });
+      await assertFails(getDoc(doc(oldStaffDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertFails(
+        updateDoc(doc(oldStaffDb, "merchants", "demo-merchant-1", "menus", "paneer-1"), {
+          isAvailable: false,
+        })
+      );
+    });
+
+    it("denies active staff/hotel_admin when merchant is FROZEN (even if storefront is LIVE), SUSPENDED, DELETED, REJECTED, unknown, missing, or has malformed freeze/delete fields", async () => {
+      const staffDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      const blockedStates: Array<Record<string, unknown>> = [
+        { ownerUid: "owner-m1", onboardingStatus: "FROZEN", isFrozen: true },
+        { ownerUid: "owner-m1", onboardingStatus: "LIVE", isFrozen: true },
+        { ownerUid: "owner-m1", onboardingStatus: "SUSPENDED", isFrozen: false, deletedAt: null },
+        { ownerUid: "owner-m1", onboardingStatus: "DELETED", deletedAt: "2027-01-01T00:00:00Z" },
+        { ownerUid: "owner-m1", onboardingStatus: "LIVE", deletedAt: 1700000000 },
+        { ownerUid: "owner-m1", onboardingStatus: "REJECTED", isFrozen: false, deletedAt: null },
+        { ownerUid: "owner-m1", onboardingStatus: "ARCHIVED", isFrozen: false, deletedAt: null },
+        { ownerUid: "owner-m1", onboardingStatus: "LIVE", isFrozen: "false", deletedAt: null },
+        { ownerUid: "owner-m1", onboardingStatus: "LIVE", isFrozen: false, deletedAt: false },
+      ];
+
+      for (const merchantDoc of blockedStates) {
+        await seedMerchant("demo-merchant-1", merchantDoc);
+        // Keep storefront LIVE (matches real freeze flow where storefront onboardingStatus remains LIVE)
+        await seedStorefront("demo-merchant-1", {
+          merchantId: "demo-merchant-1",
+          ownerUid: "owner-m1",
+          onboardingStatus: "LIVE",
+          isOnline: false,
+        });
+
+        for (const db of [staffDb, hotelDb]) {
+          await assertFails(getDoc(doc(db, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+          await assertFails(
+            updateDoc(doc(db, "merchants", "demo-merchant-1", "menus", "paneer-1"), {
+              isAvailable: false,
+            })
+          );
+        }
+      }
+
+      // Missing merchant document also denies
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await deleteDoc(doc(ctx.firestore(), "merchants", "demo-merchant-1"));
+      });
+      await assertFails(getDoc(doc(staffDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertFails(
+        updateDoc(doc(hotelDb, "merchants", "demo-merchant-1", "menus", "paneer-1"), {
+          isAvailable: false,
+        })
+      );
+    });
+
+    it("enforces strict cross-tenant isolation across token claims, roleAssignments, and malformed merchant IDs", async () => {
+      const staffM1Db = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelM1Db = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const missingClaimDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true })
+        .firestore();
+      const emptyClaimDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "" })
+        .firestore();
+      const paddedClaimDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: " demo-merchant-1 " })
+        .firestore();
+
+      // Cross-tenant read and update denied
+      await assertFails(getDoc(doc(staffM1Db, "merchants", "other-merchant-2", "menus", "dal-2")));
+      await assertFails(getDocs(collection(staffM1Db, "merchants", "other-merchant-2", "menus")));
+      await assertFails(getDoc(doc(hotelM1Db, "merchants", "other-merchant-2", "menus", "dal-2")));
+      await assertFails(
+        updateDoc(doc(staffM1Db, "merchants", "other-merchant-2", "menus", "dal-2"), {
+          isAvailable: false,
+        })
+      );
+
+      // Token claim defects denied
+      for (const badDb of [missingClaimDb, emptyClaimDb, paddedClaimDb]) {
+        await assertFails(getDoc(doc(badDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      }
+
+      // Assignment merchantId mismatch fails even when token holds m1
+      await seedRoleAssignment("staff-1", {
+        merchant_staff: true,
+        merchantId: "other-merchant-2",
+      });
+      await assertFails(getDoc(doc(staffM1Db, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertFails(getDoc(doc(staffM1Db, "merchants", "other-merchant-2", "menus", "dal-2")));
+    });
+
+    it("fails closed when roleAssignments doc is missing, malformed, legacy string-only, or holds wrong role boolean", async () => {
+      const staffBadDb = testEnv
+        .authenticatedContext("staff-bad", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      // Missing roleAssignments/{uid}
+      await assertFails(getDoc(doc(staffBadDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+
+      // Missing merchantId
+      await seedRoleAssignment("staff-bad", { merchant_staff: true });
+      await assertFails(getDoc(doc(staffBadDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+
+      // Missing boolean role
+      await seedRoleAssignment("staff-bad", { merchantId: "demo-merchant-1" });
+      await assertFails(getDoc(doc(staffBadDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+
+      // Legacy string-only role assignment
+      await seedRoleAssignment("staff-bad", {
+        role: "merchant_staff",
+        merchantId: "demo-merchant-1",
+      });
+      await assertFails(getDoc(doc(staffBadDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+
+      // Token claims merchant_staff while assignment only has hotel_admin: true
+      await seedRoleAssignment("staff-bad", {
+        hotel_admin: true,
+        merchant_staff: false,
+        merchantId: "demo-merchant-1",
+      });
+      await assertFails(getDoc(doc(staffBadDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+    });
+
+    it("denies ownerUid fallback without active claims and prevents client role spoofing", async () => {
+      const ownerWithoutClaimsDb = testEnv.authenticatedContext("owner-m1", {}).firestore();
+      await assertFails(
+        getDoc(doc(ownerWithoutClaimsDb, "merchants", "demo-merchant-1", "menus", "paneer-1"))
+      );
+      await assertFails(
+        getDocs(collection(ownerWithoutClaimsDb, "merchants", "demo-merchant-1", "menus"))
+      );
+
+      // Client cannot create a users/{uid} doc claiming admin/staff fields
+      await assertFails(
+        setDoc(doc(ownerWithoutClaimsDb, "users", "owner-m1"), {
+          hotel_admin: true,
+          super_admin: true,
+          merchantId: "demo-merchant-1",
+        })
+      );
+      // Even if a user document contains spoofed role fields, menu reads still deny
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), "users", "owner-m1"), {
+          hotel_admin: true,
+          super_admin: true,
+          merchantId: "demo-merchant-1",
+        });
+      });
+      await assertFails(
+        getDoc(doc(ownerWithoutClaimsDb, "merchants", "demo-merchant-1", "menus", "paneer-1"))
+      );
+
+      // Client cannot write roleAssignments/{uid} to elevate privileges
+      await assertFails(
+        setDoc(doc(ownerWithoutClaimsDb, "roleAssignments", "owner-m1"), {
+          hotel_admin: true,
+          merchant_staff: true,
+          merchantId: "demo-merchant-1",
+        })
+      );
+    });
+
+    it("blocks private financial/unrelated mutations, creates, and deletes by staff/hotel_admin while preserving boolean isAvailable toggles", async () => {
+      const staffDb = testEnv
+        .authenticatedContext("staff-1", { merchant_staff: true, merchantId: "demo-merchant-1" })
+        .firestore();
+      const hotelDb = testEnv
+        .authenticatedContext("hotel-1", { hotel_admin: true, merchantId: "demo-merchant-1" })
+        .firestore();
+
+      const itemRefStaff = doc(staffDb, "merchants", "demo-merchant-1", "menus", "paneer-1");
+      const itemRefHotel = doc(hotelDb, "merchants", "demo-merchant-1", "menus", "paneer-1");
+
+      await assertSucceeds(updateDoc(itemRefStaff, { isAvailable: false }));
+      await assertSucceeds(updateDoc(itemRefHotel, { isAvailable: true }));
+
+      for (const ref of [itemRefStaff, itemRefHotel]) {
+        await assertFails(updateDoc(ref, { baseCost: 1 }));
+        await assertFails(updateDoc(ref, { hotelProfit: 999 }));
+        await assertFails(updateDoc(ref, { ourPrice: 10 }));
+        await assertFails(updateDoc(ref, { name: "Tampered" }));
+        await assertFails(updateDoc(ref, { isAvailable: false, baseCost: 1 }));
+        await assertFails(updateDoc(ref, { isAvailable: false, hotelProfit: 999 }));
+        await assertFails(deleteDoc(ref));
+      }
+
+      await assertFails(
+        setDoc(doc(staffDb, "merchants", "demo-merchant-1", "menus", "new-dish"), sampleMenuItem)
+      );
+      await assertFails(
+        setDoc(doc(hotelDb, "merchants", "demo-merchant-1", "menus", "new-dish"), sampleMenuItem)
+      );
+    });
+
+    it("preserves canonical global super_admin read and write access across branches and operational statuses", async () => {
+      const superDb = testEnv.authenticatedContext("super-1", { super_admin: true }).firestore();
+
+      // LIVE across m1 and m2
+      await assertSucceeds(getDoc(doc(superDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      await assertSucceeds(getDoc(doc(superDb, "merchants", "other-merchant-2", "menus", "dal-2")));
+
+      // DRAFT, FROZEN, SUSPENDED remain accessible to super_admin
+      for (const merchantPatch of [
+        { ownerUid: "owner-m1", onboardingStatus: "DRAFT", isFrozen: false, deletedAt: null },
+        { ownerUid: "owner-m1", onboardingStatus: "FROZEN", isFrozen: true },
+        { ownerUid: "owner-m1", onboardingStatus: "SUSPENDED", isFrozen: false, deletedAt: null },
+      ]) {
+        await seedMerchant("demo-merchant-1", merchantPatch);
+        await assertSucceeds(getDoc(doc(superDb, "merchants", "demo-merchant-1", "menus", "paneer-1")));
+      }
+
+      await assertSucceeds(
+        setDoc(doc(superDb, "merchants", "demo-merchant-1", "menus", "super-dish"), sampleMenuItem)
+      );
+      await assertSucceeds(
+        updateDoc(doc(superDb, "merchants", "demo-merchant-1", "menus", "super-dish"), {
+          ourPrice: 300,
+        })
+      );
+      await assertSucceeds(
+        deleteDoc(doc(superDb, "merchants", "demo-merchant-1", "menus", "super-dish"))
+      );
     });
   });
 });
