@@ -13,7 +13,7 @@ import {
 } from "@/lib/hooks/useAdaptiveTier";
 import { recordRouteVisit } from "@/lib/navigation/navStack";
 
-function AdaptiveUiSync() {
+export function AdaptiveUiSync() {
   const tier = useAdaptiveTier();
 
   useEffect(() => {

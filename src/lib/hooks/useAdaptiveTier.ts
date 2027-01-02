@@ -255,17 +255,30 @@ export function getVisualExperienceStatusLabel(params: {
   return params.safetyClamped ? "3D (Safe 2D)" : "3D Studio";
 }
 
+let lastWriteFallback: AdaptiveTierOverride | null = null;
+let lastKnownOverride: AdaptiveTierOverride | null = null;
+
+function parseAdaptiveTierOverrideValue(
+  raw: string | null | undefined
+): AdaptiveTierOverride {
+  return raw && VALID_TIER_OVERRIDES.has(raw)
+    ? (raw as AdaptiveTierOverride)
+    : "auto";
+}
+
 export function readAdaptiveTierOverride(): AdaptiveTierOverride {
   if (typeof window === "undefined") return "auto";
+  if (lastWriteFallback !== null) {
+    return lastWriteFallback;
+  }
   try {
     const stored = window.localStorage.getItem(UI_TIER_OVERRIDE_STORAGE_KEY);
-    if (stored && VALID_TIER_OVERRIDES.has(stored)) {
-      return stored as AdaptiveTierOverride;
-    }
+    const parsed = parseAdaptiveTierOverrideValue(stored);
+    lastKnownOverride = parsed;
+    return parsed;
   } catch {
-    // Ignore storage restriction
+    return lastKnownOverride ?? "auto";
   }
-  return "auto";
 }
 
 export function setAdaptiveTierOverride(next: AdaptiveTierOverride): void {
@@ -273,14 +286,16 @@ export function setAdaptiveTierOverride(next: AdaptiveTierOverride): void {
   const safeNext: AdaptiveTierOverride = VALID_TIER_OVERRIDES.has(next)
     ? next
     : "auto";
+  lastKnownOverride = safeNext;
   try {
     if (safeNext === "auto") {
       window.localStorage.removeItem(UI_TIER_OVERRIDE_STORAGE_KEY);
     } else {
       window.localStorage.setItem(UI_TIER_OVERRIDE_STORAGE_KEY, safeNext);
     }
+    lastWriteFallback = null;
   } catch {
-    // Ignore storage restriction
+    lastWriteFallback = safeNext;
   }
   try {
     window.dispatchEvent(new Event(UI_TIER_OVERRIDE_EVENT));
@@ -376,12 +391,28 @@ const STATIC_OUTSIDE_PROVIDER_STATE: AdaptiveTierControlState = {
   },
 };
 
+export function isSameVisualExperienceSnapshot(
+  a: ResolvedVisualExperienceSnapshot,
+  b: ResolvedVisualExperienceSnapshot
+): boolean {
+  return (
+    a.tier === b.tier &&
+    a.detectedTier === b.detectedTier &&
+    a.override === b.override &&
+    a.reducedMotion === b.reducedMotion &&
+    a.uiMode === b.uiMode &&
+    a.effectiveUiMode === b.effectiveUiMode &&
+    a.safetyClamped === b.safetyClamped &&
+    a.lowBattery === b.lowBattery
+  );
+}
+
 const VisualExperienceContext = createContext<AdaptiveTierControlState | null>(null);
 
 export interface VisualExperienceListenerCallbacks {
   onSignalChange: () => void;
   onBatteryChange: (lowBattery: boolean) => void;
-  onOverrideChange: () => void;
+  onOverrideChange: (overrideFromEvent?: AdaptiveTierOverride) => void;
 }
 
 /**
@@ -443,15 +474,46 @@ export function subscribeVisualExperienceListeners(
     // Gracefully ignore missing Battery API (Safari/Firefox)
   }
 
-  const handleStorage = (e: StorageEvent) => {
-    if (e.key === null || e.key === UI_TIER_OVERRIDE_STORAGE_KEY) {
-      callbacks.onOverrideChange();
+  const isMatchingLocalStorageArea = (e: StorageEvent): boolean => {
+    if (!("storageArea" in e) || e.storageArea == null) {
+      return true;
     }
+    try {
+      return e.storageArea === window.localStorage;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleStorage = (e: StorageEvent) => {
+    if (!isMatchingLocalStorageArea(e)) {
+      return;
+    }
+    if (e.key === null) {
+      lastWriteFallback = null;
+      lastKnownOverride = "auto";
+      callbacks.onOverrideChange("auto");
+      return;
+    }
+    if (e.key === UI_TIER_OVERRIDE_STORAGE_KEY) {
+      lastWriteFallback = null;
+      if ("newValue" in e && e.newValue !== undefined) {
+        const nextOverride = parseAdaptiveTierOverrideValue(e.newValue);
+        lastKnownOverride = nextOverride;
+        callbacks.onOverrideChange(nextOverride);
+      } else {
+        callbacks.onOverrideChange();
+      }
+    }
+  };
+
+  const handleSameTabOverride = () => {
+    callbacks.onOverrideChange();
   };
 
   try {
     if (typeof window !== "undefined") {
-      window.addEventListener(UI_TIER_OVERRIDE_EVENT, callbacks.onOverrideChange);
+      window.addEventListener(UI_TIER_OVERRIDE_EVENT, handleSameTabOverride);
       window.addEventListener("storage", handleStorage);
     }
   } catch {
@@ -478,7 +540,7 @@ export function subscribeVisualExperienceListeners(
     }
     try {
       if (typeof window !== "undefined") {
-        window.removeEventListener(UI_TIER_OVERRIDE_EVENT, callbacks.onOverrideChange);
+        window.removeEventListener(UI_TIER_OVERRIDE_EVENT, handleSameTabOverride);
         window.removeEventListener("storage", handleStorage);
       }
     } catch {
@@ -498,24 +560,27 @@ export function VisualExperienceProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     let lowBatteryState = false;
 
-    const recompute = () => {
+    const recompute = (explicitOverride?: AdaptiveTierOverride) => {
       const next = resolveVisualExperienceState({
         signals: readBrowserAdaptiveSignals(),
-        override: readAdaptiveTierOverride(),
+        override: explicitOverride ?? readAdaptiveTierOverride(),
         lowBattery: lowBatteryState,
       });
-      setSnapshot(next);
+      setSnapshot((prev) =>
+        isSameVisualExperienceSnapshot(prev, next) ? prev : next
+      );
     };
 
     recompute();
 
     return subscribeVisualExperienceListeners({
-      onSignalChange: recompute,
+      onSignalChange: () => recompute(),
       onBatteryChange: (nextLowBattery) => {
+        if (nextLowBattery === lowBatteryState) return;
         lowBatteryState = nextLowBattery;
         recompute();
       },
-      onOverrideChange: recompute,
+      onOverrideChange: (overrideFromEvent) => recompute(overrideFromEvent),
     });
   }, []);
 

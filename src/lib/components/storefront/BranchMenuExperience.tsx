@@ -156,9 +156,10 @@ export function BranchMenuExperience({
   const [searchQuery, setSearchQuery] = useState("");
   const [dietaryFilter, setDietaryFilter] = useState<DietaryFilter>("all");
   const [sortBy, setSortBy] = useState<MenuSortOption>("recommended");
-  const [activePlateItem, setActivePlateItem] = useState<BranchMenuItemData | null>(
-    null
-  );
+  const [activePlateSession, setActivePlateSession] = useState<{
+    item: BranchMenuItemData;
+    lockedMode: "quick" | "studio";
+  } | null>(null);
   const [topIslandToast, setTopIslandToast] =
     useState<PlateSealConfirmPayload | null>(null);
 
@@ -195,7 +196,7 @@ export function BranchMenuExperience({
     setSearchQuery("");
     setDietaryFilter("all");
     setSortBy("recommended");
-    setActivePlateItem(null);
+    setActivePlateSession(null);
     setMenuError(null);
     if (initialStorefront && initialStorefront.merchantId === merchantId) {
       setStorefront(initialStorefront);
@@ -432,14 +433,20 @@ export function BranchMenuExperience({
     return items;
   }, [menuItems, dietaryFilter, searchQuery, selectedCategory, sortBy]);
 
-  const handleOpenItemStage = useCallback((item: BranchMenuItemData) => {
-    lastInspectItemIdRef.current = item.id;
-    setActivePlateItem(item);
-  }, []);
+  const handleOpenItemStage = useCallback(
+    (item: BranchMenuItemData) => {
+      lastInspectItemIdRef.current = item.id;
+      setActivePlateSession({
+        item,
+        lockedMode: activeAdaptiveTier === "light" ? "quick" : "studio",
+      });
+    },
+    [activeAdaptiveTier]
+  );
 
   const handleCloseItemStage = useCallback(() => {
     const returnId = lastInspectItemIdRef.current;
-    setActivePlateItem(null);
+    setActivePlateSession(null);
     if (returnId && typeof window !== "undefined") {
       window.requestAnimationFrame(() => {
         const cardEl = document.getElementById(`product-${returnId}`);
@@ -466,7 +473,6 @@ export function BranchMenuExperience({
   );
 
   const cityLabel = storefront?.city || fallbackCity || "";
-  const isLightTier = activeAdaptiveTier === "light";
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -631,10 +637,10 @@ export function BranchMenuExperience({
       )}
 
       {/* Dual-Speed Card Tap: Gear 1 = 0-ms inline QuickAddSheet; Gear 2–4 = Lazy 6-Beat PlateStudioComposer */}
-      {activePlateItem &&
-        (isLightTier ? (
+      {activePlateSession &&
+        (activePlateSession.lockedMode === "quick" ? (
           <QuickAddSheet
-            item={activePlateItem}
+            item={activePlateSession.item}
             merchantId={effectiveMerchantId}
             merchantName={effectiveBranchName}
             orderingDisabled={orderingDisabled}
@@ -644,7 +650,7 @@ export function BranchMenuExperience({
           />
         ) : (
           <PlateStudioComposer
-            heroItem={activePlateItem}
+            heroItem={activePlateSession.item}
             allMenuItems={menuItems}
             merchantId={effectiveMerchantId}
             merchantName={effectiveBranchName}

@@ -15,6 +15,7 @@ import {
   getVisualExperienceStatusLabel,
   isBatteryLowSnapshot,
   isHardwareSafetyFloorActive,
+  isSameVisualExperienceSnapshot,
   readAdaptiveTierOverride,
   readBrowserAdaptiveSignals,
   resolveAdaptiveTier,
@@ -47,6 +48,16 @@ describe("Batch 1 Visual Experience Engine — Separation, Single Provider, Stat
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    if (typeof window === "undefined") {
+      vi.stubGlobal("window", {
+        localStorage: { removeItem: () => {} },
+        dispatchEvent: () => true,
+      });
+      setAdaptiveTierOverride("auto");
+      vi.unstubAllGlobals();
+    } else {
+      setAdaptiveTierOverride("auto");
+    }
   });
 
   describe("Exact 4-tier Auto resolution & Safari fallback", () => {
@@ -366,6 +377,184 @@ describe("Batch 1 Visual Experience Engine — Separation, Single Provider, Stat
       } finally {
         vi.unstubAllGlobals();
       }
+    });
+
+    it("handles localStorage failures, stale overrides, storage clearing, and recovery cleanly", () => {
+      let storedValue: string | null = null;
+      let throwOnGet = false;
+      let setError: Error | null = null;
+      let removeError: Error | null = null;
+      const listeners = new Map<string, Set<(e: unknown) => void>>();
+
+      const dispatchEvent = (e: {
+        type: string;
+        key?: string | null;
+        newValue?: string | null;
+        storageArea?: unknown;
+      }) => {
+        listeners.get(e.type)?.forEach((cb) => cb(e));
+        return true;
+      };
+
+      const fakeSessionStorage = {
+        getItem: () => null,
+        setItem: () => {},
+        removeItem: () => {},
+      };
+
+      const fakeWindow = {
+        localStorage: {
+          getItem: () => {
+            if (throwOnGet) throw new DOMException("Blocked", "SecurityError");
+            return storedValue;
+          },
+          setItem: (_k: string, v: string) => {
+            if (setError) throw setError;
+            storedValue = v;
+          },
+          removeItem: () => {
+            if (removeError) throw removeError;
+            storedValue = null;
+          },
+        },
+        sessionStorage: fakeSessionStorage,
+        addEventListener: (type: string, cb: (e: unknown) => void) => {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type)!.add(cb);
+        },
+        removeEventListener: (type: string, cb: (e: unknown) => void) => {
+          listeners.get(type)?.delete(cb);
+        },
+        dispatchEvent,
+        matchMedia: () => ({
+          matches: false,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        }),
+      };
+
+      const observedOverrides: Array<string | undefined> = [];
+      let unsub: (() => void) | undefined;
+      try {
+        vi.stubGlobal("window", fakeWindow);
+        unsub = subscribeVisualExperienceListeners({
+          onSignalChange: vi.fn(),
+          onBatteryChange: vi.fn(),
+          onOverrideChange: (fromEvent) => observedOverrides.push(fromEvent),
+        });
+
+        // 1. Valid read followed by missing/invalid value resets lastKnownOverride to "auto"
+        storedValue = "light";
+        expect(readAdaptiveTierOverride()).toBe("light");
+        storedValue = null;
+        expect(readAdaptiveTierOverride()).toBe("auto");
+        throwOnGet = true;
+        expect(readAdaptiveTierOverride()).toBe("auto");
+
+        // 2. SecurityError on both getItem & setItem preserves selected override in memory
+        setError = new DOMException("Blocked", "SecurityError");
+        setAdaptiveTierOverride("light");
+        expect(readAdaptiveTierOverride()).toBe("light");
+
+        // Unrelated storage event must NOT clear active failed-write fallback
+        dispatchEvent({ type: "storage", key: "other_key", newValue: "x" });
+        expect(readAdaptiveTierOverride()).toBe("light");
+
+        // sessionStorage events (including key: null clear) must NOT reset localStorage override
+        const countBeforeSession = observedOverrides.length;
+        dispatchEvent({
+          type: "storage",
+          key: null,
+          newValue: null,
+          storageArea: fakeSessionStorage,
+        });
+        dispatchEvent({
+          type: "storage",
+          key: UI_TIER_OVERRIDE_STORAGE_KEY,
+          newValue: "flagship",
+          storageArea: fakeSessionStorage,
+        });
+        expect(observedOverrides.length).toBe(countBeforeSession);
+        expect(readAdaptiveTierOverride()).toBe("light");
+
+        // 3. QuotaExceededError while stale value sits in localStorage
+        throwOnGet = false;
+        storedValue = "flagship";
+        setError = new DOMException("Quota", "QuotaExceededError");
+        setAdaptiveTierOverride("light");
+        expect(readAdaptiveTierOverride()).toBe("light");
+
+        // 4. Failed removeItem when switching back to "auto"
+        removeError = new DOMException("Blocked", "SecurityError");
+        setAdaptiveTierOverride("auto");
+        expect(readAdaptiveTierOverride()).toBe("auto");
+
+        // 5. Authoritative cross-tab storage event clears failed-write fallback and uses event.newValue
+        setError = new DOMException("Quota", "QuotaExceededError");
+        setAdaptiveTierOverride("light");
+        expect(readAdaptiveTierOverride()).toBe("light");
+        dispatchEvent({
+          type: "storage",
+          key: UI_TIER_OVERRIDE_STORAGE_KEY,
+          newValue: "flagship",
+          storageArea: fakeWindow.localStorage,
+        });
+        expect(observedOverrides[observedOverrides.length - 1]).toBe("flagship");
+        storedValue = "flagship";
+        expect(readAdaptiveTierOverride()).toBe("flagship");
+
+        // 6. Genuine localStorage clear (key === null, storageArea === localStorage) resets to "auto"
+        dispatchEvent({
+          type: "storage",
+          key: null,
+          newValue: null,
+          storageArea: fakeWindow.localStorage,
+        });
+        expect(observedOverrides[observedOverrides.length - 1]).toBe("auto");
+        storedValue = null;
+        expect(readAdaptiveTierOverride()).toBe("auto");
+
+        // 7. Throwing window.localStorage getter on storageArea check must not crash
+        const throwingGetterWindow = {
+          ...fakeWindow,
+          get localStorage(): never {
+            throw new DOMException("Blocked", "SecurityError");
+          },
+        };
+        vi.stubGlobal("window", throwingGetterWindow);
+        const countBeforeThrow = observedOverrides.length;
+        dispatchEvent({
+          type: "storage",
+          key: null,
+          newValue: null,
+          storageArea: fakeSessionStorage,
+        });
+        expect(observedOverrides.length).toBe(countBeforeThrow);
+      } finally {
+        unsub?.();
+        setError = null;
+        removeError = null;
+        throwOnGet = false;
+        vi.stubGlobal("window", {
+          localStorage: { removeItem: () => {} },
+          dispatchEvent: () => true,
+        });
+        setAdaptiveTierOverride("auto");
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("isSameVisualExperienceSnapshot compares all 8 snapshot fields strictly", () => {
+      const base = resolveVisualExperienceState({
+        signals: makeSignals({ deviceMemoryGb: 8, hardwareConcurrency: 8 }),
+        override: "auto",
+        lowBattery: false,
+      });
+      expect(isSameVisualExperienceSnapshot(base, { ...base })).toBe(true);
+      expect(isSameVisualExperienceSnapshot(base, { ...base, lowBattery: true })).toBe(false);
+      expect(isSameVisualExperienceSnapshot(base, { ...base, reducedMotion: true })).toBe(false);
+      expect(isSameVisualExperienceSnapshot(base, { ...base, safetyClamped: true })).toBe(false);
+      expect(isSameVisualExperienceSnapshot(base, { ...base, tier: "cinema" })).toBe(false);
     });
   });
 
